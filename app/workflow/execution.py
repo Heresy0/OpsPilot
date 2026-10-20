@@ -162,7 +162,10 @@ class IncidentAdapter:
                       engine_id=engine, run_spec=request.get('run_spec', {}))
         result.update(task_type="incident", workflow="autonomous_v2", incident_id=snapshot['id'],
                       incident_snapshot=snapshot, memory_enabled=False)
-        return self.followup_result(request, result)
+        result = self.followup_result(request, result)
+        from repairs.source import assess_manual_source
+        result['manual_repair'] = assess_manual_source(result)
+        return result
 
     def followup_result(self, request, result):
         followup = request.get('followup_context')

@@ -70,4 +70,6 @@ flowchart TD
 
 [发布逻辑](../app/workflow/v2/engine.py)与[结果分类](../app/workflow/v2/outcome.py)分别处理可交付内容和完成边界。`partial` 仍可生成、保存并返回报告，需结合缺口和中断原因理解。取证、语义支持、交付、人工确认解决与修复执行是不同状态。
 
+[人工修复提案](controlled-repair.md)是报告交付后的独立流程。新报告通过来源与版本准入后，用户才能创建登记动作的人工提案；operator 审批和执行分别确认。模型建议仍只读，检查点不会重放修复写操作。
+
 实际环境、预算及历史指纹见[当前 v2 导览](current-v2.md)，效果和限制见[评估阅读指南](evaluation-guide.md)。

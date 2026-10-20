@@ -11,6 +11,7 @@ export type RepairRecommendation = {
 }
 export type RepairResult = {
   run_id: string; status: string; review_status: string; execution_mode?: string; purpose?: string
+  engine_id?: string; manual_repair?: { eligible: boolean; evidence_ids?: string[] }
   incident_snapshot?: { revision: number }
   output?: { recommended_actions?: RepairRecommendation[] }
   evidence?: RepairEvidence[]
@@ -50,6 +51,7 @@ export const repairErrors: Record<string, string> = {
   REPAIR_CONFIGURATION_CHANGED: '服务配置已变化，请创建新方案并重新审批。',
   REPAIR_IN_PROGRESS: '本工单已有修复正在执行，请等待并刷新结果。',
   REPAIR_REQUIRES_REVIEWED_DIAGNOSIS: '需要通过复核且与本工单匹配的完整诊断。',
+  REPAIR_ENGINE_NOT_ELIGIBLE: '此报告未获人工修复提案准入；请核对来源、审阅及报告版本后重新诊断。',
   REPAIR_REQUIRES_INCIDENT_DIAGNOSIS: '状态核查不能作为修复来源，请使用故障诊断。',
   REPAIR_RECOMMENDATION_INCOMPLETE: '该诊断建议缺少适用条件、风险或预期验证，不能直接采用；请核对报告后填写人工提案。',
   SYNTHETIC_DIAGNOSIS_CANNOT_REPAIR_LIVE_TARGET: '合成演示不能用于真实修复。',
@@ -72,4 +74,5 @@ export function sourceMatches(incident: RepairIncident, result: RepairResult | n
     && !incident.demo_case_id && !!result && result.purpose !== 'status_check'
     && result.status === 'completed' && result.review_status === 'passed' && result.execution_mode === 'live'
     && result.run_id === incident.latest_run_id && result.incident_snapshot?.revision === incident.revision
+    && (result.engine_id !== 'autonomous_v2' || result.manual_repair?.eligible === true)
 }

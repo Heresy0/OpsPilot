@@ -28,7 +28,8 @@ const persist = () => {
 const capabilityKey = (item: { action: string; target: string }) => JSON.stringify([item.action, item.target])
 const chosenCapability = computed(() => capabilities.value.find(item => capabilityKey(item) === target.value))
 const selectedPlan = computed(() => plans.value.find(plan => plan.id === selectedId.value))
-const observations = computed(() => props.result?.evidence?.filter(item => item.kind === 'observation') || [])
+const observations = computed(() => props.result?.evidence?.filter(item => item.kind === 'observation'
+  && (props.result?.engine_id !== 'autonomous_v2' || props.result.manual_repair?.evidence_ids?.includes(item.evidence_id))) || [])
 const eligible = computed(() => sourceMatches(props.incident, props.result))
 const recommendations = computed(() => (props.result?.output?.recommended_actions || [])
   .map((item, index) => ({ item, index })).filter(({ item }) => item.requires_approval && item.repair
@@ -181,6 +182,7 @@ onUnmounted(() => { alive = false; version++; controller.abort(); window.clearIn
     <p v-if="error" class="error" role="alert">{{ error }}</p><p v-if="notice" class="notice" role="status">{{ notice }}</p>
     <p v-if="!eligible" class="hint">创建真实修复方案需要：故障诊断完成且复核通过、来自真实服务，并与当前工单修订和最新运行一致。请先查看诊断结果。</p>
     <p v-else-if="!loading && !capabilities.length" class="hint">此服务没有可用的已登记修复目标，请核对本地服务配置。</p>
+    <p v-if="eligible && result?.engine_id === 'autonomous_v2'" class="hint">当前入口用于人工修复提案。请独立核实动作适用条件；诊断审阅通过不代表修复已获批准。</p>
     <div v-if="pending" class="pending-request"><p>上次创建方案的结果尚未确认。请先刷新；重试会使用原请求内容。</p>
       <div class="actions"><button :disabled="blocked" @click="retryProposal">重试原创建请求</button><button :disabled="blocked" @click="abandonPending">放弃本地请求</button></div></div>
     <form v-if="eligible && capabilities.length" @submit.prevent="create">
@@ -197,6 +199,7 @@ onUnmounted(() => { alive = false; version++; controller.abort(); window.clearIn
         <label>预期结果与验证方法<textarea v-model="expectedResult" rows="2" maxlength="1000" placeholder="说明恢复标准以及执行后如何确认业务结果" required /></label>
         <p class="hint">采用诊断建议会自动填入上述内容；修改建议内容或证据后，将作为人工提案保存。适用条件需要人工核实，登记指标验证不能替代业务确认。</p>
         <fieldset class="evidence-list"><legend>选择支持本次动作的当前观测（1–8 条）</legend>
+          <p v-if="result?.engine_id === 'autonomous_v2'" class="hint">至少选择一条受支持故障机制引用的观测；证据关联不代表动作适用条件已经核实。</p>
           <label v-for="item in observations" :key="item.evidence_id" class="check"><input v-model="evidenceIds" type="checkbox" :value="item.evidence_id" :disabled="!evidenceIds.includes(item.evidence_id) && evidenceIds.length >= 8" /><span>{{ item.excerpt }}<small>{{ item.evidence_id }}</small></span></label>
           <p v-if="!observations.length" class="hint">没有可用于修复的当前观测证据。</p>
         </fieldset>
