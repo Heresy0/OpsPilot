@@ -53,7 +53,7 @@ class WorkflowService:
         self._incident = IncidentAdapter(self, incident_model_factory)
 
     def configure_incident_rollout(self, policy):
-        """Operator-side replacement; already accepted requests keep their frozen spec."""
+        """由运维人员更新准入策略，已接收的请求继续使用原来冻结的运行规格。"""
         from workflow.rollout import RolloutPolicy
         selected = RolloutPolicy.parse(policy)
         with self._admission_lock:
@@ -227,7 +227,7 @@ class WorkflowService:
                     "tenant_id": principal.tenant_id, "user_id": principal.user_id,
                     "run_spec": config.get('run_spec', {}),
                     **({'followup_context': config['followup_context']} if 'followup_context' in config else {}),
-                    # Credentials stay in process memory, never in the persisted/public run config.
+                    # 凭据仅保存在进程内存中，持久化和公开的运行配置均不包含凭据。
                     "_model_config": model_config, "_provider_registry": provider_registry}
                 with METRICS.lock:
                     METRICS.active += 1
@@ -288,7 +288,7 @@ class WorkflowService:
             if not run:
                 return
             if run["status"] != "running" and len(batch) < 100:
-                # Re-read after status: terminal event may commit between the two reads.
+                # 读取状态后再读一次事件，终态事件可能在两次读取之间提交。
                 tail = await asyncio.to_thread(self._store.events, run_id, after_seq, 100, principal)
                 if not tail:
                     return

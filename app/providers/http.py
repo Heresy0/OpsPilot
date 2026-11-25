@@ -1,4 +1,4 @@
-"""Bounded Prometheus/Loki reads using operator-registered query templates."""
+"""使用运维人员登记的查询模板，在限定范围内读取 Prometheus 和 Loki 数据。"""
 import hashlib
 import json
 import math
@@ -14,7 +14,7 @@ from providers.logs import LogMapping
 
 
 def validate_endpoint(base):
-    """Shared offline/runtime endpoint policy; no requests or credential reads."""
+    """离线检查和运行时共用的端点校验，不发起请求或读取凭据。"""
     if not isinstance(base, str):
         raise ProviderError('ENDPOINT_INVALID')
     try:
@@ -69,7 +69,7 @@ def request_json(base, method, path, *, params=None, authorization_env=None, tra
 
 
 def safe_text(text, *, max_chars=1800):
-    # Only sanitized log messages enter model prompts/evidence, never raw log documents.
+    # 仅将脱敏后的日志消息放进模型提示词和证据，避免传入原始日志文档。
     text = re.sub(r'(?i)\b(bearer|basic)\s+[^\s,;"\'}]+', r'\1 [REDACTED]', str(text))
     text = re.sub(r'''(?i)(["']?(?:password|token|api[_-]?key|secret|authorization|access_token|refresh_token)["']?\s*[=:]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}]+)''',
                   r'\1[REDACTED]', text)
@@ -119,8 +119,8 @@ class HTTPObservationProvider:
             rows, truncated = [], False
             point_limit = max(1, min(60, max_metric_points))
             requested_step = 60 if args.granularity == '1m' else 300
-            # Prometheus parses range endpoints at millisecond precision. Round inward
-            # and anchor the grid on the end so the latest observation remains in scope.
+            # Prometheus 以毫秒精度解析范围端点。将边界向内取整，
+            # 并以结束时间为锚点划分采样网格，确保最新观测仍在范围内。
             lower = math.ceil(args.start.timestamp() * 1000) / 1000
             query_end = math.floor(args.end.timestamp() * 1000) / 1000
             if lower > query_end:
@@ -137,7 +137,7 @@ class HTTPObservationProvider:
                 if data.get('status') != 'success' or data.get('data', {}).get('resultType') != 'matrix':
                     raise ProviderError('PROVIDER_FORMAT_INVALID')
                 series = data['data']['result']
-                # Registered queries must aggregate to one service series; do not silently mix labels.
+                # 登记的查询必须聚合为一条服务时间序列，避免混合不同标签的数据。
                 if len(series) > 1:
                     raise ProviderError('METRIC_QUERY_NOT_AGGREGATED')
                 points = series[0]['values'] if series else []
@@ -188,7 +188,7 @@ class HTTPObservationProvider:
             self.last_log_stats = {'source_rows': count, 'unusable_rows': unusable,
                                    'filtered_rows': filtered, 'retained_rows': min(len(rows), 50)}
             return rows[:50], count >= 51 or len(rows) > 50
-        # Small operator-maintained metadata; no model-supplied paths or knowledge-base credentials.
+        # 仅读取运维人员维护的少量元数据，避免使用模型提供的路径或知识库凭据。
         if name == 'search_runbooks' and self.binding.observations.get('runbook_rag'):
             from knowledge.retrieval import search_runbooks
             return search_runbooks(self.binding, scope, args, transport=self.transport)

@@ -1,4 +1,4 @@
-"""Shared authenticated run results and replay, independent of workflow type."""
+"""提供经身份验证的运行结果与事件回放接口，供各种工作流共用。"""
 import asyncio
 import json
 from uuid import UUID

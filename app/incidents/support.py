@@ -1,4 +1,4 @@
-"""Small owner-bound business rules shared by persistent and explicit test stores."""
+"""持久化存储和测试存储共用的工单归属判断及相关业务规则。"""
 from datetime import datetime, timezone
 
 

@@ -47,7 +47,7 @@ def create_app(settings=None) -> FastAPI:
     app.include_router(health_router)
     app.include_router(run_router)
     app.include_router(auth_router)
-    # Temporary read-only URL aliases for the current front end and old bookmarks.
+    # 为当前前端和旧书签临时保留只读 URL 别名。
     app.add_api_route('/api/v1/research/runs/{run_id}', get_run, methods=['GET'], include_in_schema=False)
     app.add_api_route('/api/v1/research/runs/{run_id}/events', run_events, methods=['GET'], include_in_schema=False)
     app.include_router(incident_router)

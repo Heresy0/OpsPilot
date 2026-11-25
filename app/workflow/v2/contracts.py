@@ -1,8 +1,8 @@
-"""Small model contracts and independently salvageable diagnosis items.
+"""精简模型输出契约，逐项保留有效的诊断条目。
 
-Aliases select registered source fields. They never let a model supply source
-values, ownership, approval or a workflow state. The public facts are rendered
-from the immutable observations even when every model-authored item is invalid.
+别名用于选择已登记的来源字段。来源值、归属、批准结果和工作流状态
+均由系统提供。即使模型所写条目全部无效，报告仍从不可变的观测记录
+生成可公开展示的事实。
 """
 import hashlib
 import json
@@ -17,8 +17,8 @@ from evidence.model_view import evidence_view
 from evidence.observations import source_statement
 
 CONTRACT_VERSION = 'atomic_draft_v1'
-REFERENCE_DESCRIPTION = ('Select exact R1/R2 aliases from reference_options, or an exact registered REF_ id. '
-                         'Never supply values or invent identifiers.')
+REFERENCE_DESCRIPTION = ('从 reference_options 中选择完全匹配的 R1/R2 别名，或选择已登记的完整 REF_ 标识符。'
+                         '请勿自行填写来源值或编造标识符。')
 
 
 class RefSelection(Contract):
@@ -80,12 +80,12 @@ def draft_schema(*, target_ids=None):
             slots = target_ids.get(field, [])
             schema['properties'][field]['maxItems'] = len(slots)
             schema['properties'][field]['description'] = (
-                'Only these failed server slots, in this exact array order: ' + ', '.join(slots))
+                '仅返回服务端指定的失败条目，数组顺序必须一致：' + ', '.join(slots))
     return schema
 
 
 def reference_aliases(executor):
-    """Deterministic aliases for the current immutable server registry."""
+    """按固定顺序为当前服务端不可变引用目录生成别名。"""
     return {f'R{index}': executor.references[option['reference_id']].model_copy(deep=True)
             for index, option in enumerate(diagnosis_reference_options(executor), 1)}
 
@@ -97,11 +97,11 @@ def reference_options(executor):
 
 
 def draft_input(executor, *, collection=None):
-    """All compact sources, including uncited counterevidence and query quality.
+    """汇总全部精简来源，包括未引用的反证以及查询质量。
 
-    Source capacity is bounded by the executor. Consumers must preflight the
-    complete pack against their input budget; silently removing sources could
-    remove a contradiction and cannot produce a valid semantic approval.
+    执行器限制来源规模。使用者应先核对整个证据包是否符合输入预算。
+    静默移除来源可能遗漏反证，此时不能采信语义审阅结果。
+
     """
     sources = []
     for evidence in executor.evidence.values():
@@ -123,7 +123,7 @@ def _error(code, path, *, target_id=None, category='shape'):
 
 
 def _validation_errors(exc, path, target_id):
-    # Never echo rejected values, credentials, arbitrary field names or model text.
+    # 错误响应仅使用允许的路径和错误类型，避免回显被拒绝的值、凭据、任意字段名或模型原文。
     known = {'statement', 'refs', 'counter_refs', 'level', 'action', 'condition', 'kind',
              'reference_id', 'target_id', 'relation', 'issue'}
     return [_error(item['type'], '.'.join([path, *[str(part) if isinstance(part, int) or part in known
@@ -132,7 +132,7 @@ def _validation_errors(exc, path, target_id):
 
 
 def resolve_refs(refs, executor, *, alias_map=None, path='refs'):
-    """Resolve exact selectors through shared immutable-source validation."""
+    """通过共享的不可变来源校验，解析精确的字段引用。"""
     aliases = reference_aliases(executor) if alias_map is None else alias_map
     registered = {ref.model_dump_json(): rid for rid, ref in executor.references.items()}
     selections = []
@@ -152,7 +152,7 @@ def _version(value):
 
 
 def source_facts(executor):
-    """Facts contain source values only, never a model's interpretation."""
+    """事实只记录来源中的值，模型解释由诊断条目承载。"""
     grouped = {}
     for option in diagnosis_reference_options(executor):
         evidence = executor.evidence[option['evidence_id']]
@@ -170,7 +170,7 @@ def source_facts(executor):
 
 
 def parse_draft(raw, executor, *, alias_map=None, target_ids=None):
-    """Return valid siblings and errors instead of rejecting an entire draft."""
+    """分别返回有效条目和错误，保留草稿中通过校验的部分。"""
     facts = source_facts(executor)
     errors = []
     try:
@@ -238,7 +238,7 @@ def parse_draft(raw, executor, *, alias_map=None, target_ids=None):
 
 
 def draft_correction_targets(previous, errors):
-    """Server-owned slots for one failed-item retry; valid slots are immutable."""
+    """服务端指定一轮失败条目纠正的可写位置，已通过校验的条目保持原样。"""
     slots = {}
     for field, prefix, limit in [('claims', 'C', 3), ('next_steps', 'A', 2)]:
         occupied = {item.id for item in getattr(previous, field)}
@@ -255,7 +255,7 @@ def draft_correction_targets(previous, errors):
 
 
 def merge_drafts(previous, corrected):
-    """Add corrected missing slots without replacing any valid original item."""
+    """补入纠正后的缺失条目，保留原草稿中的全部有效条目。"""
     merged = {}
     for field in ('claims', 'next_steps'):
         by_id = {item.id: item for item in getattr(corrected, field)}

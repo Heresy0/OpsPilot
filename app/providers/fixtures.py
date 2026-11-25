@@ -1,4 +1,4 @@
-"""Synthetic observations only. No gold imports, network, arbitrary paths or queries."""
+"""仅提供合成观测，不加载标准答案、不访问网络，也不接受任意路径或查询。"""
 import copy
 import json
 import re
@@ -24,7 +24,7 @@ class FixtureProvider:
     name = "synthetic_fixture"
 
     def __init__(self, case_id, principal: Principal):
-        # A server-maintained catalog, never a model-supplied filesystem path.
+        # 从服务端维护的目录选择样例，避免将模型输入当作文件路径。
         catalog = json.loads((ROOT / "catalog.json").read_text(encoding="utf-8"))
         entry = next((r for r in catalog if r["case_id"] == case_id and visible(r, principal)), None)
         if entry is None:
@@ -80,8 +80,8 @@ class FixtureProvider:
                 and visible(r, self.principal)]
         if hasattr(args, "start"):
             rows = [r for r in rows if args.start <= datetime.fromisoformat(r["timestamp"]) <= args.end]
-        # Recent measurements must survive both the per-metric cap and the message cap.
-        # Oldest-first truncation can hide the incident entirely behind healthy baselines.
+        # 每个指标的样本数上限和消息大小上限都应优先保留近期观测。
+        # 按时间从旧到新截断可能只保留健康基线，完全漏掉故障时段。
         rows = sorted(rows, key=lambda r: (-datetime.fromisoformat(r["timestamp"]).timestamp(), r["id"])) \
             if name == "get_service_metrics" else sorted(rows, key=lambda r: (r["timestamp"], r["id"]))
         if name == "get_service_metrics":
@@ -93,13 +93,13 @@ class FixtureProvider:
                     counts[metric] = counts.get(metric, 0) + 1
         else:
             selected = rows[:cap]
-        # Only safe allowlisted fields can leave this provider.
+        # 仅返回白名单中的安全字段。
         fields = {"id", "timestamp", "service", "environment", "data_version", "metric", "value", "unit",
                   "aggregation", "granularity", "category", "level", "error_code", "message", "version",
                   "summary", "config_summary", "team", "escalation", "aliases", "text", "versions",
                   "updated_at", "confirmed_at", "confirmed", "resolution", "validity"}
         result = [{k: copy.deepcopy(v) for k, v in r.items() if k in fields} for r in selected]
-        # Configuration summaries are independently allowlisted, secrets are never summarized.
+        # 配置摘要有独立白名单，避免将凭据纳入摘要。
         for row in result:
             if "config_summary" in row:
                 row["config_summary"] = {k: v for k, v in row["config_summary"].items()

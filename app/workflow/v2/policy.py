@@ -1,7 +1,7 @@
-"""Admission quotes for actual remaining stages; RunContext enforces every call.
+"""估算剩余阶段所需的准入额度，由 RunContext 约束实际调用。
 
-These helpers never reserve calls or grant a second budget. Optional rework and
-protocol correction are quoted only when they become actual pending work.
+这些辅助函数只计算额度。返工和协议纠正成为实际待办步骤后，才纳入
+计算。
 """
 from dataclasses import dataclass
 import time
@@ -24,10 +24,10 @@ class StageQuote:
 
 
 def stage_quote(*, phase='initial', enable_challenge=False, correction_needed=False):
-    """Quote one materialization and its checks, without speculative retries.
+    """估算一次草稿或修订生成及其核查所需的调用次数。
 
-    A known protocol failure may need one correction. An unused correction
-    allowance does not consume admission capacity before any failure occurs.
+    已知协议错误可能需要一次纠正。发生错误前，未使用的纠正机会
+    不计入所需的准入额度。
     """
     if phase not in {'initial', 'rework'}:
         raise ValueError('unknown collection phase')
@@ -48,12 +48,12 @@ def remaining(context):
 
 def collection_reservation(context, *, phase='initial', enable_challenge=False,
                            correction_needed=False):
-    """Protect the actual remaining stages, keeping one initial read at low caps.
+    """为实际剩余阶段预留额度，低额度下保留一次初始读取机会。
 
-    At a three-call cap the initial read and draft/review may use the whole cap.
-    The caller must leave a challenge unassessed if it cannot actually run; this
-    exception does not turn a missing check into an approval. Rework receives no
-    such exception because an existing draft must retain its complete recheck.
+    预算只有三次模型调用时，初始读取决策、草稿和审阅可以用完额度。
+    质疑无法执行时，相应条目须保持未评估。返工仍须为完整复核保留
+    所需调用次数，以便检查已有草稿。
+
     """
     models = stage_quote(phase=phase, enable_challenge=enable_challenge,
                          correction_needed=correction_needed).models
@@ -64,12 +64,12 @@ def collection_reservation(context, *, phase='initial', enable_challenge=False,
 
 def collect_stop_reason(context, *, reserve_models, new_reads=0, max_new_reads=None,
                         no_progress=0, max_no_progress=3):
-    """Explain an admission boundary without labeling saved capacity exhausted.
+    """说明取证为何停止，并区分预留额度与额度用尽。
 
-    ``new_reads`` counts novel scoped read attempts, including complete empty
-    results and provider failures. It is a local work bound, not a claim of new
-    observations or semantic progress. Reused/rejected proposals instead count
-    towards the independent consecutive ``no_progress`` bound.
+    ``new_reads`` 统计新范围的实际读取尝试，包括完整查空和来源失败。
+    它限制本阶段的工作量。观测新增与语义进展另行判断。复用或拒绝的查询
+    提案单独计入连续无进展（``no_progress``）上限。
+
     """
     view = remaining(context)
     if view.seconds <= 0:
@@ -97,7 +97,7 @@ def can_collect(context, *, reserve_models, new_reads=0, max_new_reads=None,
 
 
 def can_explore(context, *, correction_available=True):
-    """One decision, one final draft, one review, and optional protocol recovery."""
+    """检查额度是否允许一次调查决策、一次最终草稿、一次审阅和可选的协议纠正。"""
     view = remaining(context)
     return (view.models >= 3 + int(correction_available) and view.tools > 0
             and view.seconds > context.limits.reserve_seconds)

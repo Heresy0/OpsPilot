@@ -1,4 +1,4 @@
-"""Fixed application control protocol, scoped targets and conditional writes."""
+"""固定的应用控制协议，支持范围受限的目标和条件写入。"""
 import re
 from uuid import uuid4
 from providers.fixtures import ProviderError

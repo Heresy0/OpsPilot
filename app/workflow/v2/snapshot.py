@@ -1,4 +1,4 @@
-"""Explicit JSON snapshots; never serialize clients, locks or credentials."""
+"""使用明确的 JSON 快照格式，客户端、锁和凭据留在运行上下文中。"""
 from copy import deepcopy
 from datetime import datetime
 import json

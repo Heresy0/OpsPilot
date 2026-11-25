@@ -1,8 +1,8 @@
-"""A blind, bounded source-scope challenge; disagreement is not ground truth.
+"""在限定范围内独立质疑证据覆盖情况。分歧须保留为待核查事项。
 
-This optional pass can expose objections to a primary review's supported
-claims. It sees original claims and all bounded sources, never the primary
-reviewer's rationale or verdict. It cannot approve any new claim or action.
+这一步可选，用于检查初审已获支持的命题是否存在异议。质疑者只接收
+原命题和范围内的全部来源，看不到初审的理由或结论。质疑角色只能复查
+已有命题，不能批准新命题或新行动。
 """
 import json
 import time
@@ -56,11 +56,11 @@ def challenge_schema(target_ids):
 
 
 def challenge_supported(model, draft, review, executor, context, *, collection=None):
-    """One call, no repair; preserve or downgrade supported current C targets.
+    """调用一次质疑模型，不进行格式纠正。保留或降级当前已获支持的 C 类命题。
 
-    The overlay carries the original key because it concerns the same target
-    and pack. Its separate audit records both model judgments and policy;
-    neither covered nor uncovered is a programmatic proof of the claim.
+    质疑结果沿用原来的键，因为目标和证据包相同。单独的审计记录保存
+    两次模型判断和适用策略。覆盖与否均由模型判断，程序只校验契约。
+
     """
     pack_version = evidence_pack_version(executor, collection=collection)
     audit = {'policy_version': CHALLENGE_POLICY_VERSION, 'judgment_source': 'model',

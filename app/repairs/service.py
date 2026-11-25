@@ -1,4 +1,4 @@
-"""Persisted proposal -> operator approval -> single execution -> bounded verification."""
+"""保存提案，经运维人员审批后执行一次，并在限定范围内验证。"""
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import hashlib

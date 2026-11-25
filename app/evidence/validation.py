@@ -1,9 +1,9 @@
-"""Validate immutable source references; no model invocation."""
+"""直接校验不可变的证据引用，无需调用模型。"""
 from evidence.ownership import observed_owner_team
 
 
 class ReferenceValidationError(ValueError):
-    """Only fixed reasons and server-generated paths; never rejected model values."""
+    """错误仅包含固定原因和服务端生成的路径，隐藏被拒绝的模型输入值。"""
     def __init__(self, reason, path):
         self.reason, self.path = reason, path
         super().__init__(reason)

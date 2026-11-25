@@ -1,4 +1,4 @@
-"""Offline registration checks. Diagnostics contain schema paths, never input values."""
+"""离线检查服务登记配置，诊断信息仅包含字段路径，避免暴露输入值。"""
 from datetime import datetime
 import json
 from pathlib import Path
@@ -198,7 +198,7 @@ def read_configuration(path):
 
 
 def safe_location(location, data):
-    """Use ordinal positions for dictionary keys, so misplaced secrets cannot leak."""
+    """用字典键的顺序编号表示位置，避免泄露被误填为键的敏感信息。"""
     path, current, dynamic = '$', data, False
     for part in location:
         if part == '[key]':
@@ -300,7 +300,7 @@ def validate_configuration(data):
             try:
                 validate_checks(binding, target.model_dump(exclude_none=True))
             except ProviderError as exc:
-                # Reuse the executor's checks, including duplicate metrics and source requirements.
+                # 复用执行器的检查，确认指标无重复且满足数据来源要求。
                 if not any(r['level'] == 'error' and (r['path'].startswith(path)
                     or r['path'].startswith(base + '.observations.metrics') and r['path'].endswith('.freshness_query')) for r in results):
                     results.append(issue(path + '.symptom_checks', exc.code,

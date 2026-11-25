@@ -1,0 +1,3 @@
+# Optional local MCP transport; preserve the verified IT runtime pins.
+-r requirements.txt
+mcp==1.30.0

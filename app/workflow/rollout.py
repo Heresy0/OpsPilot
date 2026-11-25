@@ -1,7 +1,7 @@
-"""Deterministic admission policy; it never reads a provider or starts a shadow run.
+"""按确定性规则决定是否准入，且不会读取数据源或启动影子运行。
 
-Acceptance evidence is injected as parsed data by the service operator. File
-paths, credentials, queries and production write permissions are not policy inputs.
+验收依据由运维人员以解析后的数据提供。文件路径、凭据、查询和
+生产写权限均不参与准入决策。
 """
 from dataclasses import asdict, dataclass, field
 import hashlib
@@ -19,7 +19,7 @@ def _digest(value):
 
 
 def configuration_fingerprint(model_settings_sha256, variant, enable_challenge, limits, *, execution_mode='live'):
-    """Bind acceptance to the actual model settings and admission budget envelope."""
+    """将验收结果绑定到实际的模型配置和准入预算。"""
     return _digest({'model_settings_sha256': model_settings_sha256, 'execution_variant': variant,
                     'enable_challenge': bool(enable_challenge), 'limits': limits,
                     'execution_mode': execution_mode})

@@ -1,4 +1,4 @@
-"""Incident-row locks serialize repair state and protect concurrent business edits."""
+"""使用工单行锁串行更新修复状态，保护并发的业务修改。"""
 from copy import deepcopy
 from psycopg.types.json import Jsonb
 from incidents.support import IncidentError, now

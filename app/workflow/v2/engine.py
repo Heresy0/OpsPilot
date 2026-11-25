@@ -1,7 +1,7 @@
-"""One autonomous read loop, a small draft, and one item-level review.
+"""自主只读取证、生成精简草稿并逐条审阅。
 
-The provider and ToolExecutor remain the authority for all reads. No case IDs,
-service-specific fault paths, hidden answers, or automatic remediation live here.
+所有读取均由数据提供器和 ToolExecutor 控制。流程本身与案例 ID、
+特定服务的故障路径和隐藏答案无关，修复由独立模块处理。
 """
 from copy import deepcopy
 import json
@@ -186,8 +186,8 @@ def collect(model, executor, context, failures, repairs, *, review_feedback=None
         covered = completion([check], executor)['checks'][0]
         reusable = covered['status'] in {'satisfied', 'empty'}
         if step.tool == 'get_service_metrics':
-            # A broad aggregate may have coarser actual resolution. A narrower
-            # metric window is a new read even when one broad sample overlaps.
+            # 宽范围聚合可能具有更粗的实际分辨率。即使存在重叠采样，
+            # 缩小指标时间窗口仍算一次新读取。
             reusable = any(row['tool'] == step.tool and complete_read(row)
                 and row['args'].get('start') == args['start'] and row['args'].get('end') == args['end']
                 and covers(step.tool, row['args'], args)
@@ -259,7 +259,7 @@ def make_draft(model, executor, context, failures, repairs, stop, *, questions=N
                 payload = {**payload, 'correction': draft_errors,
                            'correction_targets': slots,
                            'instruction': '仅按correction_targets各数组顺序重新给出待修条目；已有效条目由服务器保留。'}
-                # Preserve the valid part when a retry produces different or damaged output.
+                # 重试输出与原结果不同或有缺损时，保留原结果中通过校验的部分。
                 previous = draft
                 retry_response = call_model(model_for(model, 'diagnosis'), context, 'draft', DRAFT_PROMPT, payload, draft_schema(target_ids=slots))
                 corrected, errors = parse_draft(retry_response.content, executor, target_ids=slots)
@@ -307,7 +307,7 @@ def run_challenge(model, draft, reviews, executor, context, *, reserve_after=0):
 
 def execute_review_rework(model, draft, reviews, executor, context, *, repairs=None, enable_challenge=True,
                           questions=None):
-    """One semantic round sharing the original executor, deadline and call ledger."""
+    """执行一轮语义返工，沿用原执行器、截止时间和调用账本。"""
     from workflow.v2.rework import rework_feedback, claim_rework, revision_schema, parse_revision
     repairs = {'repairs': 0, 'reviewer_repairs': 0} if repairs is None else repairs
     feedback = rework_feedback(draft, reviews, executor, collection=collection_view(executor))
@@ -369,7 +369,7 @@ def execute_review_rework(model, draft, reviews, executor, context, *, repairs=N
         context.emit({'type': 'semantic_rework_completed', 'role': 'investigation', 'round': 1,
                       'reason': 'NO_SEMANTIC_PROGRESS', 'changed_ids': [], 'withdrawn_ids': []})
         return draft, reviews, audit
-    # A new pack invalidates every previous approval, including unchanged siblings.
+    # 证据包更新后，之前的审阅批准全部失效，未改动的条目也要复核。
     reviews = review_draft(model_for(model, 'reviewer'), draft, executor, context,
                            repairs=repairs, collection=collection_view(executor),
                            allow_correction=remaining(context).models > 1 + int(enable_challenge))
@@ -385,7 +385,7 @@ def execute_review_rework(model, draft, reviews, executor, context, *, repairs=N
 
 def investigate(model, provider, principal, *, context=None, limits=None, event_log=None,
                 enable_rework=False, enable_challenge=True):
-    """Run the existing v2 stages through the bounded LangGraph orchestrator."""
+    """通过有界的 LangGraph 工作流执行现有 v2 阶段。"""
     from workflow.v2.graph import run_graph
     return run_graph(model, provider, principal, context=context, limits=limits, event_log=event_log,
                      enable_rework=enable_rework, enable_challenge=enable_challenge)

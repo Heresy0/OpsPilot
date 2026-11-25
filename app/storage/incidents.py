@@ -1,4 +1,4 @@
-"""Incident transactions use the existing run-store pool and terminal event commit."""
+"""工单事务复用运行存储的连接池和终态事件提交机制。"""
 from copy import deepcopy
 from uuid import uuid4
 from psycopg.types.json import Jsonb

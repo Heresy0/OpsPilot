@@ -1,4 +1,4 @@
-"""Paragraph splitting, with repeated ATX heading context for Markdown."""
+"""按段落切分，为 Markdown 片段补入使用井号标记的标题上下文。"""
 import re
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
@@ -16,7 +16,7 @@ def split_text(text, config, source_format='text'):
     chunks, headings, lines, fence = [], [], [], None
 
     def flush():
-        # Bound long heading context so the configured chunk limit still holds.
+        # 限制过长的标题上下文，确保片段不超过配置上限。
         prefix = '\n'.join(value for _, value in headings)
         prefix = prefix[:config.chunk_size // 2] + '\n\n' if prefix else ''
         body = '\n'.join(lines).strip()

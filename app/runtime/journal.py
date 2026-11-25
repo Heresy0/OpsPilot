@@ -1,9 +1,9 @@
-"""Fenced call receipts and bounded reconstruction of an interrupted stage.
+"""按执行代次保护调用回执，并在有限预算内重建中断阶段。
 
-A cursor is the stage's operation/event/clock ordinal. Reconstructing a stage
-reuses committed responses and historical budget observations; only its unseen
-tail may make calls, always checked against the current durable budget/deadline.
-No graph retries, extra agents, or model prompt changes are involved.
+游标对应阶段内操作、事件或时钟读数的序号。重建阶段时复用已提交的响应
+和历史预算读数。只有尚未执行的尾部可以发起新调用，并按数据库记录的
+当前预算和截止时间校验。图重试、附加模型角色和提示词变更不参与重建。
+
 """
 from contextlib import contextmanager
 from copy import deepcopy
@@ -22,8 +22,8 @@ def pause_on_interruption(operation):
         try:
             return operation(self, *args, **kwargs)
         except RecoveryInterrupted:
-            # A commit may have succeeded even when its acknowledgement/read
-            # failed. Unwinding must not append a contradictory business event.
+            # 即使提交确认或随后读取失败，事务也可能已提交。
+            # 异常退出过程中应保留已提交的业务事实，避免追加与之矛盾的事件。
             self.interrupted = True
             raise
     return guarded
@@ -66,9 +66,9 @@ class Journal:
     @pause_on_interruption
     def emit(self, event):
         if self.interrupted:
-            return True  # Resume with a new Journal, reconstructing the tail.
+            return True  # 恢复时使用新的 Journal 重建剩余阶段。
         if event.get('type') == 'workflow_completed':
-            return True  # Committed with the report and final SSE event.
+            return True  # 与报告及终态 SSE 事件一起提交。
         if self.stage_name is None:
             return False
         key = f'{self.stage_name}/event/{self.event_cursor}'
@@ -139,8 +139,8 @@ class Journal:
             'stop_reason': self.context.stop_reason}
 
     def restore_tail(self, tail):
-        # A cached outer tool result subsumes its embedding child. Reconstruct
-        # that child's accounting and committed events without calling RAG/HTTP.
+        # 外层工具结果的缓存也涵盖内部向量调用。重建该子调用的
+        # 账目与已提交事件时直接复用记录。
         for event in self.backend.event_range(self.stage_name, self.event_cursor, tail['event_cursor']):
             if not self.run.events or self.run.events[-1]['seq'] < event['seq']:
                 self.run.events.append(event)

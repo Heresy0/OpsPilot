@@ -1,1 +1,1 @@
-"""Bounded autonomous investigation with server-owned evidence and local review."""
+"""在预算内自主调查，由服务端管理证据并在本地完成审阅。"""

@@ -1,1 +1,1 @@
-"""Optional scoped pgvector runbook retrieval; no research imports."""
+"""可选的 pgvector 排障手册范围检索，不依赖研究模块。"""

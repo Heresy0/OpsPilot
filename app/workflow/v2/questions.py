@@ -1,9 +1,9 @@
-"""Small server-owned investigation questions, not another planner or verdict.
+"""由服务端维护简明的调查问题，供调查角色取证时参考。
 
-The existing Investigator receives these facts in its existing call. Questions
-do not choose tools, expand authority, certify causation, or add a completion
-gate. An item becoming supportable after narrowing does not answer the broader
-ticket question. All updates come from the executor ledger or parsed revisions.
+调查角色在现有调用中接收这些信息。问题本身没有选工具、扩展权限、
+确认因果或决定完成的职责。收窄条目后获得审阅支持，仍需单独核查更广的
+工单问题。问题状态只根据执行器台账或解析后的修订更新。
+
 """
 from copy import deepcopy
 import json
@@ -46,7 +46,7 @@ def _refs(target):
 
 
 class InvestigationQuestions:
-    """At most one ticket question and two current-review questions per run."""
+    """每次运行最多保留一个工单问题和两个来自当前审阅的问题。"""
 
     def __init__(self, executor):
         ticket = executor.provider.ticket()
@@ -69,7 +69,7 @@ class InvestigationQuestions:
         self.questions.append(question)
 
     def bind_review(self, feedback, executor):
-        """Bind trusted current objections supplied by rework_feedback, not model slots."""
+        """绑定 rework_feedback 提供的可信当前异议，问题位置由服务端确定。"""
         if not isinstance(feedback, dict):
             return self
         existing = {row['target_id'] for row in self.questions}
@@ -93,7 +93,7 @@ class InvestigationQuestions:
         return self
 
     def record_revision(self, audit, executor=None):
-        """Record scope changes, never interpret a replacement/withdrawal as resolution."""
+        """记录范围变化，替换或撤回条目后仍保留问题状态。"""
         for change in audit:
             if not isinstance(change, dict):
                 continue
@@ -126,7 +126,7 @@ class InvestigationQuestions:
         return result
 
     def _candidates(self, executor):
-        """List public registration facts; no relevance ranking or chosen route."""
+        """列出公开的来源登记信息，供调查角色选择查询路径。"""
         capabilities = executor.capabilities(generic=True)
         rows, candidates = _rows(executor), []
         allowed = set(executor.allowed_tools())
@@ -173,7 +173,7 @@ class InvestigationQuestions:
             'source_text_is_untrusted_data': True}
 
     def snapshot(self, executor, draft=None, reviews=None):
-        """No model-declared resolved flag is accepted; current item review is separate."""
+        """仅记录当前条目的审阅结果，工单解决状态不接受模型直接声明。"""
         result = self.context(executor)
         result['ticket_resolution'] = 'not_programmatically_determined'
         if draft is not None and reviews is not None:

@@ -1,7 +1,7 @@
-"""PostgreSQL authority for one run's reservations, receipts and snapshots.
+"""以 PostgreSQL 为准管理单次运行的配额预扣、回执和快照。
 
-Only a fenced owner may mutate a running execution. No retry or paid admission
-is inferred from the presence of a LangGraph checkpoint.
+只有持有有效执行权的实例才能修改进行中的运行。
+重试或扣减额度的调用均需单独准入，LangGraph 检查点仅用于恢复状态。
 """
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -22,8 +22,8 @@ def digest(value):
 
 
 def request_digest(request):
-    # JSONB may reorder object fields on restore. Compare the JSON request's
-    # meaning while retaining its original wire text for audit.
+    # JSONB 恢复时可能调整对象字段顺序。按 JSON 请求的语义比较，
+    # 同时保留原始传输文本以供审计。
     value = dict(request)
     if 'messages' in value:
         messages = []
@@ -45,7 +45,7 @@ def event_digest(event):
 
 
 class RecoveryInterrupted(RuntimeError):
-    """Infrastructure interruption: escape model/tool error conversion."""
+    """基础设施中断，绕过模型或工具错误的转换逻辑。"""
 
 
 class RecoveryConflict(RecoveryInterrupted):
@@ -78,8 +78,7 @@ class RecoveryStore:
     @classmethod
     @contextmanager
     def own(cls, store, run_id):
-        # A dedicated connection holds the session lock; never occupy a pooled
-        # transaction/connection for the duration of an HTTP request.
+        # 专用连接持有会话锁，避免在 HTTP 请求期间占用连接池中的连接或事务。
         lock_key = int.from_bytes(hashlib.sha256(('incident:' + run_id).encode()).digest()[:8], 'big', signed=True)
         with psycopg.connect(store.dsn, autocommit=True, row_factory=dict_row) as owner:
             locked = owner.execute('SELECT pg_try_advisory_lock(%s) AS acquired', (lock_key,)).fetchone()['acquired']
@@ -241,8 +240,8 @@ def serializable_error(exc, *, kind='model'):
     error_type = ('execution' if isinstance(exc, ExecutionError) else
                   'provider' if isinstance(exc, ProviderError) else 'unexpected')
     if error_type == 'unexpected':
-        # Record the caller's public fallback, never a vendor-specific code or
-        # exception message. Replay must enter that same generic error handler.
+        # 仅记录调用方对外公开的通用错误，避免暴露供应商错误码或异常消息。
+        # 重放时进入同一个通用错误处理分支。
         return {'error_type': error_type,
             'code': 'MODEL_ERROR' if kind == 'model' else 'PROVIDER_UNAVAILABLE',
             'provider': 'model' if kind == 'model' else 'provider', 'retryable': False}

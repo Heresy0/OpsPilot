@@ -1,4 +1,4 @@
-"""Read only owner teams present in registered observation evidence."""
+"""仅读取已登记观测证据中的负责团队。"""
 
 
 def observed_owner_team(item):

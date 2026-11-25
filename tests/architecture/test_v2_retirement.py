@@ -23,6 +23,20 @@ ROOT = Path(__file__).resolve().parents[2]
 ARCHIVE = ROOT / 'archive/legacy'
 
 
+def helper_ast(node):
+    """比较辅助函数实现，忽略可以翻译的说明文字。"""
+    if ast.get_docstring(node, clean=False) is not None:
+        node.body.pop(0)
+    if node.name == 'schemas':
+        # 该函数中带空格的英文长句和中文文本用于工具说明。
+        # 工具名、参数键、枚举值及描述的拼接逻辑都参与比较。
+        for part in ast.walk(node):
+            if (isinstance(part, ast.Constant) and isinstance(part.value, str)
+                    and (' ' in part.value or any('\u4e00' <= char <= '\u9fff' for char in part.value))):
+                part.value = '<description>'
+    return ast.dump(node, include_attributes=False)
+
+
 class RetirementTests(unittest.TestCase):
     def test_residual_archive_preserves_original_bytes_and_removed_module_boundary(self):
         archive = ARCHIVE / 'residual-20261019'
@@ -44,7 +58,7 @@ class RetirementTests(unittest.TestCase):
             ('app/runtime/context.py', ['reserve', 'add_usage', 'error', 'summary', 'span', 'invoke_chat_model']),
         ):
             def functions(path):
-                return {n.name: ast.dump(n, include_attributes=False) for n in ast.walk(
+                return {n.name: helper_ast(n) for n in ast.walk(
                     ast.parse(path.read_text(encoding='utf-8'))) if isinstance(n, ast.FunctionDef)}
             before, after = functions(archive / relative), functions(ROOT / relative)
             # Checkpoint recovery intentionally wraps reservations and uses a
@@ -87,11 +101,11 @@ class RetirementTests(unittest.TestCase):
             normalized_functions = {node.name: node for node in ast.walk(normalized) if isinstance(node, ast.FunctionDef)}
             for name in ('prepare_snapshot', 'summary', 'evidence_view', 'source_statement'):
                 if name in names:
-                    after[name] = ast.dump(normalized_functions[name], include_attributes=False)
+                    after[name] = helper_ast(normalized_functions[name])
             if 'reserve' in names:
                 memory_reserve = normalized_functions['_reserve_memory']
                 memory_reserve.name = 'reserve'
-                after['reserve'] = ast.dump(memory_reserve, include_attributes=False)
+                after['reserve'] = helper_ast(memory_reserve)
             for name in names:
                 self.assertEqual(before[name], after[name], f'{relative}:{name}')
         from runtime.context import RunContext
@@ -117,7 +131,7 @@ class RetirementTests(unittest.TestCase):
 
     def test_extracted_helper_bodies_are_unchanged(self):
         def definitions(path):
-            return {n.name: ast.dump(n, include_attributes=False) for n in ast.parse(path.read_text(encoding='utf-8')).body
+            return {n.name: helper_ast(n) for n in ast.parse(path.read_text(encoding='utf-8')).body
                     if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
         for old, new, names in (
             ('app/agents/protocol.py', 'app/runtime/schema.py', ['compact_schema']),

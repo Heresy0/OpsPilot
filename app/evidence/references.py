@@ -1,4 +1,4 @@
-"""Shared source selectors and expansion, independent of legacy agents."""
+"""提供通用的证据引用选择和展开逻辑，可独立于旧版 Agent 使用。"""
 from evidence.contracts import Finding, InvestigationOutput
 from evidence.model_view import evidence_view
 from evidence.validation import validate_output
@@ -12,7 +12,7 @@ class ProtocolError(ValueError):
 
 
 def diagnosis_reference_options(registry):
-    """Only source fields exposed to the model, never hidden snapshot metadata."""
+    """只列出已向模型公开的来源字段，隐藏快照元数据。"""
     if not registry.references:
         return []
     return [{'reference_id': option['reference_id'], 'evidence_id': evidence.evidence_id,

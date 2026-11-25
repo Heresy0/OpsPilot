@@ -5,7 +5,7 @@ from evidence.contracts import Window
 
 
 class IncidentCreate(Window):
-    # HTTP JSON is already decoded by FastAPI; permit ISO datetime parsing here.
+    # FastAPI 已经解析 HTTP 请求的 JSON，这里允许把 ISO 格式的日期时间字符串转换为 datetime。
     model_config = ConfigDict(extra="forbid", frozen=True, strict=False)
     title: str = Field(min_length=1, max_length=160)
     symptoms: str = Field(min_length=1, max_length=2000)

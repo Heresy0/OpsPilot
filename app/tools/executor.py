@@ -13,7 +13,7 @@ from tools.query_coverage import covering_empty, read_state
 
 
 def reference_field_paths(payload, prefix=""):
-    """Describe the actual bounded payload; never invent fields or aliases."""
+    """列出实际有效载荷中的有限字段路径，字段和别名以原始数据为准。"""
     paths = []
     for key, value in payload.items():
         path = f"{prefix}.{key}" if prefix else key
@@ -25,7 +25,7 @@ def reference_field_paths(payload, prefix=""):
 
 
 class ToolExecutor:
-    """One budget entry per real attempt; all boundaries checked before reservation."""
+    """每次实际查询尝试计入一次预算，预扣预算前先校验所有边界。"""
     def __init__(self, provider, principal: Principal, scope, context: RunContext, role="investigation"):
         self.provider, self.principal, self.scope, self.context, self.role = provider, principal, scope, context, role
         self.seen = set()
@@ -35,7 +35,7 @@ class ToolExecutor:
         self.last_query_profile = {}
 
     def capabilities(self, *, generic=False):
-        """Public registration names only; never expose endpoint URLs or query templates."""
+        """只公开登记的能力名称和元数据，隐藏端点 URL 和查询模板。"""
         if not hasattr(self.provider, 'binding'):
             if generic:
                 base = self.provider
@@ -70,22 +70,31 @@ class ToolExecutor:
                     if config.get('loki') else []}
 
     def schemas(self, *, generic=False):
+        """为当前角色生成工具说明、参数约束和已登记的可用选项。"""
         allowed = self.allowed_tools()
         descriptions = {
-            "get_service_metrics": "Read symptom-relevant metrics and healthy controls within ticket window. dependency_error_rate measures dependency failures; pool_usage/pool_wait measure application connection pressure; db_cpu is a database control; request_error_rate/request_latency show impact. Select a small useful set, not every metric. At most 60 points per metric; 1m/5m granularity.",
-            "get_service_logs": "Read one log category: dependency for connectivity/health/timeouts, configuration for authentication/configuration failures, resource for pool acquisition/load/resource pressure. Omit level/error_code unless needed: restrictive filters can hide WARN or INFO controls. Empty means no matching records, not healthy. At most 50 records within ticket window.",
-            "get_recent_changes": "Read sanitized changes within ticket window, at most 10. category deployment/configuration/scaling is optional: omit it to inspect all change kinds. Release timing alone does not prove cause.",
-            "get_service_owner": "Read registered owner for ticket service or allowed dependency alias.",
-            "search_runbooks": "Search applicable readable synthetic runbooks, at most 4 passages.",
-            "search_incidents": "Search visible confirmed active cases of applicable version, at most 4 cases.",
+            "get_service_metrics": (
+                "在工单时间窗口内查询与症状相关的指标和正常状态的对照指标。dependency_error_rate 衡量依赖故障，"
+                "pool_usage 和 pool_wait 衡量应用连接压力，db_cpu 用于数据库对照，"
+                "request_error_rate 和 request_latency 反映影响。请选择少量有用的指标。每个指标最多返回 60 个点，采样粒度为 1m 或 5m。"),
+            "get_service_logs": (
+                "查询一个日志类别。dependency 涵盖连通性、健康检查和超时，configuration 涵盖认证或配置失败，"
+                "resource 涵盖获取连接池连接、负载和资源压力。仅在需要时指定 level 或 error_code，"
+                "过严的过滤可能漏掉 WARN 或 INFO 对照记录。查空仅表示没有匹配的记录。工单时间窗口内最多返回 50 条。"),
+            "get_recent_changes": (
+                "查询工单时间窗口内已脱敏的变更记录，最多返回 10 条。category 可选 deployment、configuration 或 scaling，"
+                "省略即可检查所有变更类型。发布时间本身不足以证明因果关系。"),
+            "get_service_owner": "查询为工单服务或已授权的依赖别名登记的负责人。",
+            "search_runbooks": "检索适用且有权读取的合成排障手册，最多返回 4 个片段。",
+            "search_incidents": "检索可见、已确认、仍有效且版本适用的历史工单，最多返回 4 条。",
         }
         definitions = (self.provider.binding.observations.get('metrics', {}) if hasattr(self.provider, 'binding')
                        else {r['metric']: {} for r in self.provider.base._data['metrics']} if hasattr(self.provider, 'base')
                        else {r['metric']: {} for r in self.provider._data['metrics']} if hasattr(self.provider, '_data') else {})
-        descriptions['get_service_metrics'] = ('Read only registered metrics within the ticket window; at most 60 points per metric. '
-            'Available metrics and units: ' + json.dumps({k: v.get('unit', '') for k, v in definitions.items()})
-            + '. Select a small useful set. Missing samples do not establish health.')
-        descriptions['search_runbooks'] = 'Search registered applicable readable runbooks, at most 4 passages.'
+        descriptions['get_service_metrics'] = ('在工单时间窗口内仅查询已登记的指标，每个指标最多返回 60 个点。'
+            '可用指标和单位如下。' + json.dumps({k: v.get('unit', '') for k, v in definitions.items()})
+            + '。请选择少量有用的指标。样本缺失不足以证明服务正常。')
+        descriptions['search_runbooks'] = '检索已登记、适用且有权读取的排障手册，最多返回 4 个片段。'
         capabilities = self.capabilities(generic=generic)
         if capabilities:
             descriptions['get_service_logs'] = ('仅查询已登记的日志类别：'
@@ -99,40 +108,34 @@ class ToolExecutor:
             if (generic or self.role != 'single') and schema['function']['name'] in {
                     'get_service_metrics', 'get_service_logs', 'get_recent_changes'}:
                 schema['function']['description'] += (
-                    ' Target is the ticket service ' + self.scope.service + ' in ' + self.scope.environment
-                    + '. Logs may record its dependency interactions, but this tool cannot read a remote '
-                    'service\'s own configuration, deployment history or raw requests. '
-                    'Do not describe a ticket-service query as a remote-service check.')
+                    ' 查询目标为工单服务 ' + self.scope.service + '，环境为 ' + self.scope.environment
+                    + '。日志可能记录该服务的依赖交互。远端服务自己的配置、发布历史和原始请求均超出查询范围。'
+                    '请在结论中明确查询对象是工单服务。')
             if schema['function']['name'] == 'get_service_logs' and generic:
                 schema['function']['description'] = (
-                    'Read one registered log channel within the ticket service and authorized window. '
-                    'Available channels and field descriptions: '
+                    '在工单服务和授权时间窗口内查询一个已登记的日志渠道。'
+                    '可用渠道和字段说明如下。'
                     + json.dumps(capabilities.get('log_channels', {}), ensure_ascii=False)
-                    + '. Channel names identify registered data partitions; unknown descriptions '
-                    'do not establish a causal meaning. level and error_code are exact field filters, '
-                    'not message searches. Normally inspect unfiltered records first. A complete empty '
-                    'result only covers this channel, window and filter. Truncated results are incomplete. '
-                    'At most 50 records. This does not read a remote dependency\'s internal state.')
+                    + '。渠道名称只标识已登记的数据分区，含义未说明时应保留未知，不能据此推断因果。'
+                    'level 和 error_code 仅精确匹配结构化字段，不搜索消息正文。通常先查看未经过滤的记录。'
+                    '完整的查空结果只覆盖本次渠道、时间窗口和过滤条件。截断的结果不完整。'
+                    '最多返回 50 条记录。远端依赖的内部状态超出查询范围。')
                 schema['function']['parameters']['properties']['level']['description'] = (
-                    'Optional exact level filter. Omit for exploration; filtering can hide records at other levels.')
+                    '可选，精确匹配 level 字段。初步排查时建议省略，过滤可能漏掉其他级别的记录。')
                 schema['function']['parameters']['properties']['error_code']['description'] = (
-                    'Optional exact error_code field filter; not a message search. Prefer values observed in source fields.')
+                    '可选，只精确匹配 error_code 字段，不搜索消息正文。优先使用在来源字段中实际看到的值。')
             elif schema['function']['name'] == 'get_service_logs' and self.role != 'single':
                 schema['function']['description'] = (
-                    'Read registered logs in the ticket window. Category describes the emitting boundary, '
-                    'not the suspected root cause: dependency includes remote request outcomes '
-                    '(HTTP rejection, authentication, protocol errors, timeouts); configuration covers '
-                    'local configuration/load/validation; resource covers process/capacity/queue pressure. '
-                    'A suspected configuration cause can produce dependency logs. Prefer an unfiltered '
-                    'read until actual level/error_code fields are observed. Empty only covers this category '
-                    'and filter, never other categories. At most 50 records. '
-                    'Target is ticket service ' + self.scope.service + '; dependency records describe '
-                    'its interactions, not access to the remote service\'s internal state.')
+                    '查询工单时间窗口内已登记的日志。category 按日志的产生位置分类，不能据此判断根因。'
+                    'dependency 涵盖远程请求结果（HTTP 拒绝、认证、协议错误、超时），'
+                    'configuration 涵盖本地配置及其加载和校验，resource 涵盖进程、容量和队列压力。'
+                    '疑似配置故障也可能产生 dependency 日志。在确认实际的 level 或 error_code 字段值前，优先查询未经过滤的记录。'
+                    '查空只覆盖所选类别和过滤条件，最多返回 50 条。查询目标为工单服务 '
+                    + self.scope.service + '。依赖日志描述该服务与依赖的交互，远端服务的内部状态超出查询范围。')
                 schema['function']['parameters']['properties']['error_code']['description'] = (
                     '精确匹配error_code，不搜索正文；未从来源字段确认时省略。受限查空后重新评估过滤。')
-                # Model suggestions should discover actual source fields before
-                # proposing exact filters. The public tool validator remains
-                # compatible; this is the current role's observed vocabulary.
+                # 模型应先查看实际来源字段，再提出精确过滤条件。
+                # 这里只为当前角色列出已观测到的取值，公共工具校验仍兼容其他合法值。
                 logs = [e.payload for e in self.evidence.values() if 'message' in e.payload]
                 for field in ('level', 'error_code'):
                     values = sorted({row[field] for row in logs if row.get(field) is not None})
@@ -140,17 +143,14 @@ class ToolExecutor:
             if schema['function']['name'] == 'get_service_metrics':
                 if generic:
                     schema['function']['description'] = (
-                        'Read selected registered metrics within the authorized ticket-service window. '
-                        'Available metric metadata: '
+                        '在工单服务的授权时间窗口内查询选定的已登记指标。'
+                        '可用指标的元数据如下。'
                         + json.dumps(capabilities.get('registered_metrics', {}), ensure_ascii=False)
-                        + '. Unknown semantics must remain unknown; metric names alone do not establish '
-                        'thresholds, health or cause. At most 60 points per metric. Sampling may be '
-                        'adjusted to fit evidence capacity; the response records requested and actual '
-                        'granularity. Missing or sparse samples cannot rule out brief events. '
-                        'A narrower authorized window may provide more useful samples.')
+                        + '。指标含义不明时应保留未知，仅凭名称无法判断阈值、健康状态或原因。每个指标最多返回 60 个点。'
+                        '采样可能按证据容量调整，响应会记录请求的粒度和实际粒度。样本缺失或稀疏不足以排除短暂事件。'
+                        '在授权范围内缩小查询窗口，可能获得更有用的样本。')
                     schema['function']['parameters']['properties']['metrics']['description'] = (
-                        'Choose a small relevant set from the registered metric names using their supplied '
-                        'metadata. Unknown descriptions do not imply a diagnostic role.')
+                        '根据已提供的元数据，从登记的指标中选择少量相关指标。说明不明时应保留其诊断用途未知。')
                 if capabilities:
                     schema['function']['parameters']['properties']['metrics']['items']['enum'] = sorted(capabilities['registered_metrics'])
                 elif definitions and self.role != 'single':
@@ -170,14 +170,14 @@ class ToolExecutor:
         return {"investigation": INVESTIGATION_TOOLS, "knowledge": KNOWLEDGE_TOOLS, "single": SINGLE_TOOLS}.get(self.role, ())
 
     def validate_args(self, name, raw_args):
-        """Shared preflight for tool execution and proposed read-only rework; no calls or mutation."""
+        """为工具执行和只读返工提议校验参数，过程不查询数据或修改状态。"""
         allowed = self.allowed_tools()
         if name not in allowed or self.principal.role not in {"user", "operator"}:
             raise ExecutionError("TOOL_DENIED")
         if (self.scope.tenant_id, self.scope.user_id) != (self.principal.tenant_id, self.principal.user_id):
             raise ExecutionError("SCOPE_DENIED")
         try:
-            # Tool protocol supplies JSON datetime strings; strict JSON rejects coercion of numbers/enums.
+            # 工具协议传入 JSON 日期时间字符串，严格校验会拒绝数字或枚举的隐式类型转换。
             args = TOOL_ARGS[name].model_validate_json(json.dumps(raw_args))
             self.provider.authorize(self.principal, self.scope)
         except (ValidationError, TypeError, ValueError):
@@ -203,8 +203,8 @@ class ToolExecutor:
         return args
 
     def metric_point_limit(self, args):
-        # Plan sampling before the read, counting full snapshots and REF catalogs rather
-        # than only compact model messages. Keep the existing 12,000-character boundary.
+        # 读取前按完整快照和 REF 目录计算采样量，包括模型消息中省略的内容。
+        # 完整结果仍受 12,000 字符上限约束。
         config = self.provider.binding.observations['metrics']
         cost = 0
         for metric in args.metrics:
@@ -224,7 +224,7 @@ class ToolExecutor:
             args = self.validate_args(name, raw_args)
         except ExecutionError as exc:
             return self.rejected(exc.code)
-        # Validated filters and query window; no credentials, identity or free text.
+        # 仅记录已校验的过滤条件和查询窗口，排除凭据、身份及自由文本。
         self.last_query_profile = {key: value for key, value in args.model_dump(mode="json").items()
                                    if key in {"metrics", "granularity", "category", "level", "error_code", "start", "end"}}
         signature = (name, args.model_dump_json())
@@ -236,12 +236,10 @@ class ToolExecutor:
             self.context.emit({'type': 'query_reused', 'role': self.role, 'name': name,
                 'reason': 'complete_empty_superset', 'source_args': empty['args'],
                 'requested_args': args.model_dump(mode='json')})
-            # The original ledger remains the source; this is not a provider read
-            # and does not turn an empty result into successful task coverage.
+            # 以原始账本为准，复用查空结果不触发数据源读取，也不计为成功覆盖调查任务。
             return ToolResult(status='empty')
         result = self._query(name, args)
-        # Server-owned result ledger: failed/empty/truncated reads never become
-        # successful coverage just because a model finished its conversation.
+        # 结果账本由服务端维护。模型结束对话后，失败、查空和截断仍按原样记录。
         self.check_results[signature] = {'tool': name, 'args': args.model_dump(mode='json'),
             'status': result.status, 'truncated': result.truncated,
             'evidence_ids': [e.evidence_id for e in result.evidence],
@@ -271,7 +269,7 @@ class ToolExecutor:
                     return self.rejected("BUDGET_EXCEEDED")
                 items = []
                 for row in rows:
-                    # Count the serialized reference catalog too; only returned rows are registered.
+                    # 序列化后的引用目录也计入大小，只有实际返回的记录才会登记。
                     item = self.prepare_snapshot(name, row)
                     candidate = ToolResult(status="ok", evidence=[*items, item], truncated=truncated,
                         sample_order="latest_first" if name == "get_service_metrics" else "source_order")
@@ -324,7 +322,7 @@ class ToolExecutor:
                 value = item.payload
                 for part in option.field_path.split("."):
                     value = value[part]
-                # Extract an actual serialized field fragment, preserving escaping and JSON types.
+                # 提取实际序列化的字段片段，保留转义和 JSON 类型。
                 quote = json.dumps({option.field_path.split(".")[-1]: value}, ensure_ascii=False,
                                    sort_keys=True, separators=(",", ":"))[1:-1][:1000]
                 if quote not in item.excerpt:
@@ -332,5 +330,5 @@ class ToolExecutor:
                 self.references[option.reference_id] = EvidenceRef(evidence_id=item.evidence_id,
                     field_path=option.field_path, value=value, unit=item.payload.get("unit", ""),
                     observed_at=item.observed_from, data_version=item.data_version, quote=quote)
-        # Preserve the initial snapshot even if a caller mutates its returned nested payload.
+        # 返回深拷贝，防止调用方修改嵌套数据时影响原始快照。
         return self.evidence[item.evidence_id].model_copy(deep=True)

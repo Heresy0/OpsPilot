@@ -43,7 +43,7 @@ class RepairProposal(RepairIntent):
     revision: int = Field(ge=1)
     run_id: str = Field(min_length=1, max_length=40)
     reason: str = Field(min_length=1, max_length=500)
-    # Optional for existing API clients; new UI proposals collect all three fields.
+    # 对现有 API 客户端保持可选，新版界面创建提案时会收集全部三个字段。
     approval_details: RepairApprovalDetails | None = None
 
 

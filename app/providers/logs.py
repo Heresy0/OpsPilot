@@ -1,4 +1,4 @@
-"""Normalize registered log formats without forwarding whole event documents."""
+"""规范化已登记的日志格式，仅转发所需字段。"""
 import math
 import re
 from typing import Annotated
@@ -33,7 +33,7 @@ class LogMapping(BaseModel):
         return self
 
     def normalize(self, record):
-        """Return message/level/code; None means no usable registered log content."""
+        """返回消息、级别和错误码。None 表示没有可用的已登记日志内容。"""
         if not isinstance(record, dict):
             return None
         event = record.get(self.event_field)

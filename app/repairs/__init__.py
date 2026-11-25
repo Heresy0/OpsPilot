@@ -1,1 +1,1 @@
-"""Approval-bound remediation, separate from read-only agent tools."""
+"""审批后执行的修复流程，独立于 Agent 的只读工具。"""

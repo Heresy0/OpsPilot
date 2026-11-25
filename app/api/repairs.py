@@ -66,5 +66,5 @@ async def events(incident_id: UUID, plan_id: UUID, after_seq: int = Query(0, ge=
 async def execute(incident_id: UUID, plan_id: UUID, payload: RepairExecution,
                   service: WorkflowService = Depends(get_workflow_service),
                   principal: Principal = Depends(get_current_principal)):
-    # Blocking platform requests run off the ASGI loop; storage claim prevents duplicate execution.
+    # 阻塞的平台请求在线程中执行，避免占用 ASGI 事件循环。存储层认领操作以防止重复执行。
     return await call(service.repairs.execute, str(incident_id), str(plan_id), payload.model_dump(), principal)

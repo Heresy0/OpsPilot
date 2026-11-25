@@ -1,4 +1,4 @@
-"""Operator-owned pgvector settings; none are model/tool arguments."""
+"""由运维人员维护的 pgvector 设置，独立于模型和工具入参。"""
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 

@@ -37,7 +37,7 @@ def ticket_for(snapshot, principal):
 
 
 class BoundIncidentProvider:
-    """Exact catalog scope, new business incident ID; confirmed history stays owner-only."""
+    """沿用目录中的精确范围，使用新的工单 ID，已确认的历史记录仅对工单所有者可见。"""
     name = "synthetic_fixture_with_private_history"
 
     def __init__(self, snapshot, principal, store):
