@@ -1,4 +1,4 @@
-"""IT diagnosis execution inside the shared admission and persistence lifecycle."""
+"""在统一的准入与持久化流程中执行 IT 故障诊断。"""
 from api.auth import Principal
 from runtime.context import Limits
 from providers.bound import ticket_for, BoundIncidentProvider
@@ -162,7 +162,10 @@ class IncidentAdapter:
                       engine_id=engine, run_spec=request.get('run_spec', {}))
         result.update(task_type="incident", workflow="autonomous_v2", incident_id=snapshot['id'],
                       incident_snapshot=snapshot, memory_enabled=False)
-        return self.followup_result(request, result)
+        result = self.followup_result(request, result)
+        from repairs.source import assess_manual_source
+        result['manual_repair'] = assess_manual_source(result)
+        return result
 
     def followup_result(self, request, result):
         followup = request.get('followup_context')
@@ -181,7 +184,7 @@ class IncidentAdapter:
         return result
 
     def resume_error(self, request):
-        """Validate a persisted run without rebuilding a client or calling a model."""
+        """校验已持久化的运行记录，无需重建客户端或调用模型。"""
         from runtime.version import implementation_version
         from workflow.v2.review import REVIEW_POLICY_VERSION
         from storage.recovery import SCHEMA_VERSION

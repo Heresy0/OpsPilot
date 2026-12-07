@@ -1,4 +1,4 @@
-"""Authenticated single-file uploads; stream size is bounded before decoding."""
+"""经身份验证的单文件上传。解码前限制读取的数据量。"""
 import asyncio
 from datetime import datetime, timezone
 import hashlib

@@ -1,4 +1,4 @@
-"""Demo bearer authentication. Identity is resolved exclusively by the server."""
+"""演示环境的 Bearer 令牌认证。用户身份由服务端解析。"""
 import hashlib
 import hmac
 import json

@@ -1,4 +1,4 @@
-"""Small psycopg store: exact scoped search and atomic, conflict-checked replacement."""
+"""基于 psycopg 的存储，实现精确范围检索和带冲突检查的原子替换。"""
 from contextlib import contextmanager
 from datetime import datetime
 import hashlib
@@ -97,12 +97,12 @@ class RunbookStore:
             raise ProviderError('RAG_UNAVAILABLE') from None
 
     def initialize(self):
-        # Explicit operator import only; retrieval uses no DDL.
+        # 仅在运维人员主动导入时运行 DDL，检索无需执行 DDL。
         with self.connection() as connection, connection.transaction():
             connection.execute('CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public')
             connection.execute((Path(__file__).parent/'migrations/001_runbooks.sql').read_text(encoding='utf-8'))
-            # Even ALTER TABLE ... IF NOT EXISTS acquires an exclusive lock.
-            # Avoid it after migration so uploads can coexist with read snapshots.
+            # ALTER TABLE ... IF NOT EXISTS 也会获取排他锁。
+            # 迁移完成后跳过此语句，使上传和快照读取可以并发。
             migrated = connection.execute("""SELECT EXISTS (
                 SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.incident_runbook_documents')
                 AND attname='source_name' AND NOT attisdropped) AS ready""").fetchone()['ready']

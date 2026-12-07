@@ -1,4 +1,4 @@
-"""Render source-derived facts without adding interpretations or model calls."""
+"""直接根据来源数据呈现事实，无需调用模型或补充解释。"""
 import json
 
 def source_statement(refs, evidence):
@@ -18,7 +18,7 @@ def source_statement(refs, evidence):
         elif path in {'text', 'resolution'}:
             label = f"{item.kind} source {path}"
         else:
-            # Metadata cannot add an interpretation to substantive source fields.
+            # 只用元数据标注来源，实际来源字段的含义保持原样。
             continue
         if payload.get('source_type') == 'user_submission':
             label = f"用户提供（未经独立核验，来源：{payload.get('source_name', '')}）{label}"

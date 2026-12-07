@@ -1,4 +1,4 @@
-"""pgvector results become ordinary scoped, cited runbook evidence."""
+"""将 pgvector 检索结果转换为带范围和引用的标准排障手册证据。"""
 from contextlib import nullcontext
 from datetime import datetime
 import math
@@ -21,7 +21,7 @@ def valid_vector(vector, dimension):
 
 
 def embed(texts, config, *, query=False, transport=None, _durable=False):
-    """One HTTP request, charged to the model budget, with reported token usage."""
+    """发起一次 HTTP 请求，计入模型调用预算，并记录返回的 Token 用量。"""
     from providers.http import request_json
     if not os.getenv(config.embedding_api_key_env):
         raise ProviderError('PROVIDER_AUTH_MISSING')

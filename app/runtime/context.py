@@ -64,8 +64,8 @@ class Limits:
                    web_calls=max(1, min(48, int(os.getenv("INCIDENT_MAX_WEB_CALLS", 12)))),
                    tool_calls=max(1, min(96, int(os.getenv("INCIDENT_MAX_TOOL_CALLS", 24)))),
                    seconds=max(20, min(300, float(os.getenv("INCIDENT_MAX_SECONDS", 180)))),
-                   # Complete request characters, including schema and history;
-                   # this is separate from provider input/output token limits.
+                   # 统计请求的完整字符数，包括 Schema 和历史记录。
+                   # 服务商的输入和输出 Token 上限另行计算。
                    input_chars=max(4000, min(128000, int(os.getenv("INCIDENT_MAX_INPUT_CHARS") or cls.input_chars))))
 
 
@@ -95,7 +95,7 @@ class RunContext:
 
     def emit(self, event):
         event = {"run_id": self.run_id, "trace_id": self.run_id, "timestamp": time.time(), **event}
-        # Persist first: clients only see committed events.
+        # 先持久化事件，客户端只接收已提交的事件。
         with self.event_lock:
             if self.journal is not None and self.journal.emit(event):
                 return
@@ -104,7 +104,7 @@ class RunContext:
             record_event(event)
 
     def claim_repair(self, state, *, reviewer=False):
-        """Allow one collection correction and one reviewer correction within the run budget."""
+        """在本次运行预算内分别允许一次取证纠正和一次审阅纠正。"""
         with self.lock:
             reviewed = state.get('reviewer_repairs', 0)
             used = reviewed if reviewer else state['repairs'] - reviewed
@@ -149,7 +149,7 @@ class RunContext:
                 self.counts[key] += 1
                 if kind == "web":
                     self.counts["web_calls"] += 1
-        # Emit outside the accounting lock: callbacks may read the run summary.
+        # 在记账锁之外发送事件，回调可能需要读取运行摘要。
         for dimension, actual, limit in rejected:
             self.emit({'type': 'budget_rejected', 'kind': kind,
                        'dimension': dimension, 'actual': actual, 'limit': limit})

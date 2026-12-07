@@ -1,4 +1,4 @@
--- Applied only by explicit ingestion; ordinary diagnosis never creates tables.
+-- 仅在主动导入手册时执行，常规诊断直接使用现有表。
 CREATE TABLE IF NOT EXISTS incident_runbook_documents (
     scope_id TEXT NOT NULL CHECK (scope_id ~ '^[a-f0-9]{64}$'),
     document_id TEXT NOT NULL CHECK (document_id ~ '^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$'),

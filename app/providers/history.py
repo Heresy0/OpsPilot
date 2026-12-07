@@ -1,4 +1,4 @@
-"""Owner-only confirmed experience shared by fixture and registered providers."""
+"""为样例数据源和已登记数据源提供经确认的历史记录，记录仅对其所有者可见。"""
 import re
 from providers.fixtures import ProviderError
 from providers.http import safe_text

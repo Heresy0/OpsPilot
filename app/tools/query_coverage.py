@@ -1,4 +1,4 @@
-"""Compare scoped query arguments; no model judgment, provider reads or gold."""
+"""按授权范围比较查询参数，覆盖判断只依据已有查询记录。"""
 from datetime import datetime
 import json
 from pydantic import ValidationError
@@ -21,22 +21,21 @@ def covers(tool, actual, required):
 
 
 def complete_read(row):
-    """Only a complete source response may cover a different query.
+    """只有完整的数据源响应才能覆盖另一个查询。
 
-    A source error and a bounded/truncated sample describe an attempt, not the
-    unobserved remainder of its window. Exact attempts remain visible so a
-    caller can avoid automatically retrying the same request.
+    数据源错误和受限或截断的样本只记录本次尝试，窗口内未观测的部分仍然未知。
+    保留完全相同的查询尝试，供调用方避免自动重试同一请求。
     """
     return row['status'] in {'ok', 'empty'} and not row.get('truncated', False)
 
 
 def matching_reads(tool, args, results):
-    """Return exact attempts or complete supersets, in ledger order."""
+    """按账本顺序返回完全匹配的尝试或覆盖范围更大的完整查询。"""
     if tool not in TOOL_ARGS:
         return []
     try:
-        # Ledger arguments already use these defaults and UTC serialization.
-        # A syntactically different spelling of one request is still one attempt.
+        # 账本参数已应用这些默认值，并使用 UTC 序列化时间。
+        # 只是写法不同的同一请求仍计为一次尝试。
         args = TOOL_ARGS[tool].model_validate_json(json.dumps(args)).model_dump(mode='json')
     except (ValidationError, ValueError, TypeError):
         return []
@@ -45,7 +44,7 @@ def matching_reads(tool, args, results):
 
 
 def read_state(row):
-    """Describe acquisition quality without judging a diagnostic claim."""
+    """描述数据采集状态，诊断结论由后续流程判断。"""
     if row['status'] == 'error':
         return ('channel_unavailable' if row.get('error') in {
             'SOURCE_NOT_CONFIGURED', 'LOG_CATEGORY_NOT_REGISTERED', 'METRIC_NOT_REGISTERED',
@@ -56,10 +55,10 @@ def read_state(row):
 
 
 def covering_empty(tool, args, results):
-    """A complete empty superset cannot gain rows by narrowing its filters.
+    """覆盖范围更大的完整查询若为空，收紧其过滤条件后也不会得到记录。
 
-    Restricted, truncated, failed, or differently scoped reads do not qualify.
-    Applies only within one executor's authorized run and immutable read ledger.
+    受限、截断、失败或范围不同的查询不能用于这一判断。
+    只适用于同一个执行器的授权运行和不可变查询账本。
     """
     return next((row for row in results.values() if row['tool'] == tool
         and row['status'] == 'empty' and complete_read(row)

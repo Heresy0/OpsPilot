@@ -1,4 +1,4 @@
-"""Compact model inputs; complete snapshots and reference registries stay server-owned."""
+"""构造精简的模型输入，完整快照和引用注册表由服务端维护。"""
 FIELDS = {'id', 'metric', 'value', 'unit', 'aggregation', 'granularity', 'requested_granularity', 'category', 'level',
           'document_id',
           'error_code', 'message', 'summary', 'config_summary', 'team', 'escalation', 'text',

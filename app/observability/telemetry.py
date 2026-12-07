@@ -9,7 +9,7 @@ from threading import Lock
 
 
 class Metrics:
-    """Process-local metrics; labels are bounded operation/status names only."""
+    """进程内监控指标，标签仅使用取值有限的操作名和状态名。"""
 
     def __init__(self):
         self.lock = Lock()
@@ -49,7 +49,7 @@ class Metrics:
                 labels = (event.get("kind", "node"), event.get("name", "unknown"), event.get("status", "ok"))
                 self.counts[labels] += 1
                 duration = float(event.get("duration_ms", 0)) / 1000
-                # Aggregate, never retain one sample per request indefinitely.
+                # 聚合请求样本，避免逐条无限期保存。
                 entry = self.times[labels]
                 if not entry:
                     entry.extend([0, 0.0] + [0] * 7)
@@ -100,7 +100,7 @@ class JsonFormatter(logging.Formatter):
         message = record.getMessage()
         message = re.sub(r"\x1b\[[0-9;]*m", "", message)
         message = re.sub(r"\bsk-[\w-]+|Bearer\s+\S+", "[redacted]", message)
-        # Third-party exception text can contain connection strings.
+        # 第三方异常文本可能包含连接字符串。
         message = re.sub(r"(postgres(?:ql)?://)[^@\s]+@", r"\1[redacted]@", message)
         data = {"time": self.formatTime(record), "level": record.levelname, "logger": record.name,
                 "message": message[:1200]}

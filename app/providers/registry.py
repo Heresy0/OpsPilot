@@ -1,4 +1,4 @@
-"""Server-owned service bindings; callers never select credentials or endpoints."""
+"""服务接入配置由服务端维护，凭据和端点由登记配置确定。"""
 import hashlib
 import json
 import os
@@ -10,7 +10,7 @@ from providers.fixtures import ProviderError
 
 
 def public_capability(definition, *, metric=False):
-    """Allowlisted, bounded metadata; source queries and endpoints stay private."""
+    """仅公开白名单内的有限元数据，保护源查询和端点。"""
     from providers.http import safe_text
     fields = {'description', 'observed_object', 'source', 'version', 'limitations'}
     if metric:
@@ -99,7 +99,7 @@ class ServiceRegistry:
         if errors:
             raise ServiceConfigurationError(errors)
         bindings = []
-        # Validate without normalizing stored values: existing binding fingerprints stay stable.
+        # 校验时保留存储值的原貌，确保现有服务绑定的指纹稳定。
         for row in data['services']:
             row = dict(row)
             for key in ('users', 'dependencies'):

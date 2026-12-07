@@ -1,4 +1,4 @@
-"""Offline registration checks. Diagnostics contain schema paths, never input values."""
+"""离线检查服务登记配置，诊断信息仅包含字段路径，避免暴露输入值。"""
 from datetime import datetime
 import json
 from pathlib import Path
@@ -24,15 +24,15 @@ Query = Annotated[str, Field(min_length=1, max_length=8000), AfterValidator(nonb
 Description = Annotated[str, Field(min_length=1, max_length=600), AfterValidator(nonblank)]
 EnvName = Annotated[str, Field(pattern=r'^[A-Za-z_][A-Za-z0-9_]{0,79}$')]
 TargetName = Annotated[str, Field(min_length=1, max_length=80, pattern=r'^[A-Za-z0-9_-]+$')]
+ReadinessPath = Annotated[str, Field(max_length=180, pattern=r'^/(?:[A-Za-z0-9_-]+/)*health/ready$')]
 
 
 class ConfigModel(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True, allow_inf_nan=False)
 
 
-class Endpoint(ConfigModel):
+class Origin(ConfigModel):
     url: Query
-    authorization_env: EnvName | None = None
 
     @field_validator('url')
     @classmethod
@@ -42,6 +42,25 @@ class Endpoint(ConfigModel):
         except ProviderError as exc:
             raise ValueError(exc.code) from None
         return value
+
+
+class Endpoint(Origin):
+    authorization_env: EnvName | None = None
+
+
+class ReadinessWorkspace(ConfigModel):
+    path: ReadinessPath
+    work_order_source: Name | None = None
+
+
+class Readiness(Origin):
+    workspaces: list[ReadinessWorkspace] = Field(min_length=1, max_length=8)
+
+    @model_validator(mode='after')
+    def distinct_workspaces(self):
+        if len({workspace.path for workspace in self.workspaces}) != len(self.workspaces):
+            raise ValueError('DUPLICATE_READINESS_PATH')
+        return self
 
 
 class MetricDefinition(ConfigModel):
@@ -70,6 +89,7 @@ class LogDescription(ConfigModel):
 class Observations(ConfigModel):
     prometheus: Endpoint | None = None
     loki: Endpoint | None = None
+    readiness: Readiness | None = None
     metrics: dict[Metric, MetricDefinition] = Field(default_factory=dict)
     log_queries: dict[Literal['resource', 'dependency', 'configuration'], Query] = Field(default_factory=dict)
     log_metadata: dict[Literal['resource', 'dependency', 'configuration'], LogDescription] = Field(default_factory=dict)
@@ -150,6 +170,7 @@ class ServicesDocument(ConfigModel):
 MESSAGES = {
     'NONBLANK_REQUIRED': '必须填写非空文本。',
     'DUPLICATE_USERS': '允许访问的用户列表不能重复。',
+    'DUPLICATE_READINESS_PATH': '同一服务的就绪探测路径不能重复。',
     'ENDPOINT_INVALID': '必须填写HTTP(S)基础地址，不能包含内嵌凭据、路径、查询或片段。',
     'ENDPOINT_TLS_REQUIRED': '非本机地址必须使用HTTPS。',
     'missing': '必填字段缺失。', 'extra_forbidden': '包含不支持的字段，请按登记模板填写。',
@@ -157,8 +178,8 @@ MESSAGES = {
     'string_pattern_mismatch': '字段格式不符合登记或工具范围规则。',
 }
 SCHEMA_FIELDS = set().union(*(set(model.model_fields) for model in (
-    Endpoint, MetricDefinition, LogDescription, Observations, SymptomCheck, RepairTarget, ServiceConfig, ServicesDocument, LogMapping,
-    RunbookRAGConfig)))
+    Endpoint, Readiness, ReadinessWorkspace, MetricDefinition, LogDescription, Observations, SymptomCheck,
+    RepairTarget, ServiceConfig, ServicesDocument, LogMapping, RunbookRAGConfig)))
 
 
 def issue(path, code, message, level='error'):
@@ -198,7 +219,7 @@ def read_configuration(path):
 
 
 def safe_location(location, data):
-    """Use ordinal positions for dictionary keys, so misplaced secrets cannot leak."""
+    """用字典键的顺序编号表示位置，避免泄露被误填为键的敏感信息。"""
     path, current, dynamic = '$', data, False
     for part in location:
         if part == '[key]':
@@ -300,7 +321,7 @@ def validate_configuration(data):
             try:
                 validate_checks(binding, target.model_dump(exclude_none=True))
             except ProviderError as exc:
-                # Reuse the executor's checks, including duplicate metrics and source requirements.
+                # 复用执行器的检查，确认指标无重复且满足数据来源要求。
                 if not any(r['level'] == 'error' and (r['path'].startswith(path)
                     or r['path'].startswith(base + '.observations.metrics') and r['path'].endswith('.freshness_query')) for r in results):
                     results.append(issue(path + '.symptom_checks', exc.code,

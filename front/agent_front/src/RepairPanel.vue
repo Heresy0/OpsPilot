@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
-import { repairErrors, repairLabels, sourceMatches, type RepairCapability, type RepairIncident,
+import { repairEngineBlocked, repairErrors, repairLabels, sourceMatches, type RepairCapability, type RepairIncident,
   type RepairPlan, type RepairResult } from './repairs'
 
 const props = defineProps<{ incident: RepairIncident; result: RepairResult | null; role: string;
@@ -28,9 +28,14 @@ const persist = () => {
 const capabilityKey = (item: { action: string; target: string }) => JSON.stringify([item.action, item.target])
 const chosenCapability = computed(() => capabilities.value.find(item => capabilityKey(item) === target.value))
 const selectedPlan = computed(() => plans.value.find(plan => plan.id === selectedId.value))
-const observations = computed(() => props.result?.evidence?.filter(item => item.kind === 'observation') || [])
+const v2Report = computed(() => props.result?.engine_id === 'autonomous_v2')
+const observations = computed(() => props.result?.evidence?.filter(item => item.kind === 'observation'
+  && (!v2Report.value || props.result?.manual_repair?.evidence_ids?.includes(item.evidence_id))) || [])
+const supportsMechanism = computed(() => !v2Report.value
+  || evidenceIds.value.some(id => props.result?.manual_repair?.mechanism_evidence_ids?.includes(id)))
+const engineBlocked = computed(() => repairEngineBlocked(props.result))
 const eligible = computed(() => sourceMatches(props.incident, props.result))
-const recommendations = computed(() => (props.result?.output?.recommended_actions || [])
+const recommendations = computed(() => (v2Report.value ? [] : props.result?.output?.recommended_actions || [])
   .map((item, index) => ({ item, index })).filter(({ item }) => item.requires_approval && item.repair
     && typeof item.condition === 'string' && item.condition.trim().length > 0
     && typeof item.risk === 'string' && item.risk.trim().length > 0
@@ -51,10 +56,11 @@ const blocked = computed(() => busy.value || loading.value || props.parentBusy |
 const canCreate = computed(() => eligible.value && !!chosenCapability.value && !blocked.value
   && !pending.value && reason.value.trim().length > 0 && condition.value.trim().length > 0
   && risk.value.trim().length > 0 && expectedResult.value.trim().length > 0
-  && evidenceIds.value.length > 0 && evidenceIds.value.length <= 8)
+  && evidenceIds.value.length > 0 && evidenceIds.value.length <= 8 && supportsMechanism.value)
 const operator = computed(() => props.role === 'operator')
-const canApprove = computed(() => operator.value && state.value === 'pending_approval' && !blocked.value && approveConsent.value)
-const canExecute = computed(() => operator.value && state.value === 'approved' && !blocked.value && executeConsent.value)
+const canManagePlan = computed(() => operator.value && !!props.result && !engineBlocked.value)
+const canApprove = computed(() => canManagePlan.value && state.value === 'pending_approval' && !blocked.value && approveConsent.value)
+const canExecute = computed(() => canManagePlan.value && state.value === 'approved' && !blocked.value && executeConsent.value)
 const label = (value: string) => repairLabels[value] || value
 const when = (value: string) => new Date(value).toLocaleString('zh-CN')
 const checkLabel = (check: { metric: string; operator: string; threshold: number; max_age_seconds: number; unit?: string }) =>
@@ -81,15 +87,17 @@ const load = async () => {
   const current = ++version
   loading.value = true
   try {
-    const [available, history] = await Promise.all([api('repair-capabilities'), api('repairs')])
+    const [history, available] = await Promise.allSettled([api('repairs'), api('repair-capabilities')])
     if (!alive || current !== version) return
-    capabilities.value = available.items.filter((item: RepairCapability) => ['restart_service', 'start_service', 'resume_service', 'reload_config', 'resume_consumer', 'refresh_cache'].includes(item.action))
-    plans.value = history.items
+    if (history.status === 'rejected') throw history.reason
+    capabilities.value = available.status === 'fulfilled' ? available.value.items.filter((item: RepairCapability) => ['restart_service', 'start_service', 'resume_service', 'reload_config', 'resume_consumer', 'refresh_cache'].includes(item.action)) : []
+    plans.value = history.value.items
     const recovered = pending.value && plans.value.find(item => item.proposal.request_key === pending.value?.body.request_key)
     if (recovered) { selectedId.value = recovered.id; pending.value = null; notice.value = '已找到上次创建的方案，可继续查看和审批。' }
     if (!plans.value.some(item => item.id === selectedId.value)) selectedId.value = plans.value[plans.value.length - 1]?.id || ''
     if (!capabilities.value.some(item => capabilityKey(item) === target.value)) target.value = capabilities.value[0] ? capabilityKey(capabilities.value[0]) : ''
     persist()
+    if (available.status === 'rejected' && eligible.value) throw available.reason
   } finally { if (alive && current === version) loading.value = false }
 }
 const guarded = async (work: () => Promise<void>) => {
@@ -110,7 +118,7 @@ const useSuggestion = () => {
   evidenceIds.value = choice.repair.evidence_ids.filter(id => observations.value.some(item => item.evidence_id === id))
 }
 const postProposal = async () => {
-  if (!pending.value) return
+  if (!pending.value || engineBlocked.value) return
   // Retrying an uncertain creation uses the exact stored request, never a fresh allowance.
   const plan = await api(pending.value.route, 'POST', pending.value.body) as RepairPlan
   if (!alive) return
@@ -140,14 +148,14 @@ const retryProposal = () => guarded(postProposal)
 const abandonPending = () => { pending.value = null; persist(); notice.value = '已放弃本地创建请求；如后端已创建方案，它仍保留在方案列表中。' }
 const approve = (decision: 'approve' | 'reject') => guarded(async () => {
   const plan = selectedPlan.value
-  if (!plan || !operator.value || (decision === 'approve' && (!approveConsent.value || state.value !== 'pending_approval'))) return
+  if (!plan || !canManagePlan.value || state.value !== 'pending_approval' || (decision === 'approve' && !approveConsent.value)) return
   acceptPlan(await api(`repairs/${plan.id}/approval`, 'POST', { digest: plan.digest, decision }))
   approveConsent.value = false; executeConsent.value = false
   notice.value = decision === 'approve' ? '方案已批准。需要单独确认并点击执行，才会执行所选动作。' : '方案已拒绝。'
 })
 const execute = () => guarded(async () => {
   const plan = selectedPlan.value
-  if (!plan || !operator.value || !executeConsent.value || state.value !== 'approved') return
+  if (!plan || !canManagePlan.value || !executeConsent.value || state.value !== 'approved') return
   saved.executionKeys[plan.id] ||= plan.execution_key || crypto.randomUUID(); persist()
   executeConsent.value = false; executingRequest.value = true
   try { acceptPlan(await api(`repairs/${plan.id}/execute`, 'POST', { request_key: saved.executionKeys[plan.id] })) }
@@ -175,15 +183,17 @@ onUnmounted(() => { alive = false; version++; controller.abort(); window.clearIn
 </script>
 
 <template>
-  <section class="repair-panel" aria-label="修复方案与执行">
-    <header><div><h3>修复方案与执行</h3><p class="hint">先创建方案，再审批，最后单独执行。读取方案和刷新结果不会启动诊断或执行修复。</p></div>
-      <button :disabled="busy || loading || parentBusy" @click="refresh">{{ loading ? '读取中…' : '刷新修复方案' }}</button></header>
+  <section class="repair-panel" :aria-label="engineBlocked ? '修复记录' : '修复方案与执行'">
+    <header><div><h3>{{ engineBlocked ? '修复记录' : '修复方案与执行' }}</h3><p v-if="!engineBlocked" class="hint">先创建方案，再审批，最后单独执行。读取方案和刷新结果不会启动诊断或执行修复。</p></div>
+      <button class="secondary" :disabled="busy || loading || parentBusy" @click="refresh">{{ loading ? '读取中…' : '刷新修复方案' }}</button></header>
     <p v-if="error" class="error" role="alert">{{ error }}</p><p v-if="notice" class="notice" role="status">{{ notice }}</p>
-    <p v-if="!eligible" class="hint">创建真实修复方案需要：故障诊断完成且复核通过、来自真实服务，并与当前工单修订和最新运行一致。请先查看诊断结果。</p>
+    <p v-if="engineBlocked" class="hint">{{ repairErrors.REPAIR_ENGINE_NOT_ELIGIBLE }}</p>
+    <p v-else-if="!eligible" class="hint">创建真实修复方案需要：故障诊断完成且复核通过、来自真实服务，并与当前工单修订和最新运行一致。请先查看诊断结果。</p>
     <p v-else-if="!loading && !capabilities.length" class="hint">此服务没有可用的已登记修复目标，请核对本地服务配置。</p>
-    <div v-if="pending" class="pending-request"><p>上次创建方案的结果尚未确认。请先刷新；重试会使用原请求内容。</p>
-      <div class="actions"><button :disabled="blocked" @click="retryProposal">重试原创建请求</button><button :disabled="blocked" @click="abandonPending">放弃本地请求</button></div></div>
+    <div v-if="pending" class="pending-request"><p>上次创建方案的结果尚未确认。请先刷新方案列表。</p>
+      <div class="actions"><button v-if="!engineBlocked" class="secondary" :disabled="blocked" @click="retryProposal">重试原创建请求</button><button class="secondary" :disabled="blocked" @click="abandonPending">放弃本地请求</button></div></div>
     <form v-if="eligible && capabilities.length" @submit.prevent="create">
+      <p v-if="v2Report" class="hint">当前入口用于人工修复提案。请独立核实动作适用条件，创建方案后仍需审批。</p>
       <fieldset :disabled="blocked || !!pending">
         <div class="grid">
           <label>已登记动作<select v-model="target" @change="suggestion = ''"><option v-for="cap in capabilities" :key="capabilityKey(cap)" :value="capabilityKey(cap)">{{ cap.target }} · {{ label(cap.action) }}</option></select></label>
@@ -197,6 +207,7 @@ onUnmounted(() => { alive = false; version++; controller.abort(); window.clearIn
         <label>预期结果与验证方法<textarea v-model="expectedResult" rows="2" maxlength="1000" placeholder="说明恢复标准以及执行后如何确认业务结果" required /></label>
         <p class="hint">采用诊断建议会自动填入上述内容；修改建议内容或证据后，将作为人工提案保存。适用条件需要人工核实，登记指标验证不能替代业务确认。</p>
         <fieldset class="evidence-list"><legend>选择支持本次动作的当前观测（1–8 条）</legend>
+          <p v-if="v2Report" class="hint">至少选择一条受支持故障机制引用的观测。</p>
           <label v-for="item in observations" :key="item.evidence_id" class="check"><input v-model="evidenceIds" type="checkbox" :value="item.evidence_id" :disabled="!evidenceIds.includes(item.evidence_id) && evidenceIds.length >= 8" /><span>{{ item.excerpt }}<small>{{ item.evidence_id }}</small></span></label>
           <p v-if="!observations.length" class="hint">没有可用于修复的当前观测证据。</p>
         </fieldset>
@@ -221,18 +232,18 @@ onUnmounted(() => { alive = false; version++; controller.abort(); window.clearIn
       <dl><dt>影响</dt><dd>{{ selectedPlan.impact }}</dd><dt>失败处理</dt><dd>{{ selectedPlan.rollback }}</dd><dt>平台验证</dt><dd>{{ selectedPlan.success_condition }}</dd>
         <dt>症状验证</dt><dd><p v-for="check in selectedPlan.symptom_checks" :key="check.metric">{{ checkLabel(check) }}</p></dd>
         <dt>验证预算</dt><dd>最多 {{ selectedPlan.verification_budget.attempts }} 次，间隔 {{ selectedPlan.verification_budget.interval_seconds }} 秒</dd></dl>
-      <p v-if="!operator" class="hint">当前身份可以查看和提案；审批与执行需要本工单所属的 operator。</p>
-      <template v-if="operator && state === 'pending_approval'">
+      <p v-if="!operator && !engineBlocked" class="hint">当前身份可以查看和提案；审批与执行需要本工单所属的 operator。</p>
+      <template v-if="canManagePlan && state === 'pending_approval'">
         <label class="check consent"><input v-model="approveConsent" type="checkbox" :disabled="blocked" /><span>我已核对目标、证据、适用条件、风险和预期验证，已确认允许执行，同意此方案。</span></label>
-        <div class="actions"><button class="primary" :disabled="!canApprove" @click="approve('approve')">批准方案</button><button :disabled="blocked" @click="approve('reject')">拒绝方案</button></div>
+        <div class="actions"><button class="primary" :disabled="!canApprove" @click="approve('approve')">批准方案</button><button class="secondary" :disabled="blocked" @click="approve('reject')">拒绝方案</button></div>
       </template>
-      <template v-if="operator && state === 'approved'">
+      <template v-if="canManagePlan && state === 'approved'">
         <label class="check consent"><input v-model="executeConsent" type="checkbox" :disabled="blocked" /><span>我确认现在对 {{ selectedPlan.proposal.target }} 执行{{ label(selectedPlan.proposal.action) }}，已知晓上述影响。</span></label>
-        <button class="execute" :disabled="!canExecute" @click="execute">{{ saved.executionKeys[selectedPlan.id] ? '确认原执行请求 / 读取结果' : '执行已批准方案' }}</button>
+        <button class="primary execute" :disabled="!canExecute" @click="execute">{{ saved.executionKeys[selectedPlan.id] ? '确认原执行请求 / 读取结果' : '执行已批准方案' }}</button>
       </template>
       <p v-if="running" class="notice" role="status">正在执行或验证恢复，页面只自动读取阶段进度；切勿通过其他方式重复执行动作。</p>
       <p v-if="state === 'verified'" class="success">恢复验证通过。请再确认业务结果，之后在下方人工确认解决工单。</p>
-      <p v-if="['expired', 'source_changed', 'configuration_changed'].includes(state)" class="hint">此方案已失效，需按当前工单和服务配置创建新方案并重新审批。</p>
+      <p v-if="['expired', 'source_changed', 'configuration_changed'].includes(state)" class="hint">{{ engineBlocked ? '此方案已失效，仍可查阅阶段记录。' : '此方案已失效，需按当前工单和服务配置创建新方案并重新审批。' }}</p>
       <p v-if="state === 'manual_required'" class="error">恢复未得到确认或执行已中断，请根据阶段记录人工处理。</p>
       <details open><summary>修复阶段记录（{{ selectedPlan.events.length }} 条）</summary><ol class="events"><li v-for="event in selectedPlan.events" :key="event.seq"><strong>{{ label(event.type) }}</strong><span>{{ when(event.at) }}{{ event.attempt ? ` · 第 ${event.attempt} 次` : '' }}</span>
         <p v-if="event.code">{{ repairErrors[event.code] || event.code }}</p><p v-if="event.passed !== undefined">{{ event.passed ? '验证通过' : '尚未满足恢复条件' }}</p>
@@ -243,22 +254,92 @@ onUnmounted(() => { alive = false; version++; controller.abort(); window.clearIn
 </template>
 
 <style scoped>
-.repair-panel { background: #fff; border: 1px solid #dce3ed; border-radius: 12px; padding: 20px; margin-bottom: 18px; }
-header, .plan-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; } h3, h4 { margin: 0 0 12px; }
-.hint, small { font-size: 13px; color: #5b6a7d; line-height: 1.7; overflow-wrap: anywhere; } small { display: block; }
-button, input, select, textarea { font: inherit; } button { border: 1px solid #bdc9d9; background: #eef4fc; color: #203047; border-radius: 6px; padding: 9px 14px; }
-label { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; font-size: 14px; } input, select, textarea { min-width: 0; width: 100%; border: 1px solid #bdc9d9; border-radius: 6px; padding: 9px; }
-fieldset { min-width: 0; border: 0; padding: 0; } .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.check { flex-direction: row; gap: 10px; align-items: flex-start; line-height: 1.7; } .check input { width: 17px; height: 17px; margin-top: 4px; flex-shrink: 0; }
-.evidence-list { max-height: 260px; overflow: auto; margin: 15px 0; padding: 12px; border: 1px solid #dce3ed; border-radius: 8px; } legend { font-size: 14px; }
-.actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }.primary { background: #346bd6; color: #fff; border-color: #346bd6; }.execute { background: #b74428; border-color: #b74428; color: #fff; }
-.plan-card { margin-top: 18px; border: 1px solid #dce3ed; border-radius: 9px; padding: 18px; }.status { border-radius: 6px; padding: 5px 8px; background: #eef3fb; font-size: 13px; }.verified { background: #e5f5eb; color: #256545; }
-.consent, .impact, .pending-request { padding: 12px; border: 1px solid #f0dbb3; border-radius: 8px; background: #fff7e8; line-height: 1.8; }
-.approval-details { margin: 16px 0; padding: 14px; border: 1px solid #dce3ed; border-radius: 8px; background: #f7f9fc; }
+.repair-panel {
+  min-width: 0;
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+header, .plan-heading { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 12px; }
+header > div { flex: 1 1 270px; min-width: 0; }
+h3, h4 { margin: 0 0 8px; font-weight: 600; }
+h3 { font-size: 17px; }
+h4 { font-size: 15px; overflow-wrap: anywhere; }
+.hint, small { color: var(--muted); font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
+header .hint { margin: 0 0 8px; }
+small { display: block; }
+
+label { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin-bottom: 12px; font-size: 13px; font-weight: 550; }
+select, textarea { width: 100%; min-width: 0; }
+fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 12px; }
+.check { flex-direction: row; align-items: flex-start; gap: 8px; line-height: 1.7; }
+.check input { flex: none; margin: 3px 0 0; }
+.check span { min-width: 0; overflow-wrap: anywhere; }
+
+.evidence-list {
+  max-height: 260px;
+  overflow: auto;
+  margin: 15px 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+
+legend { max-width: 100%; padding: 0 4px; font-size: 13px; font-weight: 600; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.execute { border-color: var(--danger); background: var(--danger); }
+.execute:hover:enabled { border-color: #7f2c27; background: #7f2c27; }
+
+.plan-card {
+  margin-top: 16px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow-wrap: anywhere;
+}
+
+.status { padding: 4px 9px; border-radius: 20px; background: var(--surface-soft); color: var(--muted); font-size: 12px; font-weight: 600; }
+.status.pending_approval, .status.executing { color: var(--action); box-shadow: inset 0 0 0 1px var(--line); }
+.status.approved, .status.verified { background: var(--success-bg); color: var(--success); }
+.status.manual_required, .status.rejected { background: var(--danger-bg); color: var(--danger); }
+
+.consent, .impact, .pending-request, .error, .notice, .success {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.consent, .impact, .pending-request, .notice { color: var(--ink); background: var(--surface-soft); }
+.pending-request p { margin-top: 0; }
+.pending-request .actions { margin-bottom: 0; }
+.error { color: var(--danger); border-color: var(--danger-line); background: var(--danger-bg); }
+.success { color: var(--success); background: var(--success-bg); }
+
+.approval-details { margin: 16px 0; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft); }
 .approval-details dd { white-space: pre-wrap; }
-dl { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 10px; font-size: 14px; line-height: 1.8; } dt { color: #5b6a7d; } dd { margin: 0; overflow-wrap: anywhere; } dd p { margin: 0; }
-.error, .notice, .success { padding: 12px; border-radius: 8px; line-height: 1.8; overflow-wrap: anywhere; }.error { background: #fff1ed; color: #a32a23; }.notice { background: #eef4fc; }.success { background: #e5f5eb; color: #256545; }
-details { margin-top: 14px; } summary { cursor: pointer; font-size: 14px; }.events { padding-left: 22px; }.events li { margin: 12px 0; }.events span { display: block; color: #5b6a7d; font-size: 12px; margin-top: 5px; }.events p { margin: 5px 0; }
-pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 300px; overflow: auto; background: #f0f4f9; padding: 12px; font-size: 12px; }
-@media(max-width: 850px) { header, .plan-heading { flex-direction: column; }.grid { grid-template-columns: 1fr; } dl { grid-template-columns: 1fr; gap: 4px; } dd { margin-bottom: 8px; } }
+dl { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 8px 10px; font-size: 13px; line-height: 1.7; }
+dt { color: var(--muted); }
+dd { margin: 0; overflow-wrap: anywhere; }
+dd p { margin: 0; }
+details { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
+summary { cursor: pointer; font-size: 14px; font-weight: 550; }
+summary::marker { color: var(--muted); }
+.events { padding-left: 22px; }
+.events li { margin: 12px 0; }
+.events span { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; }
+.events p { margin: 5px 0; }
+pre { max-height: 300px; overflow: auto; padding: 12px; border-radius: 8px; background: var(--surface-soft); white-space: pre-wrap; font-size: 12px; }
+
+@media (max-width: 680px) {
+  .repair-panel { padding: 16px; }
+  .grid { grid-template-columns: 1fr; }
+  dl { grid-template-columns: 1fr; gap: 4px; }
+  dd { margin-bottom: 6px; }
+}
 </style>

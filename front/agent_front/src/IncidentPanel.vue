@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { readEvents } from './sse'
 import ReportView from './ReportView.vue'
 import RepairPanel from './RepairPanel.vue'
 import FollowupPanel from './FollowupPanel.vue'
+import GrafanaEvidence from './GrafanaEvidence.vue'
 import type { RepairRecommendation } from './repairs'
 
 type Fields = { title: string; symptoms: string; service: string; environment: string; service_version: string;
@@ -13,6 +14,7 @@ type Incident = Fields & { id: string; revision: number; latest_run_id: string |
 type Demo = { case_id: string; synthetic: boolean; fields: Fields }
 type Service = { service: string; environment: string; service_version: string; metrics: { name: string; unit: string }[] }
 type Result = { run_id: string; status: string; business_result: string; review_status: string; final: string; execution_mode?: string;
+  engine_id?: string; repair_eligible?: boolean;
   followup?: { parent_run_id: string; submissions: { submitted_by: string; submitted_at: string; note: string; observations: { source_name: string; service: string; observed_at: string; content: string }[] }[] };
   run_summary: { model_calls?: number; tool_calls?: number; termination_reason?: string; duration_ms?: number };
   purpose?: 'diagnosis' | 'status_check';
@@ -20,9 +22,49 @@ type Result = { run_id: string; status: string; business_result: string; review_
   evidence?: { evidence_id: string; kind: string; excerpt: string; payload: unknown; locator: string; data_version: string; hash: string }[];
   task_results?: unknown[]; reviews?: unknown[]; negotiation?: unknown[]; incident_snapshot?: Incident }
 type RunEvent = { seq: number; type: string; role?: string; name?: string; status?: string; reason?: string; message?: string }
-const props = defineProps<{ ready: boolean; tenantId: string; userId: string; role: string;
+const tabs = [
+  { id: 'info', label: '工单信息' },
+  { id: 'diagnosis', label: '诊断' },
+  { id: 'evidence', label: '观测图表' },
+  { id: 'history', label: '历史' },
+] as const
+type TicketTab = typeof tabs[number]['id']
+const props = defineProps<{ ready: boolean; workbenchActive: boolean; tenantId: string; userId: string; role: string; demoIncidentId?: string;
   fetcher: (url: string, options?: RequestInit) => Promise<Response> }>()
+const emit = defineEmits<{ 'service-catalog': [catalog: Service[] | null] }>()
 const items = ref<Incident[]>([]), demos = ref<Demo[]>([]), services = ref<Service[]>([]), selected = ref<Incident | null>(null)
+const activeTab = ref<TicketTab>('info')
+const creating = ref(false), mobileDetailOpen = ref(false)
+const listHeading = ref<HTMLHeadingElement | null>(null)
+const editorHeading = ref<HTMLHeadingElement | null>(null)
+const tabList = ref<HTMLElement | null>(null)
+let listFocusTarget: HTMLElement | null = null
+const showDetail = async (trigger: EventTarget | null) => {
+  listFocusTarget = trigger instanceof HTMLElement ? trigger : null
+  mobileDetailOpen.value = true
+  await nextTick()
+  editorHeading.value?.focus()
+}
+const returnToList = async () => {
+  mobileDetailOpen.value = false
+  await nextTick()
+  if (listFocusTarget?.isConnected) listFocusTarget.focus()
+  else listHeading.value?.focus()
+}
+const handleTabKey = async (event: KeyboardEvent, index: number) => {
+  let target: number
+  switch (event.key) {
+    case 'ArrowLeft': target = (index - 1 + tabs.length) % tabs.length; break
+    case 'ArrowRight': target = (index + 1) % tabs.length; break
+    case 'Home': target = 0; break
+    case 'End': target = tabs.length - 1; break
+    default: return
+  }
+  event.preventDefault()
+  activeTab.value = tabs[target]!.id
+  await nextTick()
+  tabList.value?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus()
+}
 const chosenService = ref(''), paidAuthorized = ref(false)
 const chosenDemo = ref(''), error = ref(''), notice = ref(''), busy = ref(false), connecting = ref(false)
 const repairBusy = ref(false), followupBusy = ref(false)
@@ -39,12 +81,30 @@ const form = ref<Fields>(emptyFields())
 const key = `incident.workspace.${props.tenantId}.${props.userId}`
 type Saved = { incidentId: string; runId?: string; seq?: number; pending?: { request_key: string; execution_mode: string; model_budget?: number; tool_budget?: number }; confirmationKey?: string }
 const saved = ref<Saved | null>(null)
-let alive = true, generation = 0, streamController: AbortController | null = null
+let alive = true, generation = 0, listRequest = 0, streamController: AbortController | null = null
 const pageController = new AbortController()
 const statuses: Record<string, string> = { open: '待排查', investigating: '诊断中', awaiting_confirmation: '待人工确认', resolved: '已解决',
   running: '运行中', completed: '执行完成', partial: '有限结果', failed: '执行失败', diagnosis_available: '诊断可查看',
   needs_information: '需要补充信息', escalation_recommended: '建议升级', status_checked: '所列观测核查完成',
   passed: '模型复核通过', not_performed: '未复核' }
+const ticketHeading = computed(() => {
+  if (creating.value) return '新建工单'
+  return selected.value?.title || '工单详情'
+})
+const showDiagnosisMeta = computed(() => activeTab.value === 'diagnosis')
+const showPaidOptions = computed(() => mode.value === 'live' && !props.demoIncidentId)
+const runSummary = computed(() => {
+  const status = statuses[runStatus.value] || runStatus.value || '正在读取'
+  return `运行 ${runId.value} · ${status}${connecting.value ? ' · 正在接收事件' : ''}`
+})
+const resultSummary = computed(() => {
+  const report = result.value
+  if (!report) return ''
+  const business = statuses[report.business_result] || report.business_result
+  const review = statuses[report.review_status] || report.review_status
+  const execution = report.execution_mode === 'scripted_control_only' ? '脚本控制演示 · ' : ''
+  return `业务结果：${business} · 审查：${execution}${review}`
+})
 const locked = computed(() => repairBusy.value || followupBusy.value || ['investigating', 'resolved'].includes(selected.value?.business_status || ''))
 const bindingKey = (row: { service: string; environment: string; service_version: string }) =>
   JSON.stringify([row.service, row.environment, row.service_version])
@@ -58,7 +118,8 @@ const validForm = computed(() => {
 const validBudget = computed(() => Number.isInteger(modelBudget.value) && modelBudget.value >= 6 && modelBudget.value <= 16
   && Number.isInteger(toolBudget.value) && toolBudget.value >= 1 && toolBudget.value <= 24)
 const purposeSaved = computed(() => !!selected.value && form.value.purpose === (selected.value.purpose || 'diagnosis'))
-const permittedStart = computed(() => purposeSaved.value && (mode.value === 'live' ? paidAuthorized.value && validBudget.value : !!selected.value?.demo_case_id))
+const permittedStart = computed(() => purposeSaved.value && (mode.value === 'live'
+  ? !props.demoIncidentId && paidAuthorized.value && validBudget.value : !!selected.value?.demo_case_id))
 const businessLabel = (row: Incident) => row.purpose === 'status_check' && row.business_status === 'awaiting_confirmation'
   ? '待查看核查结果' : statuses[row.business_status] || row.business_status
 const localTime = (value: string) => {
@@ -95,8 +156,9 @@ const guarded = async (work: () => Promise<void>) => {
   finally { if (alive) busy.value = false }
 }
 const refreshList = async () => {
+  const request = ++listRequest
   const data = await (await api(`incidents?offset=${offset.value}&limit=20`)).json()
-  if (alive) items.value = data.items
+  if (alive && request === listRequest) items.value = data.items
 }
 const fieldsOf = (row: Incident): Fields => {
   const fields = emptyFields()
@@ -135,14 +197,25 @@ const reconnect = async () => {
       if (event.type === 'final') { result.value = event as Result; runStatus.value = event.status || ''; }
     })
     if (alive && current === generation) {
-      selected.value = await (await api(`incidents/${iid}`)).json()
+      const latest = await (await api(`incidents/${iid}`)).json()
+      if (!alive || current !== generation) return
+      selected.value = latest
       await refreshList()
-      if (runStatus.value === 'running') throw new Error('事件连接已断开，点击重新连接继续查看。')
+      if (alive && current === generation && runStatus.value === 'running') throw new Error('事件连接已断开，点击重新连接继续查看。')
     }
   } finally { if (current === generation) connecting.value = false }
 }
+const readCurrentRun = () => {
+  const request = reconnect()
+  const current = generation
+  void request.catch((reason: unknown) => {
+    if (!alive || current !== generation || (reason instanceof Error && reason.name === 'AbortError')) return
+    error.value = reason instanceof Error ? reason.message : '读取诊断结果失败'
+  })
+}
 const view = async (row: Incident) => {
   stopStream(); selected.value = row; form.value = fieldsOf(row); chosenDemo.value = row.demo_case_id || ''
+  creating.value = false
   chosenService.value = row.demo_case_id ? '' : bindingKey(row)
   paidAuthorized.value = false
   result.value = null; events.value = []; runId.value = ''; runStatus.value = ''; cause.value = ''; resolution.value = ''
@@ -152,15 +225,24 @@ const view = async (row: Incident) => {
   if (saved.value.pending?.tool_budget) toolBudget.value = saved.value.pending.tool_budget
   save()
   // Keep admission buttons usable while the subscription is open.
-  void reconnect().catch(e => { if (alive && e.name !== 'AbortError') error.value = e.message })
+  readCurrentRun()
 }
-const newTicket = () => {
+const openTicket = (row: Incident, trigger: EventTarget | null) => guarded(async () => {
+  if (selected.value?.id !== row.id) {
+    activeTab.value = row.latest_run_id ? 'diagnosis' : 'info'
+    await view(row)
+  }
+  await showDetail(trigger)
+})
+const newTicket = (trigger: EventTarget | null) => guarded(async () => {
   stopStream(); selected.value = null; form.value = emptyFields(); chosenDemo.value = ''
+  activeTab.value = 'info'; creating.value = true
   chosenService.value = ''; paidAuthorized.value = false
   result.value = null; events.value = []; runId.value = ''; runStatus.value = ''; saved.value = null
   sessionStorage.removeItem(key); error.value = ''; notice.value = ''
   if (services.value.length === 1) { chosenService.value = bindingKey(services.value[0]!); fillService() }
-}
+  await showDetail(trigger)
+})
 const fillService = () => {
   const service = selectedBinding.value
   if (!service) return
@@ -191,9 +273,9 @@ const start = () => guarded(async () => {
   save()
   const started = await (await api(`incidents/${selected.value.id}/diagnoses`, jsonOptions('POST', saved.value.pending))).json()
   saved.value.runId = started.run_id; saved.value.seq = 0; saved.value.pending = undefined; save()
-  runId.value = started.run_id; result.value = null; events.value = []
+  runId.value = started.run_id; runStatus.value = 'running'; result.value = null; events.value = []
   paidAuthorized.value = false
-  void reconnect().catch(e => { if (alive && e.name !== 'AbortError') error.value = e.message })
+  readCurrentRun()
 })
 const confirm = () => guarded(async () => {
   if (!selected.value || !result.value || !saved.value) return
@@ -205,21 +287,42 @@ const confirm = () => guarded(async () => {
   await refreshList(); notice.value = '已人工确认解决，经验可在当前身份和适用版本下检索'
 })
 const followupStarted = async () => {
-  if (!selected.value) return
+  const iid = selected.value?.id
+  if (!iid) return
   try {
-    const row = await (await api(`incidents/${selected.value.id}`)).json()
-    if (alive) { await view(row); await refreshList(); notice.value = '已启动关联诊断，原报告可在诊断历史中查看' }
-  } catch (value) { if (alive) error.value = value instanceof Error ? value.message : '请读取结果，确认关联诊断状态' }
+    const row = await (await api(`incidents/${iid}`)).json()
+    if (!alive || selected.value?.id !== iid) return
+    await view(row)
+    await refreshList()
+    if (alive && selected.value?.id === iid) notice.value = '已启动关联诊断，原报告可在诊断历史中查看'
+  } catch (value) {
+    if (alive && selected.value?.id === iid) error.value = value instanceof Error ? value.message : '请读取结果，确认关联诊断状态'
+  }
 }
 onMounted(() => {
   if (!props.ready) return
   void guarded(async () => {
+    let catalog: Service[]
+    try {
+      const { items } = await (await api('incident-services')).json()
+      if (!Array.isArray(items)) throw new Error('服务目录暂不可用。')
+      catalog = items
+    } catch (reason) {
+      if (alive) emit('service-catalog', null)
+      throw reason
+    }
+    if (!alive) return
+    services.value = catalog
+    emit('service-catalog', catalog)
     demos.value = (await (await api('incident-demo-cases')).json()).items
-    services.value = (await (await api('incident-services')).json()).items
     await refreshList()
-    try { saved.value = JSON.parse(sessionStorage.getItem(key) || 'null') } catch { sessionStorage.removeItem(key) }
-    if (saved.value?.incidentId) {
-      const row = await (await api(`incidents/${saved.value.incidentId}`)).json()
+    if (!props.demoIncidentId) {
+      try { saved.value = JSON.parse(sessionStorage.getItem(key) || 'null') } catch { sessionStorage.removeItem(key) }
+    }
+    const initialIncidentId = saved.value?.incidentId || props.demoIncidentId
+    if (initialIncidentId) {
+      const row = await (await api(`incidents/${initialIncidentId}`)).json()
+      activeTab.value = row.latest_run_id ? 'diagnosis' : 'info'
       await view(row)
     } else if (services.value.length === 1) {
       chosenService.value = bindingKey(services.value[0]!); fillService()
@@ -230,111 +333,395 @@ onUnmounted(() => { alive = false; stopStream(); pageController.abort() })
 </script>
 
 <template>
-  <main class="incident-panel">
-    <header><h2>工单工作区</h2><p class="hint">选择真实服务或开发案例，保存问题后再启动诊断。报告、证据与执行事件会保留在后端。</p></header>
-    <p v-if="!ready" class="notice">请先在左侧验证访问令牌。</p>
+  <div class="incident-panel">
+    <p v-if="!ready" class="notice">请先验证访问令牌。</p>
     <template v-else>
-      <p v-if="error" class="error" role="alert">{{ error }}</p><p v-if="notice" role="status">{{ notice }}</p>
-      <section class="ticket-list">
-        <div class="actions"><button :disabled="busy || repairBusy" @click="newTicket">新建工单</button><button :disabled="busy || repairBusy" @click="guarded(refreshList)">刷新列表</button>
-          <button :disabled="!offset || busy" @click="offset -= 20; guarded(refreshList)">上一页</button>
-          <button :disabled="items.length < 20 || busy" @click="offset += 20; guarded(refreshList)">下一页</button></div>
-        <p v-if="!items.length" class="hint">暂无工单。下面可直接选择已登记服务，或用免费开发案例检查流程。</p>
-        <button v-for="row in items" :key="row.id" class="ticket-row" :class="{ selected: row.id === selected?.id }" @click="guarded(() => view(row))">
-          <strong>{{ row.title }}</strong><span>{{ row.service }} · {{ businessLabel(row) }} · v{{ row.revision }}</span>
-        </button>
-      </section>
-      <section>
-        <h3>{{ selected ? '工单详情' : '新建工单' }}</h3>
-        <p v-if="selected">{{ selected.id }} · {{ businessLabel(selected) }} · 修订 {{ selected.revision }}</p>
-        <form @submit.prevent="persist"><fieldset :disabled="locked || busy">
-          <div class="grid">
-            <label>核查目的<select v-model="form.purpose" @change="paidAuthorized = false"><option value="status_check">状态核查（观测与覆盖范围）</option><option value="diagnosis">故障诊断（原因与处理建议）</option></select></label>
-            <label>已登记服务<select v-model="chosenService" @change="fillService"><option value="">请选择真实服务</option><option v-for="service in services" :key="bindingKey(service)" :value="bindingKey(service)">{{ service.service }} · {{ service.environment }} · {{ service.service_version }}</option></select></label>
-            <label>开发案例<select v-model="chosenDemo" @change="fillDemo"><option value="">真实服务 / 自由工单</option><option v-for="demo in demos" :key="demo.case_id" :value="demo.case_id">{{ demo.case_id }} · {{ demo.fields.title }}（合成）</option></select></label>
+      <p v-if="error" class="error" role="alert">{{ error }}</p><p v-if="notice" class="notice success" role="status">{{ notice }}</p>
+      <div class="ticket-workspace" :class="{ 'detail-open': mobileDetailOpen }">
+        <section id="ticket-list" class="ticket-list" aria-labelledby="ticket-list-heading">
+          <header class="list-heading">
+            <h2 id="ticket-list-heading" ref="listHeading" tabindex="-1" aria-label="工单列表" title="工单列表">
+              <span class="workspace-icon icon-list" aria-hidden="true"></span>
+            </h2>
+            <button class="secondary list-icon-button" type="button" aria-label="新建工单" title="新建工单"
+              :disabled="busy || repairBusy || followupBusy" @click="newTicket($event.currentTarget)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14" /></svg>
+            </button>
+          </header>
+          <p v-if="!items.length" class="empty-list hint">暂无工单。选择已登记服务或开发案例，即可创建工单。</p>
+          <ul v-else class="ticket-items">
+            <li v-for="row in items" :key="row.id">
+              <button class="ticket-row" :class="{ selected: row.id === selected?.id }" :aria-pressed="row.id === selected?.id"
+                @click="openTicket(row, $event.currentTarget)">
+                <strong>{{ row.title }}</strong>
+                <span class="ticket-meta">
+                  <span>{{ row.service }} · v{{ row.revision }}</span>
+                  <span class="ticket-status" :data-status="row.business_status">{{ businessLabel(row) }}</span>
+                </span>
+              </button>
+            </li>
+          </ul>
+          <div class="list-actions">
+            <button class="secondary list-icon-button" type="button" aria-label="刷新列表" title="刷新列表" :disabled="busy || repairBusy" @click="guarded(refreshList)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-.9 5M20 5v6h-6" /></svg>
+            </button>
+            <button class="secondary list-icon-button" type="button" aria-label="上一页" title="上一页" :disabled="!offset || busy" @click="offset -= 20; guarded(refreshList)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m6 6-6-6 6-6" /></svg>
+            </button>
+            <button class="secondary list-icon-button" type="button" aria-label="下一页" title="下一页" :disabled="items.length < 20 || busy" @click="offset += 20; guarded(refreshList)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" /></svg>
+            </button>
           </div>
-          <p v-if="!services.length" class="hint">当前身份没有可见服务。请核对服务登记、用户名大小写，并重启后端加载配置。</p>
-          <p v-if="selectedBinding" class="hint">可用指标：{{ selectedBinding.metrics.map(metric => `${metric.name} (${metric.unit})`).join('、') || '暂无登记指标' }}</p>
-          <div class="grid">
-            <label>标题<input v-model="form.title" maxlength="160" required /></label><label>服务<input v-model="form.service" maxlength="80" required readonly /></label>
-            <label>环境<select v-model="form.environment"><option>staging</option><option>production</option></select></label>
-            <label>服务版本<input v-model="form.service_version" maxlength="40" required readonly /></label>
-            <label>观测开始（本地时间）<input type="datetime-local" step="1" :value="localTime(form.start)" @input="setTime('start', $event)" required /></label>
-            <label>观测结束（最长24小时）<input type="datetime-local" step="1" :value="localTime(form.end)" @input="setTime('end', $event)" required /></label>
-            <label>发生时间（窗口内）<input type="datetime-local" step="1" :value="localTime(form.occurred_at)" @input="setTime('occurred_at', $event)" required /></label>
-            <label>报告严重程度<select v-model="form.reported_severity"><option v-for="level in ['unknown','low','medium','high','critical']" :key="level">{{ level }}</option></select></label>
+        </section>
+        <section id="ticket-editor" class="ticket-editor" aria-labelledby="ticket-editor-heading">
+          <header class="paper-heading" :class="{ 'ticket-heading': selected }">
+            <button class="secondary mobile-back" type="button" @click="returnToList"><span aria-hidden="true">←</span> 返回工单列表</button>
+            <h2 id="ticket-editor-heading" ref="editorHeading" tabindex="-1">{{ ticketHeading }}</h2>
+            <p v-if="selected" class="editor-meta">
+              <span class="ticket-status" :data-status="selected.business_status">{{ businessLabel(selected) }}</span>
+              <span>修订 {{ selected.revision }}</span><span class="ticket-id">{{ selected.id }}</span>
+              <span v-if="showDiagnosisMeta && runId" role="status">{{ runSummary }}</span>
+              <span v-if="showDiagnosisMeta && result">{{ resultSummary }}</span>
+            </p>
+            <div v-if="selected" ref="tabList" class="ticket-tabs" role="tablist" aria-label="工单详情">
+              <button v-for="(tab, index) in tabs" :id="`ticket-${tab.id}-tab`" :key="tab.id" type="button"
+                role="tab" :aria-controls="`ticket-${tab.id}-panel`" :aria-selected="activeTab === tab.id"
+                :tabindex="activeTab === tab.id ? 0 : -1" @click="activeTab = tab.id" @keydown="handleTabKey($event, index)">
+                {{ tab.label }}
+              </button>
+            </div>
+          </header>
+          <p v-if="!selected && !creating" class="paper-body hint ticket-empty">选择工单查看详情，或点击加号新建工单。</p>
+          <form v-else v-show="activeTab === 'info'" id="ticket-info-panel" class="paper-body"
+            :role="selected ? 'tabpanel' : undefined" :aria-labelledby="selected ? 'ticket-info-tab' : undefined"
+            :tabindex="selected ? 0 : undefined" @submit.prevent="persist">
+            <fieldset :disabled="locked || busy">
+              <div class="binding-fields">
+                <div class="grid binding-grid">
+                  <label>核查目的
+                    <select v-model="form.purpose" @change="paidAuthorized = false">
+                      <option value="status_check">状态核查（观测与覆盖范围）</option>
+                      <option value="diagnosis">故障诊断（原因与处理建议）</option>
+                    </select>
+                  </label>
+                  <label>已登记服务
+                    <select v-model="chosenService" @change="fillService">
+                      <option value="">请选择真实服务</option>
+                      <option v-for="service in services" :key="bindingKey(service)" :value="bindingKey(service)">{{ service.service }} · {{ service.environment }} · {{ service.service_version }}</option>
+                    </select>
+                  </label>
+                  <label>开发案例
+                    <select v-model="chosenDemo" @change="fillDemo">
+                      <option value="">真实服务 / 自由工单</option>
+                      <option v-for="demo in demos" :key="demo.case_id" :value="demo.case_id">{{ demo.case_id }} · {{ demo.fields.title }}（合成）</option>
+                    </select>
+                  </label>
+                </div>
+                <p v-if="!services.length" class="hint">当前身份没有可见服务。请核对服务登记、用户名大小写，并重启后端加载配置。</p>
+                <p v-if="selectedBinding" class="hint">可用指标：{{ selectedBinding.metrics.map(metric => `${metric.name} (${metric.unit})`).join('、') || '暂无登记指标' }}</p>
+              </div>
+              <div class="grid">
+                <label>标题<input v-model="form.title" maxlength="160" required /></label>
+                <label>服务<input v-model="form.service" maxlength="80" required readonly /></label>
+                <label>环境<select v-model="form.environment"><option>staging</option><option>production</option></select></label>
+                <label>服务版本<input v-model="form.service_version" maxlength="40" required readonly /></label>
+                <label>观测开始（本地时间）<input type="datetime-local" step="1" :value="localTime(form.start)" @input="setTime('start', $event)" required /></label>
+                <label>观测结束（最长24小时）<input type="datetime-local" step="1" :value="localTime(form.end)" @input="setTime('end', $event)" required /></label>
+                <label>发生时间（窗口内）<input type="datetime-local" step="1" :value="localTime(form.occurred_at)" @input="setTime('occurred_at', $event)" required /></label>
+                <label>报告严重程度<select v-model="form.reported_severity"><option v-for="level in ['unknown','low','medium','high','critical']" :key="level">{{ level }}</option></select></label>
+              </div>
+              <div v-if="!form.demo_case_id" class="actions window-actions">
+                <span class="hint">快速设置窗口</span>
+                <button class="secondary" type="button" @click="setWindow(15)">最近15分钟</button>
+                <button class="secondary" type="button" @click="setWindow(60)">最近1小时</button>
+                <button class="secondary" type="button" @click="setWindow(1440)">最近24小时</button>
+              </div>
+              <label>症状 / 需要核查的问题<textarea v-model="form.symptoms" rows="4" maxlength="2000" required /></label>
+              <label>影响范围<textarea v-model="form.impact" rows="2" maxlength="500" placeholder="没有确认影响时，可以留空" /></label>
+              <button class="primary" type="submit" :disabled="!validForm">{{ selected ? '保存修订' : '创建工单' }}</button>
+            </fieldset>
+            <p class="hint form-note">真实服务使用已登记的数据源。开发案例使用合成观测，服务和时间必须匹配案例。创建工单不会调用模型。</p>
+          </form>
+
+          <div v-if="selected" v-show="activeTab === 'diagnosis'" id="ticket-diagnosis-panel" class="paper-body diagnosis-body"
+            role="tabpanel" aria-labelledby="ticket-diagnosis-tab" tabindex="0">
+            <template v-if="result">
+              <p v-if="result.incident_snapshot && result.incident_snapshot.revision !== selected.revision" class="notice">
+                此报告对应工单修订 {{ result.incident_snapshot.revision }}，当前为修订 {{ selected.revision }}。
+              </p>
+              <ReportView :text="result.final" :evidence-ids="result.evidence?.map(item => item.evidence_id)" tinted />
+              <p class="hint">诊断完成不等于工单解决。人工确认前请核对原始引用。</p>
+              <p v-for="gap in result.output?.missing_information || []" :key="gap">缺口：{{ gap }}</p>
+              <p v-if="result.output?.escalation_team">建议升级至：{{ result.output.escalation_team }}</p>
+            </template>
+            <details v-if="result || events.length" :key="selected.id" class="diagnosis-records" :open="runStatus === 'running'">
+              <summary>证据原文与运行记录</summary>
+              <template v-if="result">
+                <details v-for="e in result.evidence || []" :key="e.evidence_id"><summary>{{ e.kind }} · {{ e.evidence_id }}</summary>
+                  <p>{{ e.locator }} · 数据版本 {{ e.data_version }}</p><p>{{ e.excerpt }}</p><pre>{{ JSON.stringify(e.payload, null, 2) }}</pre><small>SHA256 {{ e.hash }}</small>
+                </details>
+                <details><summary>报告原文与运行统计</summary>
+                  <p>模型 {{ result.run_summary.model_calls || 0 }} 次 · 工具 {{ result.run_summary.tool_calls || 0 }} 次 · 停止原因 {{ result.run_summary.termination_reason }}</p>
+                  <pre>{{ result.final }}</pre><pre>{{ JSON.stringify(result.run_summary, null, 2) }}</pre>
+                </details>
+                <details v-for="(rows, title) in { '事实与引用': result.output?.findings, '候选假设与状态': result.output?.hypotheses, '建议动作、风险与负责人': result.output?.recommended_actions, '任务结果': result.task_results, '逐项复核': result.reviews, '协作与补查': result.negotiation }" :key="title">
+                  <summary>{{ title }}</summary><pre>{{ JSON.stringify(rows || [], null, 2) }}</pre>
+                </details>
+              </template>
+              <details v-if="events.length" :open="runStatus === 'running'"><summary>角色 / 工具执行过程（{{ events.length }} 条）</summary><div class="event-log">
+                <p v-for="event in events" :key="event.seq">#{{ event.seq }} · {{ event.role }} {{ event.name }} · {{ event.type }} {{ event.status }} {{ event.message }} {{ event.reason }}</p>
+              </div></details>
+            </details>
+
+            <section class="diagnosis-controls" aria-labelledby="diagnosis-heading">
+              <h3 id="diagnosis-heading">自主诊断</h3>
+              <p class="hint">已保存目的：{{ selected.purpose === 'status_check' ? '状态核查；完成仅表示所列观测已复核，不证明服务全面正常。' : '故障诊断；分析证据支持的原因及处理建议。' }}</p>
+              <p v-if="!purposeSaved" class="notice">核查目的已修改，请先保存修订再启动。</p>
+              <div class="diagnosis-action-row" :class="{ 'paid-diagnosis': showPaidOptions }">
+                <div class="actions diagnosis-mode"><label>执行模式<select v-model="mode" :disabled="busy || locked || !!saved?.pending" @change="paidAuthorized = false"><option value="scripted_control_only" :disabled="!selected.demo_case_id">免费流程演示（开发案例）</option><option value="live" :disabled="!!demoIncidentId">真实模型（付费）</option></select></label>
+                  <template v-if="showPaidOptions"><label>模型调用上限<input v-model.number="modelBudget" type="number" min="6" max="16" :disabled="busy || locked || !!saved?.pending" @input="paidAuthorized = false" /></label><label>工具调用上限<input v-model.number="toolBudget" type="number" min="1" max="24" :disabled="busy || locked || !!saved?.pending" @input="paidAuthorized = false" /></label></template>
+                </div>
+                <label v-if="showPaidOptions" class="paid-consent"><input v-model="paidAuthorized" type="checkbox" :disabled="busy || locked" />我同意按上述预算执行本次付费诊断（模型最多 {{ modelBudget }} 次，工具最多 {{ toolBudget }} 次）。</label>
+                <div class="actions"><button class="primary" :disabled="busy || locked || !permittedStart" @click="start">{{ saved?.pending ? '重试原启动请求' : mode === 'live' ? '启动付费诊断' : '启动免费演示' }}</button>
+                  <button class="secondary" :disabled="busy || !runId" @click="readCurrentRun">读取结果 / 事件回放</button></div>
+              </div>
+              <p v-if="saved?.pending" class="hint">上次启动请求结果尚未确认，重试会沿用原请求编号和预算。</p>
+              <p v-if="mode === 'live' && demoIncidentId" class="hint">选择开发案例并保存工单后，即可启动免费演示。</p>
+              <p v-else-if="mode === 'live'" class="hint">仅点击启动才会使用模型额度。报告查看、页面刷新与事件回放不会重新发起诊断。</p>
+            </section>
+
+            <div class="ticket-follow-through">
+              <FollowupPanel v-show="!!result" :key="selected.id + '.followup'" view="submission" :incident="selected" :result="result"
+                :disabled="busy || repairBusy" :read-only="!!demoIncidentId" :storage-key="key + '.followup.' + selected.id" :fetcher="fetcher"
+                @busy="followupBusy = $event" @started="followupStarted" />
+              <RepairPanel :key="selected.id" :incident="selected" :result="result" :role="role"
+                :tenant-id="tenantId" :user-id="userId" :parent-busy="busy || followupBusy" :fetcher="fetcher" @busy="repairBusy = $event" />
+              <section v-if="confirmable" class="incident-card">
+                <header class="paper-heading">
+                  <h3>人工确认解决</h3><p class="hint">请填写实际核实的原因及处理结果；确认后作为当前身份的历史经验供知识检索。</p>
+                </header>
+                <div class="paper-body">
+                  <label>已确认原因<textarea v-model="cause" maxlength="1000" /></label><label>实际处理与验证结果<textarea v-model="resolution" maxlength="2000" /></label>
+                  <div class="grid"><label>标签（逗号分隔，最多 8 个）<input v-model="labels" /></label><label>错误码（逗号分隔，最多 8 个）<input v-model="codes" /></label></div>
+                  <p v-if="demoIncidentId" class="hint">演示中可以预览人工确认表单。</p>
+                  <button class="primary" :disabled="!!demoIncidentId || busy || repairBusy || !cause.trim() || !resolution.trim()" @click="confirm">确认已解决并保存经验</button>
+                </div>
+              </section>
+              <p v-else-if="selected.purpose !== 'status_check' && role !== 'operator'" class="hint">人工确认需要拥有本工单的 operator 身份。</p>
+            </div>
           </div>
-          <div v-if="!form.demo_case_id" class="actions"><span class="hint">快速设置窗口</span><button type="button" @click="setWindow(15)">最近15分钟</button><button type="button" @click="setWindow(60)">最近1小时</button><button type="button" @click="setWindow(1440)">最近24小时</button></div>
-          <label>症状 / 需要核查的问题<textarea v-model="form.symptoms" rows="4" maxlength="2000" required /></label><label>影响范围<textarea v-model="form.impact" rows="2" maxlength="500" placeholder="没有确认影响时，可以留空" /></label>
-          <button class="primary-action" type="submit" :disabled="!validForm">{{ selected ? '保存修订' : '创建工单' }}</button>
-        </fieldset></form>
-        <p class="hint">真实服务使用已登记的数据源。开发案例使用合成观测，服务和时间必须匹配案例。创建工单不会调用模型。</p>
-      </section>
-      <section v-if="selected">
-        <h3>自主诊断</h3>
-        <p class="hint">已保存目的：{{ selected.purpose === 'status_check' ? '状态核查；完成仅表示所列观测已复核，不证明服务全面正常。' : '故障诊断；分析证据支持的原因及处理建议。' }}</p>
-        <p v-if="!purposeSaved" class="notice">核查目的已修改，请先保存修订再启动。</p>
-        <div class="actions"><label>执行模式<select v-model="mode" :disabled="busy || locked || !!saved?.pending" @change="paidAuthorized = false"><option value="scripted_control_only" :disabled="!selected.demo_case_id">免费流程演示（开发案例）</option><option value="live">真实模型（付费）</option></select></label>
-          <template v-if="mode === 'live'"><label>模型调用上限<input v-model.number="modelBudget" type="number" min="6" max="16" :disabled="busy || locked || !!saved?.pending" @input="paidAuthorized = false" /></label><label>工具调用上限<input v-model.number="toolBudget" type="number" min="1" max="24" :disabled="busy || locked || !!saved?.pending" @input="paidAuthorized = false" /></label></template>
-        </div>
-        <label v-if="mode === 'live'" class="paid-consent"><input v-model="paidAuthorized" type="checkbox" :disabled="busy || locked" />我同意按上述预算执行本次付费诊断（模型最多 {{ modelBudget }} 次，工具最多 {{ toolBudget }} 次）。</label>
-        <div class="actions"><button class="primary-action" :disabled="busy || locked || !permittedStart" @click="start">{{ saved?.pending ? '重试原启动请求' : mode === 'live' ? '启动付费诊断' : '启动免费演示' }}</button>
-          <button :disabled="busy || !runId" @click="reconnect().catch(e => error = e.message)">读取结果 / 事件回放</button></div>
-        <p v-if="saved?.pending" class="hint">上次启动请求结果尚未确认，重试会沿用原请求编号和预算。</p>
-        <p v-if="mode === 'live'" class="hint">仅点击启动才会使用模型额度。报告查看、页面刷新与事件回放不会重新发起诊断。</p>
-        <p v-if="runId">运行 {{ runId }} · {{ statuses[runStatus] || runStatus }} {{ connecting ? '· 正在接收事件' : '' }}</p>
-        <details v-if="events.length" open><summary>角色 / 工具执行过程（{{ events.length }} 条）</summary><div class="event-log">
-          <p v-for="event in events" :key="event.seq">#{{ event.seq }} · {{ event.role }} {{ event.name }} · {{ event.type }} {{ event.status }} {{ event.message }} {{ event.reason }}</p>
-        </div></details>
-        <template v-if="result">
-          <p>业务结果：{{ statuses[result.business_result] || result.business_result }} · 审查：{{ result.execution_mode === 'scripted_control_only' ? '脚本控制演示 · ' : '' }}{{ statuses[result.review_status] || result.review_status }}</p>
-          <p>模型 {{ result.run_summary.model_calls || 0 }} 次 · 工具 {{ result.run_summary.tool_calls || 0 }} 次 · 停止原因 {{ result.run_summary.termination_reason }}</p>
-          <p class="hint">诊断完成不等于工单解决。当前语义复核仍可能误判，人工确认前请核对原始引用。</p>
-          <p class="hint">以下为诊断运行时生成的报告；人工确认后的状态以工单详情为准。</p><ReportView :text="result.final" />
-          <details><summary>报告原文与运行统计</summary><pre>{{ result.final }}</pre><pre>{{ JSON.stringify(result.run_summary, null, 2) }}</pre></details>
-          <details v-for="(rows, title) in { '事实与引用': result.output?.findings, '候选假设与状态': result.output?.hypotheses, '建议动作、风险与负责人': result.output?.recommended_actions, '任务结果': result.task_results, '逐项复核': result.reviews, '协作与补查': result.negotiation }" :key="title">
-            <summary>{{ title }}</summary><pre>{{ JSON.stringify(rows || [], null, 2) }}</pre>
-          </details>
-          <p v-for="gap in result.output?.missing_information || []" :key="gap">缺口：{{ gap }}</p>
-          <p v-if="result.output?.escalation_team">建议升级至：{{ result.output.escalation_team }}</p>
-          <details v-for="e in result.evidence || []" :key="e.evidence_id"><summary>{{ e.kind }} · {{ e.evidence_id }}</summary>
-            <p>{{ e.locator }} · 数据版本 {{ e.data_version }}</p><p>{{ e.excerpt }}</p><pre>{{ JSON.stringify(e.payload, null, 2) }}</pre><small>SHA256 {{ e.hash }}</small>
-          </details>
-        </template>
-      </section>
-      <FollowupPanel v-if="selected" :key="selected.id + '.followup'" :incident="selected" :result="result"
-        :disabled="busy || repairBusy" :storage-key="key + '.followup.' + selected.id" :fetcher="fetcher"
-        @busy="followupBusy = $event" @started="followupStarted" />
-      <RepairPanel v-if="selected" :key="selected.id" :incident="selected" :result="result" :role="role"
-        :tenant-id="tenantId" :user-id="userId" :parent-busy="busy || followupBusy" :fetcher="fetcher" @busy="repairBusy = $event" />
-      <section v-if="confirmable">
-        <h3>人工确认解决</h3><p>请填写实际核实的原因及处理结果；确认后作为当前身份的历史经验供知识检索。</p>
-        <label>已确认原因<textarea v-model="cause" maxlength="1000" /></label><label>实际处理与验证结果<textarea v-model="resolution" maxlength="2000" /></label>
-        <div class="grid"><label>标签（逗号分隔，最多 8 个）<input v-model="labels" /></label><label>错误码（逗号分隔，最多 8 个）<input v-model="codes" /></label></div>
-        <button :disabled="busy || repairBusy || !cause.trim() || !resolution.trim()" @click="confirm">确认已解决并保存经验</button>
-      </section>
-      <p v-else-if="selected && role !== 'operator'" class="hint">当前身份可诊断；人工确认需要拥有本工单的 operator 身份。</p>
+
+          <div v-if="selected" v-show="activeTab === 'evidence'" id="ticket-evidence-panel" class="paper-body"
+            role="tabpanel" aria-labelledby="ticket-evidence-tab" tabindex="0">
+            <GrafanaEvidence v-if="workbenchActive && activeTab === 'evidence'" :service="selected.service" :environment="selected.environment"
+              :start="selected.start" :end="selected.end" :demo="!!(demoIncidentId || selected.demo_case_id)" />
+          </div>
+
+          <div v-if="selected" v-show="activeTab === 'history'" id="ticket-history-panel" class="paper-body history-body"
+            role="tabpanel" aria-labelledby="ticket-history-tab" tabindex="0">
+            <FollowupPanel :key="selected.id + '.history'" view="history" :incident="selected" :result="result"
+              :disabled="busy || repairBusy" :read-only="!!demoIncidentId" :storage-key="key + '.followup.' + selected.id" :fetcher="fetcher" />
+          </div>
+        </section>
+      </div>
     </template>
-  </main>
+  </div>
 </template>
 
 <style scoped>
-.incident-panel { min-width: 0; padding: 24px 28px; background: #f5f7fb; color: #203047; max-width: 1320px; margin: 0 auto }
-h2 { margin: 0; font-size: 26px } h3 { margin: 0 0 16px } header { margin-bottom: 24px }
-section { background: white; border: 1px solid #dce3ed; border-radius: 12px; padding: 20px; margin-bottom: 18px }
-.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
-label { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; font-size: 14px }
-input, select, textarea { width: 100%; box-sizing: border-box; border: 1px solid #bdc9d9; border-radius: 6px; background: #fff; color: #203047; padding: 9px; font: inherit }
-fieldset { border: 0; padding: 0; min-width: 0 } button { cursor: pointer; border: 1px solid #bdc9d9; border-radius: 6px; padding: 9px 14px; color: #203047; background: #eef4fc }
-button:disabled { opacity: .5; cursor: default } .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px }
-.ticket-row { display: flex; justify-content: space-between; text-align: left; width: 100%; gap: 10px; margin-top: 8px; background: #fff }
-.selected { border-color: #3977c1; background: #eef4fc } .hint, small { color: #5b6a7d; font-size: 13px; overflow-wrap: anywhere }
-.error { color: #a32a23; background: #fff1ed; padding: 12px; border-radius: 8px } .notice { padding: 24px; background: white }
-pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #f0f4f9; padding: 12px; max-height: 480px; overflow: auto; font-size: 13px }
-details { margin: 12px 0; border-top: 1px solid #e3e8ef; padding-top: 10px } summary { cursor: pointer }
-.event-log { max-height: 230px; overflow: auto; font-size: 13px } .event-log p { margin: 6px 0; overflow-wrap: anywhere }
-.primary-action { background: #346bd6; color: white; border-color: #346bd6; }
-.paid-consent { flex-direction: row; align-items: flex-start; gap: 9px; background: #fff7e8; border: 1px solid #f0dbb3; padding: 12px; border-radius: 8px; line-height: 1.6; }
-.paid-consent input { width: 17px; height: 17px; margin: 3px 0 0; flex-shrink: 0; }
-@media(max-width: 850px) { .incident-panel { padding: 14px } .grid { grid-template-columns: 1fr } .ticket-row { flex-direction: column } }
+.incident-panel { min-width: 0; font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
+.incident-card, .ticket-editor {
+  min-width: 0;
+  margin-bottom: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+h2 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.45; }
+.diagnosis-controls h3, .ticket-follow-through h3 { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.45; }
+.paper-heading { padding: 17px 24px 14px; border-bottom: 1px solid var(--divider); }
+.paper-heading > .hint { margin: 4px 0 0; }
+.ticket-heading h2 { color: var(--heading); font-size: 19px; font-weight: 550; }
+.paper-body { min-width: 0; padding: 20px 24px; }
+.diagnosis-body > :first-child { margin-top: 0; }
+.diagnosis-body > :last-child { margin-bottom: 0; }
+.diagnosis-controls {
+  margin-top: 18px;
+  padding: 14px 16px;
+  border: 1px solid #e1ddea;
+  border-inline-start: 3px solid #b4a5df;
+  border-radius: 12px;
+  background: var(--surface);
+}
+.diagnosis-controls > :last-child { margin-bottom: 0; }
+.diagnosis-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+.diagnosis-action-row .actions { margin: 0; }
+.diagnosis-mode { flex: 1 1 230px; max-width: 320px; }
+.diagnosis-mode label { flex: 1 1 auto; }
+.paid-diagnosis .diagnosis-mode { flex-basis: 100%; max-width: none; }
+.paid-diagnosis .paid-consent { width: 100%; margin: 0; }
+.ticket-follow-through { display: grid; gap: 14px; margin-top: 14px; }
+.ticket-follow-through .incident-card { margin-bottom: 0; }
+#ticket-list, #ticket-editor { scroll-margin-top: 14px; }
+.ticket-workspace { display: grid; gap: 20px; align-items: start; margin-bottom: 20px; }
+.ticket-editor { margin: 0; }
+.ticket-empty { margin: 0; }
+.mobile-back { display: none; }
+.ticket-list { min-width: 0; padding-top: 6px; }
+.list-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 0 4px; }
+.list-heading h2 { display: flex; align-items: center; color: var(--heading); }
+.list-heading .workspace-icon { width: 20px; height: 20px; }
+.list-heading .list-icon-button { border-color: transparent; background: var(--surface-lavender); }
+.list-heading .list-icon-button:hover:not(:disabled) { border-color: var(--lavender-line); }
+.list-heading .list-icon-button, .list-actions .list-icon-button { width: 34px; min-height: 34px; padding: 0; }
+.list-icon-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.ticket-items {
+  display: grid;
+  gap: 4px;
+  max-height: 395px;
+  overflow: auto;
+  margin: 12px 0 0;
+  padding: 4px;
+  border-block: 1px solid var(--line);
+  list-style: none;
+}
+.ticket-items li { min-width: 0; }
+.ticket-row {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.ticket-row:hover { background: var(--surface-soft); }
+.ticket-row.selected { background: var(--surface-lavender); }
+.ticket-row strong { color: var(--heading); font-size: 14px; font-weight: 500; }
+.ticket-meta, .editor-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; color: var(--muted); font-size: 12px; }
+.ticket-meta { justify-content: space-between; }
+.editor-meta { margin: 7px 0 0; }
+.ticket-id { font-family: ui-monospace, Consolas, monospace; }
+.ticket-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--surface-soft);
+  color: var(--muted);
+  font-size: 11px;
+}
+.ticket-status::before { content: ""; width: 5px; height: 5px; flex: none; border-radius: 50%; background: currentColor; }
+.ticket-status[data-status="resolved"]::before { background: var(--success); }
+.ticket-heading .editor-meta { gap: 4px 12px; }
+.ticket-heading .ticket-status { padding: 0; background: transparent; font-size: inherit; }
+.empty-list { margin: 12px 0 0; padding: 12px 4px; border-block: 1px solid var(--line); }
+.list-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; padding: 0 4px; }
+.list-actions button, .window-actions button {
+  min-height: 32px;
+  padding: 5px 8px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+}
+.list-actions button:hover:not(:disabled), .window-actions button:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--surface-lavender);
+  color: var(--action);
+}
+
+.ticket-tabs { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 12px 0 -14px; }
+.ticket-tabs button {
+  min-height: 39px;
+  padding: 4px 8px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.ticket-tabs button:hover { color: var(--ink); }
+.ticket-tabs button[aria-selected="true"] { border-bottom-color: var(--lavender-ink); color: var(--lavender-ink); }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; margin-bottom: 14px; }
+.binding-fields {
+  margin-bottom: 18px;
+  padding: 15px 16px;
+  border-inline-start: 2px solid var(--lavender-line);
+  border-radius: 10px;
+  background: var(--surface-lavender);
+}
+.binding-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 174px), 1fr)); margin: 0; }
+.binding-fields p { margin: 9px 0 0; }
+label { display: flex; min-width: 0; flex-direction: column; gap: 6px; margin-bottom: 13px; color: var(--muted); font-size: 13px; }
+.grid label, .actions label { margin: 0; }
+input:not([type="checkbox"]), select, textarea { width: 100%; min-height: 39px; font-size: 13px; }
+fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.actions { display: flex; flex-wrap: wrap; align-items: end; gap: 9px; margin-bottom: 12px; }
+.actions label { flex: 0 1 auto; }
+.window-actions { align-items: center; }
+.hint, small { color: var(--muted); font-size: 12px; }
+.form-note { margin: 14px 0 0; }
+
+.error, .notice { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
+.error { border-color: var(--danger-line); background: var(--danger-bg); color: var(--danger); }
+.notice { background: var(--surface-lavender); color: var(--ink); }
+.notice.success { background: var(--success-bg); color: var(--success); }
+pre, .event-log { padding: 12px; border-radius: 7px; background: var(--surface-soft); font-size: 13px; }
+pre { max-height: 480px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+details { margin: 12px 0; padding-top: 10px; border-top: 1px solid var(--divider); }
+summary { cursor: pointer; color: var(--ink); font-size: 13px; font-weight: 550; }
+summary::marker { color: var(--muted); }
+.diagnosis-records { margin: 14px 0 0; padding: 0; }
+.diagnosis-records > summary { min-height: 44px; padding-block: 11px; color: var(--heading); }
+.diagnosis-records > details { margin: 0 0 8px 14px; padding-top: 8px; }
+.event-log { max-height: 230px; overflow: auto; margin-top: 10px; }
+.event-log p { margin: 0 0 6px; }
+.event-log p:last-child { margin-bottom: 0; }
+.paid-consent {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-soft);
+  color: var(--ink);
+  line-height: 1.6;
+}
+.paid-consent input { width: 17px; height: 17px; margin: 2px 0 0; flex-shrink: 0; }
+
+@media (min-width: 1050px) {
+  .ticket-workspace { grid-template-columns: clamp(230px, 21vw, 280px) minmax(0, 1fr); }
+}
+@media (max-width: 760px) {
+  .ticket-workspace:not(.detail-open) .ticket-editor,
+  .ticket-workspace.detail-open .ticket-list { display: none; }
+  .mobile-back { display: inline-flex; min-height: 44px; margin-bottom: 10px; }
+  .ticket-tabs button { min-height: 44px; }
+}
+@media (max-width: 600px) {
+  .paper-heading { padding: 14px 16px 12px; }
+  .paper-body { padding: 16px; }
+  .diagnosis-mode { flex-basis: 100%; max-width: none; }
+  .binding-fields { padding: 12px 14px; }
+  .ticket-tabs { margin-bottom: -12px; }
+  .window-actions button { min-height: 44px; }
+  .list-heading .list-icon-button, .list-actions .list-icon-button { width: 44px; min-height: 44px; }
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  .actions label { flex-basis: 100%; }
+  .window-actions > span { width: 100%; }
+  .ticket-items { max-height: 265px; }
+}
 </style>

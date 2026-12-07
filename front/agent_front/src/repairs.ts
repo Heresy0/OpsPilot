@@ -11,6 +11,8 @@ export type RepairRecommendation = {
 }
 export type RepairResult = {
   run_id: string; status: string; review_status: string; execution_mode?: string; purpose?: string
+  engine_id?: string; repair_eligible?: boolean
+  manual_repair?: { eligible: boolean; evidence_ids?: string[]; mechanism_evidence_ids?: string[] }
   incident_snapshot?: { revision: number }
   output?: { recommended_actions?: RepairRecommendation[] }
   evidence?: RepairEvidence[]
@@ -26,7 +28,7 @@ export type RepairEvent = {
 }
 export type RepairPlan = {
   id: string; incident_id: string; status: string; effective_status?: string; digest: string; live: boolean
-  proposal: RepairIntent & { revision: number; run_id: string; reason: string; request_key: string;
+  proposal: RepairIntent & { revision: number; run_id: string | null; reason: string; request_key: string;
     approval_details?: RepairApprovalDetails | null }
   recommendation_source?: { run_id: string; action_index: number }
   impact: string; rollback: string; success_condition: string; symptom_checks: SymptomCheck[]
@@ -39,7 +41,7 @@ export const repairLabels: Record<string, string> = {
   restart_service: '重启服务', reload_config: '热重载登记配置', resume_consumer: '恢复暂停消费', refresh_cache: '刷新指定缓存组', start_service: '启动已停止服务', resume_service: '恢复已暂停服务', pending_approval: '待审批', approved: '已批准，待执行', rejected: '已拒绝',
   executing: '执行与验证中', verified: '恢复验证通过', blocked: '执行前已阻止', manual_required: '需要人工处理',
   expired: '方案已过期', source_changed: '工单或诊断已变化', configuration_changed: '服务配置已变化',
-  proposed: '方案已创建', execution_claimed: '已领取执行', preflight_passed: '执行预检完成',
+  proposed: '方案已创建', rule_authorized: '规则预授权', execution_claimed: '已领取执行', preflight_passed: '执行预检完成',
   action_started: '开始执行动作', action_completed: '动作请求完成', verification: '恢复验证', execution_error: '执行检查异常',
   interrupted: '执行中断，转人工处理',
 }
@@ -51,6 +53,7 @@ export const repairErrors: Record<string, string> = {
   REPAIR_IN_PROGRESS: '本工单已有修复正在执行，请等待并刷新结果。',
   REPAIR_REQUIRES_REVIEWED_DIAGNOSIS: '需要通过复核且与本工单匹配的完整诊断。',
   REPAIR_REQUIRES_INCIDENT_DIAGNOSIS: '状态核查不能作为修复来源，请使用故障诊断。',
+  REPAIR_ENGINE_NOT_ELIGIBLE: '此报告未获人工修复提案准入。已有修复方案可在这里查阅。',
   REPAIR_RECOMMENDATION_INCOMPLETE: '该诊断建议缺少适用条件、风险或预期验证，不能直接采用；请核对报告后填写人工提案。',
   SYNTHETIC_DIAGNOSIS_CANNOT_REPAIR_LIVE_TARGET: '合成演示不能用于真实修复。',
   REPAIR_TARGET_DENIED: '该目标或动作未登记，请核对服务配置。',
@@ -67,9 +70,14 @@ export const repairErrors: Record<string, string> = {
   CONTROL_RECEIPT_INVALID: '操作回执无效，结果不确定，请人工核实，勿重复执行。',
   SYMPTOM_ALREADY_HEALTHY: '当前指标已满足恢复条件，没有执行修复。',
 }
+export function repairEngineBlocked(result: RepairResult | null): boolean {
+  return result?.engine_id === 'autonomous_v2'
+    ? result.manual_repair?.eligible !== true
+    : result?.repair_eligible === false
+}
 export function sourceMatches(incident: RepairIncident, result: RepairResult | null): boolean {
   return incident.business_status === 'awaiting_confirmation' && incident.purpose !== 'status_check'
-    && !incident.demo_case_id && !!result && result.purpose !== 'status_check'
+    && !incident.demo_case_id && !!result && result.purpose !== 'status_check' && !repairEngineBlocked(result)
     && result.status === 'completed' && result.review_status === 'passed' && result.execution_mode === 'live'
     && result.run_id === incident.latest_run_id && result.incident_snapshot?.revision === incident.revision
 }

@@ -1,4 +1,4 @@
-"""Resume owner-bound incident runs in the existing bounded worker pool."""
+"""在现有的有界工作线程池中恢复绑定工单所属身份的诊断运行。"""
 from runtime.context import RunContext, activate
 from runtime.journal import Journal
 from storage.recovery import RecoveryStore, RecoveryConflict, RecoveryInterrupted, SCHEMA_VERSION, digest

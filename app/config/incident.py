@@ -1,4 +1,4 @@
-"""IT model/runtime settings; optional runbook vector settings belong to service registrations."""
+"""故障诊断的模型与运行配置。可选的排障手册向量配置由服务登记管理。"""
 import json
 import os
 from dataclasses import dataclass, field
@@ -11,7 +11,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 def load_environment():
-    """Use one project env file, preserving explicit process overrides."""
+    """加载项目的环境变量文件，优先采用进程中已显式设置的值。"""
     load_dotenv(PROJECT_ROOT / '.env', override=False)
 
 

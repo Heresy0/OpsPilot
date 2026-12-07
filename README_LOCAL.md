@@ -113,6 +113,16 @@ $env:PYTHONIOENCODING='utf-8'
 
 试连会实际读取已登记观测，但不调用模型或执行修复。模板占位地址、固定查询和身份未调整时，不应把空结果当成成功。修改实际登记后，重启 HTTP 后端加载；不会自动重启业务 Worker。实现与本次验证见 [服务登记模板与免费预检](docs/服务登记模板与免费预检-20261010.md)。
 
+### 东京 SOPilot 巡检
+
+在仓库根目录执行以下命令。`sopilot-tokyo` 登记在本机 `services.local.json`，由现有 `INCIDENT_SERVICES_FILE` 配置加载。
+
+```powershell
+.\.venv\Scripts\python.exe scripts/probe_registered_service.py --service sopilot-tokyo --environment production --output output/sopilot-tokyo-readiness.json
+```
+
+巡检通过 HTTPS 请求 `/health/ready`、`/erp/health/ready` 和 `/mes/health/ready`。报告保留每个工作区的 HTTP 状态及 `database`、`redis`、`milvus` 的状态，区分连接失败、HTTP 错误、依赖异常和未核验。MES 的 OpenMES 工单来源单独标记为未核验，当前没有已授权的业务探测。退出码 `2` 表示存在检查缺口，因此三个就绪接口全过时仍可能返回 `2`。
+
 ## 接入知识库服务的免费只读联调
 
 本地 `services.local.json` 通过 `INCIDENT_SERVICES_FILE` 加载。知识库事件日志支持登记 `log_mapping`，公开骨架见 `examples/services.enterprise.example.json`。指标、日志地址及选择器由管理员固定，凭据不传给模型。
@@ -163,6 +173,36 @@ JSON日志写入控制台和 logs/incident.log，单文件约2 MB，保留3个�
 
 GET /metrics 返回 Prometheus 格式的 it_incident_* 指标，需要 operator 身份。指标为进程内统计，重启清零；事件和运行记录保存到 PostgreSQL。本项目自身尚未部署 Prometheus/Grafana 或告警；知识库试点使用外部已部署的 Prometheus/Loki 作为只读观测源。
 
+## 预发 Worker 规则路径
+
+`POST /api/v1/rule-path/alertmanager` 接收 Alertmanager 原始 Webhook JSON。规则只处理匹配登记标签的 `IndexingWorkerUnavailable` 触发通知，使用指定的预发服务、版本和容器。通知创建可在现有工单列表读取的工单与修复记录，由程序调用现有 Docker 生命周期执行器启动已退出的容器。整条路径零模型调用。
+
+接入预发环境时，先确认登记文件中有对应服务和版本。目标动作登记为 `start_service`，执行器为 `docker_lifecycle_cli` 或 `docker_lifecycle_http`。目标需固定容器完整 ID，并设置 `workers_active >= 1` 恢复规则和对应 `freshness_query`。指标查询和新鲜度查询使用预发数据源。运行规则前，容器必须处于 `exited` 状态，且原始指标样本新鲜、活跃 Worker 数为 `0`。
+
+将下面 JSON 压成一行放到环境变量 `INCIDENT_WORKER_RULE`。按实际预发登记替换账号、版本、容器 ID、告警标签和授权截止时间。`user_id` 是接收这些工单的已登记 operator。`INCIDENT_WORKER_RULE_TOKEN` 使用此入口专用随机令牌，在预发告警转发端通过 `Authorization: Bearer …` 发送。
+
+```json
+{
+  "tenant_id": "example_tenant",
+  "user_id": "example_operator",
+  "service": "enterprise-indexing",
+  "service_version": "staging-v1",
+  "target": "worker",
+  "container_id": "0000000000000000000000000000000000000000000000000000000000000000",
+  "authorized_until": "2026-12-06T13:30:00Z",
+  "alert_labels": {"job": "enterprise-knowledge-worker", "instance": "worker:9101"}
+}
+```
+
+缺少规则配置时入口返回 404。只接收来自独立预发告警源的通知。生产标签、恢复通知和过期触发不执行。使用告警指纹和触发时间复用工单，重复投递读取原修复结果。只有容器健康检查和登记指标都通过才标记 `verified`。执行后结果不明或验证未通过时，标记 `manual_required`。值班人员确认并关闭原工单前，同一容器的新通知也会被拦截。
+
+当前入口在单后端进程中同步执行和验证。验证可能超过告警网关的默认 HTTP 超时，预发接入时按验证预算配置发送端超时。通过现有 `GET /api/v1/incidents/{id}/repairs` 查看规则授权和执行阶段。首轮使用下方模拟测试确认，不需要连接部署中的知识库。
+
+```powershell
+$env:PYTHONPATH = "app;."
+.\.venv\Scripts\python.exe -m unittest tests.workflow.test_worker_rule_path -v
+```
+
 ## 免费回归
 
 ```powershell
@@ -198,7 +238,7 @@ Key、身份或预算不满足时在请求前停止。未知 Token/费用继续�
 .\.venv\Scripts\python.exe scripts/demo_remediation.py
 ```
 
-演示只模拟动作。真实修复需登记目标、真实诊断通过复核、operator审批摘要，再显式调用execute。当前Docker HTTP/CLI执行器仅支持restart_service，要求精确容器ID、有效HEALTHCHECK及登记症状验证；不会自动开启Docker API。扩缩容、回滚执行器尚未实现。知识库本地登记现已包含 Worker 重启目标和新鲜活跃指标恢复规则；配置保存在忽略提交的services.local.json，不随仓库分发。本次提交收尾不重复执行外部修复或调用模型。
+演示只模拟动作。从诊断报告发起真实修复需登记目标、真实诊断通过复核、operator审批摘要，再显式调用execute。当前Docker HTTP/CLI重启执行器仅支持restart_service，要求精确容器ID、有效HEALTHCHECK及登记症状验证；不会自动开启Docker API。扩缩容、回滚执行器尚未实现。知识库本地登记现已包含 Worker 重启目标和新鲜活跃指标恢复规则；配置保存在忽略提交的services.local.json，不随仓库分发。本次提交收尾不重复执行外部修复或调用模型。
 
 前端修复操作顺序：
 

@@ -1,4 +1,4 @@
-"""Offline ingestion: embed first, then transactionally replace scoped documents."""
+"""离线导入时先生成向量，再在事务内替换目标范围中的文档。"""
 from datetime import datetime
 import hashlib
 from typing import Literal
@@ -35,8 +35,7 @@ def prepare(binding, documents):
         if document.document_id in ids or not document.text.strip():
             raise ValueError('DUPLICATE_OR_EMPTY_DOCUMENT')
         ids.add(document.document_id)
-        # Redact before splitting so credentials spanning a chunk boundary
-        # cannot survive as a partial value in the next chunk.
+        # 先脱敏再切分，避免跨片段边界的凭据以残缺值留在下一片段中。
         for index, text in enumerate(split_text(safe_text(document.text, max_chars=100000), config, document.source_format)):
             rows.append({**scope_fields(binding), 'category': document.category,
                 'text': text, 'document_id': document.document_id, 'updated_at': document.updated_at,
@@ -62,7 +61,7 @@ def build_index(binding, documents, *, transport=None):
 
 
 def upload_document(binding, document, expected_revision, *, transport=None):
-    """Single-document import: preflight before billing, atomic replacement after it."""
+    """导入单篇文档时先校验，再调用计费接口，最后原子替换旧文档。"""
     config, rows = prepare(binding, [document])
     store = RunbookStore(binding, config)
     store.initialize()

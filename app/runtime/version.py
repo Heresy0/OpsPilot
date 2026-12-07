@@ -1,4 +1,4 @@
-"""Fingerprint the active application only; historical archives are excluded."""
+"""计算当前应用源码的指纹，范围限定在 app 下的 Python 文件。"""
 import hashlib
 from pathlib import Path
 

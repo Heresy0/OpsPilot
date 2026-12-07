@@ -1,8 +1,8 @@
-"""LangGraph stage orchestration over the existing bounded v2 operations.
+"""使用 LangGraph 编排现有的有界 v2 阶段。
 
-Models, locks, providers, budgets and the authoritative executor remain per-run
-runtime dependencies. Graph channels carry business results, not live clients.
-No checkpointing, node retries, parallel collection or extra model roles.
+模型、锁、数据提供器、预算和执行器是每次运行的上下文依赖。图状态通道
+传递业务结果或阶段快照引用，客户端留在运行上下文中。
+持久化运行按配置启用检查点。各阶段串行执行，由现有业务操作处理重试和模型调用。
 """
 from copy import deepcopy
 from dataclasses import dataclass
@@ -107,8 +107,8 @@ def challenge_stage(state: GraphState, runtime: Runtime[RunDependencies]):
 def rework_stage(state: GraphState, runtime: Runtime[RunDependencies]):
     run = runtime.context
     repairs = dict(state['repairs'])
-    # The existing operation owns eligibility, skip audits and the one-round
-    # claim. Routing never spends or resets that allowance a second time.
+    # 返工操作负责判断资格、记录跳过原因和领取单轮额度。
+    # 图路由只决定进入哪个阶段。
     draft, reviews, audit = run.operations.execute_review_rework(run.model, state['draft'],
         state['reviews'], run.executor, run.context, repairs=repairs,
         enable_challenge=run.enable_challenge, questions=run.questions)
@@ -203,8 +203,8 @@ def run_graph(model, provider, principal, *, context=None, limits=None, event_lo
         context = RunContext(scope=ticket.scope, limits=limits or Limits.from_env(), emit=sink)
     elif context.scope != ticket.scope or event_log is None:
         raise ValueError('shared v2 context requires matching scope and event log')
-    # Keep the native evaluation hook at engine.ToolExecutor: instrumentation
-    # observes this same executor without changing its arguments or policies.
+    # 保留原生评估对 engine.ToolExecutor 的观测入口。
+    # 评估记录同一个执行器的行为，调用参数和策略保持原样。
     executor = engine.ToolExecutor(provider, principal, ticket.scope, context, role='single')
     if getattr(provider, 'followup_context', None):
         from incidents.followups import submitted_rows
@@ -256,6 +256,6 @@ def run_graph(model, provider, principal, *, context=None, limits=None, event_lo
             state['result']['run_summary']['termination_reason'] = 'RECOVERY_RESULT_UNKNOWN'
             state.update(finalize_stage(state, type('RuntimeView', (), {'context': run})()))
             return state['result']
-    # Graph steps bound orchestration only. Existing RunContext remains the sole
-    # authority for model/tool/time limits, including calls inside stage loops.
+    # 图步骤上限约束阶段调度。模型、工具和时间限制仍由
+    # RunContext 统一执行，包括阶段内循环发起的调用。
     return GRAPH.invoke(initial, context=run, config={'recursion_limit': 16})['result']

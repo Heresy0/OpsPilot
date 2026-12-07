@@ -1,4 +1,4 @@
-"""Verify registered symptom metrics now, independently of the old incident window."""
+"""使用当前数据核验已登记的故障症状指标，核验范围独立于原工单时间窗口。"""
 from datetime import datetime, timezone
 import math
 import time

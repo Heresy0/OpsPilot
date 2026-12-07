@@ -1,4 +1,4 @@
-"""Incident-row locks serialize repair state and protect concurrent business edits."""
+"""使用工单行锁串行更新修复状态，保护并发的业务修改。"""
 from copy import deepcopy
 from psycopg.types.json import Jsonb
 from incidents.support import IncidentError, now
@@ -11,6 +11,15 @@ def guard_active(plans):
 
 
 class PostgresRepairs:
+    def worker_rule_requires_review(self, target_digest):
+        with self.pool.connection() as conn:
+            return conn.execute("""SELECT 1 FROM incident_repairs r JOIN incidents i ON i.id=r.incident_id
+                WHERE i.business_status != 'resolved' AND EXISTS (
+                    SELECT 1 FROM jsonb_array_elements(r.document) AS entry(plan)
+                    WHERE plan->>'status' IN ('executing','manual_required')
+                      AND plan #>> '{rule_source,target_digest}' = %s
+                ) LIMIT 1""", (target_digest,)).fetchone() is not None
+
     def get_repairs(self, iid, principal):
         with self.pool.connection() as conn:
             row = conn.execute('SELECT r.document FROM incidents i LEFT JOIN incident_repairs r ON r.incident_id=i.id '
@@ -47,6 +56,13 @@ class PostgresRepairs:
 
 
 class MemoryRepairs:
+    def worker_rule_requires_review(self, target_digest):
+        with self.lock:
+            return any(plan['status'] in {'executing', 'manual_required'}
+                       and plan.get('rule_source', {}).get('target_digest') == target_digest
+                       for iid, plans in self.repair_plans.items() if self.incidents[iid]['business_status'] != 'resolved'
+                       for plan in plans)
+
     def get_repairs(self, iid, principal):
         with self.lock:
             self._incident(iid, principal, allow_repair=True)

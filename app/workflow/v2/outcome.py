@@ -1,9 +1,9 @@
-"""Separate execution, item review and bounded investigation outcomes.
+"""分别记录执行、条目审阅和有界调查的结果。
 
-This projection never infers causality from text. A mechanism is available only
-when the existing typed claim and current model review say so. Collection stop
-codes describe a phase boundary; they are not a substitute for the final cause
-of an incomplete report.
+机制判断须有相应类型的命题和当前模型审阅支持。程序依据这两类结构化
+结果做分类。取证停止码描述阶段退出原因，报告未完成的原因还要结合
+执行错误、来源限制和审阅状态判断。
+
 """
 from collections import Counter
 
@@ -26,13 +26,13 @@ def _error_code(error):
 
 
 def classify_outcome(draft, reviews, executor, failures, collection_stop, ticket, *, collection=None):
-    """Return compatible result fields plus an additive ``run_outcome``.
+    """返回兼容的结果字段，并附加 ``run_outcome``。
 
-    ``failures`` must contain the publisher's normalized execution/review errors,
-    including its recovery flags. No object, budget or review is mutated. Empty
-    advice is legal; an accepted manual check cannot replace a supported typed
-    mechanism. Known unknowns remain explicit even when a bounded report can be
-    published successfully.
+    ``failures`` 应包含发布阶段归一化后的执行和审阅错误，以及恢复标记。
+    处理过程只读取对象、预算和审阅结果。人工核查建议可以为空，机制判断
+    仍需有审阅支持的类型化命题。即使报告可以交付，也明确保留已知的信息缺口。
+
+
     """
     targets = {target.id: target for target in [*draft.claims, *draft.next_steps]}
     packs = {evidence_pack_version(executor)}
@@ -56,9 +56,9 @@ def classify_outcome(draft, reviews, executor, failures, collection_stop, ticket
                   and claim.id in valid and valid[claim.id].relation == 'supported']
     unresolved = [error for error in failures if not error.get('recovered')]
     failure_codes = list(dict.fromkeys(str(error.get('code', 'INVALID_ITEM')) for error in unresolved))
-    # A genuinely aborted collection cannot be hidden by a caller omitting the
-    # duplicate failure row. Ordinary collection/reservation boundaries are not
-    # execution errors and never become the final reason by themselves.
+    # 即使调用方未重复记录同一个错误，也保留真正的取证中断。
+    # 正常的取证停止或收尾预算预留属于阶段边界，
+    # 终态原因还要结合实际执行和审阅结果。
     if collection_stop in _HARD_STOPS and collection_stop not in failure_codes:
         failure_codes.append(collection_stop)
     source_limits = []

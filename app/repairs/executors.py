@@ -1,4 +1,4 @@
-"""Platform operations are explicitly registered; no shell or automatic retries."""
+"""平台操作必须明确登记，执行时不通过 Shell，也不自动重试。"""
 import re
 import json
 import shutil
@@ -49,7 +49,7 @@ class DockerExecutor:
 
 
 class DockerCLIExecutor(DockerExecutor):
-    """Use the installed Docker CLI and its current context, without opening a TCP socket."""
+    """使用已安装的 Docker CLI 及其当前上下文，不额外打开 TCP 套接字。"""
     name = 'docker_cli'
 
     def _request(self, target, method, suffix, params=None):
@@ -94,7 +94,7 @@ class DockerCLIExecutor(DockerExecutor):
 
 
 class DockerLifecycleHTTPExecutor(DockerExecutor):
-    """Start or unpause one registered container, with state-specific checks."""
+    """按容器状态执行检查，启动一个已登记的容器或解除其暂停。"""
     name = 'docker_lifecycle_http'
     actions = frozenset({'start_service', 'resume_service'})
     verification = '运行且未暂停、HEALTHCHECK为healthy；启动时间符合动作预期，且业务症状指标通过。'

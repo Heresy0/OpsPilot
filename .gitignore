@@ -42,6 +42,8 @@ volumes/
 
 # Local project documents (keep files locally, exclude from source tracking)
 /docs/
+/examples/
+/tmp/
 
 # Editor and operating system files
 .idea/

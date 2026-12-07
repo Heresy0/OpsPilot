@@ -1,9 +1,9 @@
-"""One semantic revision round, distinct from protocol correction and approval.
+"""一轮语义返工，独立于协议纠正和审阅批准。
 
-Only current, explicit review objections select targets. The parser can replace
-or withdraw those server-owned slots; it never invents IDs, discards siblings,
-or turns a revised statement into an approved fact. The caller must review the
-entire resulting draft against the current evidence pack before publishing.
+返工只处理当前审阅中的明确异议。解析器可以替换或撤回服务端指定的条目，
+其他条目保持不变，条目 ID 仍由服务端分配。修订后的表述仍然需要审阅。
+发布前，调用方须使用当前证据包复核整份修订稿。
+
 """
 import json
 import time
@@ -69,7 +69,7 @@ def _allowed(previous, target_ids):
 
 
 def rework_feedback(draft, reviews, executor, *, collection=None):
-    """Extract genuine current objections, never manufacture objections to passes."""
+    """提取当前审阅中的明确异议，已通过的条目保持原有审阅结果。"""
     current_pack = evidence_pack_version(executor, collection=collection)
     payload = {'policy_version': REWORK_POLICY_VERSION, 'targets': [], 'allowed_target_ids': [],
                'evidence_pack_version': current_pack, 'reason': 'NO_CURRENT_OBJECTIONS',
@@ -100,11 +100,11 @@ def rework_feedback(draft, reviews, executor, *, collection=None):
 
 
 def claim_rework(context, state, *, needs_query=False):
-    """Claim one round without granting model/tool calls beyond the run total.
+    """领取一轮返工额度，模型和工具调用继续计入本次运行总预算。
 
-    Two calls cover revision and full review; three cover one investigation
-    decision/read followed by revision and review. The engine must quote the
-    remaining stages again before every optional additional read.
+    修订和完整复核需要两次模型调用。如果先调查并读取一次，随后修订和复核，
+    则需要三次模型调用。每次追加可选读取前，执行引擎都要重新估算剩余阶段
+    所需的额度。
     """
     with context.lock:
         if state.get('semantic_reworks', 0) >= 1:
@@ -124,7 +124,7 @@ def claim_rework(context, state, *, needs_query=False):
 
 
 def revision_schema(target_ids):
-    """Only server-selected stable slots are advertised as writable."""
+    """只将服务端选定的固定条目标为可写。"""
     schema = compact_schema(RevisionInput.model_json_schema())
     target_ids = list(target_ids)
     for name, prefix in [('ClaimRevisionInput', 'C'), ('CheckRevisionInput', 'A')]:
@@ -152,11 +152,11 @@ def _base(previous, executor):
 
 
 def parse_revision(raw, previous, executor, target_ids):
-    """Replace/withdraw authorized slots independently; return audit, never a pass.
+    """分别替换或撤回授权条目，返回审计记录供后续复核。
 
-    Omitted entries retain their original statement and unresolved review.
-    A model's 'narrow' label is recorded as its proposal, not certified here.
-    Gaps are append-only so removing a hypothesis cannot erase its uncertainty.
+    未随响应提交的条目保留原表述和未解决的审阅异议。模型的 ``narrow`` 标记
+    按提议记录。信息缺口只能追加，撤回假设后仍保留相关的不确定性。
+
     """
     allowed = _allowed(previous, target_ids)
     preserved = _base(previous, executor)

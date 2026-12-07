@@ -48,7 +48,7 @@ Category = Literal["dependency", "configuration", "resource"]
 
 class MetricsArgs(Window):
     metrics: list[Metric] = Field(min_length=1, max_length=7,
-        description="Prefer 1-3 relevant metrics per call to avoid truncated samples. When investigating connection waiting, compare pool_wait with pool_usage and db_cpu before attributing a cause.")
+        description="每次优先查询 1 到 3 个相关指标，避免样本被截断。排查连接等待时，先将 pool_wait 与 pool_usage、db_cpu 对照，再判断原因。")
     granularity: Literal["1m", "5m"] = "1m"
 
     @field_validator("metrics")
@@ -60,7 +60,7 @@ class MetricsArgs(Window):
 class LogsArgs(Window):
     category: Category
     level: Literal["INFO", "WARN", "ERROR"] | None = Field(default=None,
-        description="Exact level filter. Normally omit: ERROR excludes WARN incident records and INFO health controls. Empty with a level does not mean this category has no logs.")
+        description="精确匹配日志级别。通常省略，指定 ERROR 会排除 WARN 事件记录和 INFO 健康对照。指定级别后查空只说明该类别中没有匹配此级别的记录。")
     error_code: str | None = Field(default=None, max_length=64, pattern=r"^[A-Z0-9_]+$")
 
 
@@ -121,7 +121,7 @@ class ToolResult(Contract):
 
 class EvidenceRef(Contract):
     evidence_id: str
-    field_path: str = Field(max_length=120, description="Dot path relative to this evidence's payload. Choose an exact allowed_field_paths entry, e.g. value, message, team or config_summary.pool_max. Never prepend payload. or the evidence ID.")
+    field_path: str = Field(max_length=120, description="相对于本条证据 payload 的点分隔字段路径。须从 allowed_field_paths 中选择完全匹配的条目，例如 value、message、team 或 config_summary.pool_max。省略 payload. 前缀和证据 ID。")
     value: Any
     unit: str
     observed_at: datetime
@@ -142,7 +142,7 @@ class InvestigationOutput(Contract):
 
 
 class ReferenceSelection(Contract):
-    reference_id: str = Field(pattern=r"^REF_[0-9a-f]{24}$", description="Choose an exact reference_id from an observed evidence.reference_options entry. The server fills all source fields.")
+    reference_id: str = Field(pattern=r"^REF_[0-9a-f]{24}$", description="从已观测证据的 reference_options 中选择完全匹配的 reference_id。所有来源字段由服务端填充。")
 
 
 class SelectedFinding(Contract):
@@ -151,16 +151,16 @@ class SelectedFinding(Contract):
 
 
 class OwnerReferenceSelection(ReferenceSelection):
-    """Separate model-facing domain; general fact references are not owner choices."""
+    """限制模型只能使用负责人专用引用，普通事实引用不能用于选择负责人。"""
 
 
 class EscalationSelection(Contract):
     escalation_ref: OwnerReferenceSelection | None = Field(default=None,
-        description="Choose a reference_options entry for the team field from a current get_service_owner observation. The server fills the team name. Use null if no owner was observed or no escalation is proposed; never write a team name.")
+        description="从本轮 get_service_owner 观测的 reference_options 中选择 team 字段的引用。团队名称由服务端填充，请勿直接写入。未观测到负责人，或无需升级处理时，填 null。")
 
 
 class InvestigationSelection(EscalationSelection):
-    """Model-facing selection contract; the final public output remains fully expanded."""
+    """约束模型的引用选择，最终公开输出会展开全部引用字段。"""
     findings: list[SelectedFinding] = Field(default_factory=list, max_length=12)
     tentative_hypotheses: list[str] = Field(default_factory=list, max_length=5)
     missing_information: list[str] = Field(default_factory=list, max_length=8)

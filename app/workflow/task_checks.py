@@ -1,4 +1,4 @@
-"""Mechanical coverage of declared task checks; deliberately not a semantic judge."""
+"""按声明的检查项计算查询覆盖情况，语义支持程度由审阅环节判断。"""
 from datetime import datetime
 from tools.query_coverage import matching_reads
 
@@ -19,8 +19,8 @@ def completion(checks, executor):
                 if check['tool'] == 'get_service_metrics':
                     if not set(args['metrics']) <= {e.payload.get('metric') for e in samples}:
                         status = 'missing_samples'
-                # A complete superset proves a narrower event query has no matches,
-                # even if its nonmatching rows were outside the narrower window.
+                # 完整的上位查询可确认较窄的事件范围内没有匹配记录，
+                # 即使已有的不匹配记录位于较窄窗口之外。
                 elif not any(all(args.get(key) is None or e.payload.get(key) == args[key]
                         for key in ('level', 'error_code') if check['tool'] == 'get_service_logs')
                         and (args.get('category') is None or e.payload.get('category') == args['category'])

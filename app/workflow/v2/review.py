@@ -1,7 +1,7 @@
-"""One atomic review batch with a shared, bounded failed-item correction.
+"""批量提交逐项审阅结果，并共用一次失败条目纠正机会。
 
-Valid source references are an audit boundary, not a programmatic proof of the
-semantic relation. Every result remains explicitly a model judgment.
+来源引用供程序校验和审计，引用的语义关系由模型判断。
+每项结果都标明判断来源为模型。
 """
 import hashlib
 import json
@@ -96,10 +96,10 @@ def _digest(value):
 
 
 def evidence_pack_version(executor, *, collection=None):
-    """Fingerprint all sources and read quality, including empty/error reads.
+    """计算全部来源和读取质量的指纹，涵盖查空和失败的读取。
 
-    A new observation or changed query ledger invalidates the entire prior
-    batch, including verdicts for targets whose wording did not change.
+    新增观测或查询台账变化后，上一整批审阅失效，措辞未改动的条目
+    也需要按当前证据重新审阅。
     """
     pack = draft_input(executor, collection=collection)
     return _digest({'sources': [{**row, 'hash': executor.evidence[row['evidence_id']].hash}
@@ -128,7 +128,7 @@ def _key(target, evidence_pack_version):
 
 
 def review_matches(item, target, evidence_pack_version):
-    """A saved verdict cannot approve a revised target or a different source pack."""
+    """已保存的审阅结论只适用于相同的目标版本和证据包。"""
     return (item.target_id == target.id and item.target_version == target.version
             and item.review_key == _key(target, evidence_pack_version))
 
@@ -140,7 +140,7 @@ def _item(target, pack_version, status, issue, **kwargs):
 
 
 def parse_review(raw, draft, executor, *, target_ids=None, evidence_pack_version=''):
-    """Salvage valid siblings. Omitted and malformed items remain unassessed."""
+    """保留通过校验的条目，缺失或格式错误的条目保持未评估。"""
     targets = _targets(draft)
     expected = list(targets) if target_ids is None else list(target_ids)
     results = {key: _item(targets[key], evidence_pack_version, 'not_run', 'REVIEW_ITEM_MISSING')
@@ -183,8 +183,8 @@ def parse_review(raw, draft, executor, *, target_ids=None, evidence_pack_version
             if selected.relation != 'insufficient' and not refs:
                 raise ProtocolError('REVIEW_REFERENCE_REQUIRED')
             effective, issue = selected.relation, selected.issue
-            # This gate checks source kind only, never whether a cited value
-            # actually proves or contradicts the target's meaning.
+            # 此处只校验证据来源类型。引用值能否支持或反驳命题，
+            # 由语义审阅判断。
             if key.startswith('C') and selected.relation in {'supported', 'partial', 'contradicted'} and not any(
                     executor.evidence[ref.evidence_id].kind == 'observation' for ref in refs):
                 effective = 'insufficient'
@@ -205,10 +205,10 @@ def parse_review(raw, draft, executor, *, target_ids=None, evidence_pack_version
 
 
 def review_draft(model, draft, executor, context, *, repairs=None, collection=None, allow_correction=True):
-    """Invoke the same review path for live runs, scripts and isolated evals.
+    """真实运行、脚本和独立评估共用这一审阅路径。
 
-    The shared repairs dictionary is the run-wide allowance, not one allowance
-    per item. Actual invocations always reserve from RunContext's total budget.
+    共享的 repairs 字典记录整次运行的纠正额度，按运行统一计算。
+    实际调用始终从 RunContext 的总预算扣减。
     """
     repairs = {'repairs': 0, 'reviewer_repairs': 0} if repairs is None else repairs
     repairs.setdefault('repairs', 0)
@@ -274,7 +274,7 @@ def review_draft(model, draft, executor, context, *, repairs=None, collection=No
         pending = [key for key in pending if items[key].protocol_status != 'valid']
         if not pending:
             break
-        # No per-target repair allowances. Other v2 stages share this dictionary.
+        # 纠正额度按运行共用，v2 的其他阶段也使用此字典。
         if (not allow_correction or attempts >= 2 or repairs['repairs'] >= 1
                 or context.counts['model_calls'] >= context.limits.model_calls
                 or context.elapsed() >= context.limits.seconds

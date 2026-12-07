@@ -1,0 +1,168 @@
+{
+  "schema_version": "v2-manual-repair-validation-v1",
+  "date": "2026-10-20",
+  "branch": "codex/v2-controlled-repair",
+  "base_commit": "b95658158dd5250641b4a0234c33a67f3f13c466",
+  "application_source": "a669df4c21c3b0f3",
+  "passed": true,
+  "status": "implementation_and_control_acceptance_passed_live_platform_not_tested",
+  "scope": "New v2 report -> manual proposal -> operator approval -> explicit execution -> bounded verification",
+  "automatic_model_repairs_enabled": false,
+  "historical_reports_reauthorized": false,
+  "constraints": {
+    "new_agents": 0,
+    "diagnosis_prompts_changed": false,
+    "default_budgets_changed": false,
+    "new_dependencies": 0,
+    "new_migrations": 0,
+    "paid_calls": 0,
+    "real_platform_writes": 0,
+    "main_and_8176_updated": false
+  },
+  "tests": {
+    "control": {
+      "tests": 732,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 52,
+      "executed": 680,
+      "passed": true,
+      "seconds": 105.953,
+      "paid_calls": 0,
+      "failed_tests": []
+    },
+    "targeted_source_gate": {
+      "tests": 34,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": true,
+      "seconds": 11.469,
+      "paid_calls": 0,
+      "failed_tests": []
+    },
+    "isolated_postgres": {
+      "tests": 15,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": true,
+      "seconds": 15.157,
+      "paid_calls": 0,
+      "platform": "fixed HTTP responses",
+      "database": "incident_v2_manual_repair_test",
+      "failed_tests": []
+    },
+    "frontend": {
+      "type_check": true,
+      "source_gate_assertions": 10,
+      "passed": true,
+      "actual_browser_acceptance": false,
+      "node_config_type_check": true,
+      "vite_build": true
+    }
+  },
+  "control_trace": {
+    "path": "output/v2-manual-repair-20261020/api-control-trace.json",
+    "model": "fixed response double through actual v2 graph",
+    "platform": "httpx MockTransport with ApplicationHTTPExecutor",
+    "fixed_transport_writes": 1,
+    "final_status": "verified",
+    "repeat_execution_writes": 0,
+    "diagnosis_report_mutated_by_repair": false
+  },
+  "demo_preservation": {
+    "application_source": "4a9be3a77b5f8291",
+    "frontend_unchanged": true,
+    "engine": "autonomous_v2",
+    "variant": "closed_loop",
+    "checkpoint_mode": "postgres_v1",
+    "live_repair_executors": false,
+    "ledger": {
+      "admitted_calls": 131,
+      "maximum_calls": 159,
+      "remaining_calls": 28,
+      "known_usage_calls": 131,
+      "unknown_usage_calls": 0,
+      "input_tokens_known": 699254,
+      "output_tokens_known": 24022,
+      "model": "qwen3.7-flash",
+      "is_vendor_bill": false
+    }
+  },
+  "acceptance_boundaries": [
+    "No live Flash quality re-evaluation was performed.",
+    "No actual Docker or application write target was operated.",
+    "Frontend checks cover TypeScript, source gate assertions and isolated build; no new browser execution acceptance.",
+    "Existing 8176 remains on main and does not expose this branch.",
+    "Of 732 discovered free tests, 680 executed and 52 database cases were skipped. Fifteen selected PostgreSQL checks ran separately; the other skipped database tests were not rerun.",
+    "Repair source eligibility does not prove action appropriateness or root-cause correctness; the operator independently verifies the proposal."
+  ],
+  "artifacts": [
+    {
+      "path": "output/v2-manual-repair-20261020/8176-readonly-status.json",
+      "sha256": "8661782e3fa370ef5f7c56446ad0cf7f131726c416340174c5acfe957f37dc4e",
+      "bytes": 5559
+    },
+    {
+      "path": "output/v2-manual-repair-20261020/api-control-trace.json",
+      "sha256": "f6985cbf808cb16c455868dcaaac4f1756d16812045f64766a1ee2754f1ba907",
+      "bytes": 67168
+    },
+    {
+      "path": "output/v2-manual-repair-20261020/control-tests-final.json",
+      "sha256": "7be7b3912375d3bc2cb4906d45ccde841374a4213ffc9f62b6e26457dafee416",
+      "bytes": 177
+    },
+    {
+      "path": "output/v2-manual-repair-20261020/control-tests-final.log",
+      "sha256": "2cf05eec6e23918fc24f21bbdf918a4daee30bd39cbe7eeaecd9461b357e091f",
+      "bytes": 3142480
+    },
+    {
+      "path": "output/v2-manual-repair-20261020/control-tests.json",
+      "sha256": "d1ab54f86eb86fd0e980621b05a21e43086e22b29ade0f1bfc7642e8e03af89c",
+      "bytes": 157
+    },
+    {
+      "path": "output/v2-manual-repair-20261020/control-tests.log",
+      "sha256": "f530b8bae810143e19e4ccba556712f6ba8fdec0effe55336f346c8bfefe4422",
+      "bytes": 140123
+    },
+    {
+      "path": "output/v2-manual-repair-20261020/frontend-checks.json",
+      "sha256": "a84a8a6cd004f5a65de066d52a565009e455f702c06318c92fe3b21461b2e85f",
+      "bytes": 112
+    },
+    {
+      "path": "output/v2-manual-repair-20261020/postgres-tests-final.json",
+      "sha256": "850d6603fa5c5e11f795d33edb5e4622bccd6d448ad24becc0742881f23dfb5a",
+      "bytes": 242
+    },
+    {
+      "path": "output/v2-manual-repair-20261020/postgres-tests-final.log",
+      "sha256": "ea3468486dbbbc38d44574c13270ba0a593aa4fb6f7b8a5754a901cbe7c2617c",
+      "bytes": 2561
+    },
+    {
+      "path": "output/v2-manual-repair-20261020/postgres-tests.json",
+      "sha256": "eb8a4f947ec63bf5a514e07cb731420bdae20d9486262ee249d6cd320bba36cf",
+      "bytes": 242
+    },
+    {
+      "path": "output/v2-manual-repair-20261020/postgres-tests.log",
+      "sha256": "9b5d37c96c1f89e1bdeb1722ac5895f979eedaf018e81f0c9fa28cd1df288b2a",
+      "bytes": 2561
+    },
+    {
+      "path": "output/v2-manual-repair-20261020/source-gate-final-tests.json",
+      "sha256": "24cfae31a4b997ebf56ee2897b0da54ed6d857f83d6bb7aa9c82c67b92b82825",
+      "bytes": 154
+    },
+    {
+      "path": "output/v2-manual-repair-20261020/source-gate-final-tests.log",
+      "sha256": "3999a211df8bb6899e667a6d8f17f78b6a425d93fc6101a3f1c4d0ae8976a2e0",
+      "bytes": 6611
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-"""OpenAI-compatible Chat Completions through LangChain; no vendor SDK routing."""
+"""统一通过 LangChain 调用兼容 OpenAI 的 Chat Completions 接口。"""
 from langchain_openai import ChatOpenAI
 from openai import APITimeoutError, APIConnectionError, AuthenticationError, PermissionDeniedError, RateLimitError, APIStatusError
 from config.incident import DEFAULT_MODEL, IncidentConfig

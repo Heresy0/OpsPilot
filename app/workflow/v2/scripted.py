@@ -1,4 +1,4 @@
-"""Generic offline wiring double. Its judgments never count as semantic scores."""
+"""用通用离线脚本替代模型，供验证工作流各阶段能否连通。语义评分单独执行。"""
 import json
 from langchain_core.messages import AIMessage
 

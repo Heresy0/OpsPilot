@@ -1,4 +1,4 @@
-"""Owner-bound incident CRUD; subscriptions reuse the existing run endpoints."""
+"""按工单归属控制创建、读取和更新权限，订阅复用现有的运行接口。"""
 import asyncio
 import logging
 from uuid import UUID

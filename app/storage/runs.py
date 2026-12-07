@@ -1,4 +1,4 @@
-"""Two small PostgreSQL tables for committed runs and replayable events."""
+"""用两张 PostgreSQL 表保存运行记录和可重放的事件。"""
 import json
 from datetime import datetime, timezone
 
@@ -18,9 +18,9 @@ class PostgresRunStore(PostgresIncidents, PostgresRepairs):
                                    kwargs={"row_factory": dict_row, "connect_timeout": 5, "options": "-c statement_timeout=10000"})
         self.pool.wait(timeout=8)
         with self.pool.connection() as conn:
-            # Serialize first-time migrations, then skip DDL entirely for an
-            # initialized schema. Re-running ALTER TABLE IF NOT EXISTS while a
-            # diagnosis holds row locks can deadlock even when no column changes.
+            # 串行执行首次迁移，已初始化的数据库结构直接跳过 DDL。
+            # 诊断持有行锁时，重新执行 ALTER TABLE IF NOT EXISTS
+            # 即使不会改动列，也可能造成死锁。
             conn.execute('SELECT pg_advisory_xact_lock(724196031)')
             installed = conn.execute("SELECT to_regclass('incident_schema_versions') AS name").fetchone()['name']
             if installed and conn.execute('SELECT 1 FROM incident_schema_versions WHERE version=3').fetchone():
@@ -78,7 +78,7 @@ class PostgresRunStore(PostgresIncidents, PostgresRepairs):
 
     def finish(self, run_id, result, *, epoch=None):
         with self.pool.connection() as conn:
-            # Finish state and the last client event commit together exactly once.
+            # 终态和最后一条客户端事件在同一事务中提交一次。
             row = conn.execute("SELECT status,config FROM research_runs WHERE run_id=%s FOR UPDATE", (run_id,)).fetchone()
             if not row or row["status"] != "running":
                 return False
@@ -129,7 +129,7 @@ class PostgresRunStore(PostgresIncidents, PostgresRepairs):
         return [r["event"] for r in rows]
 
     def fail_interrupted(self):
-        # The application explicitly supports one backend process, no multi-worker deployment.
+        # 应用仅支持单后端进程部署。
         with self.pool.connection() as conn:
             rows = conn.execute("SELECT run_id,query,user_id,thread_id,tenant_id,config FROM research_runs WHERE status='running' AND COALESCE(config #>> '{run_spec,recovery,mode}','off') <> 'postgres_v1' FOR UPDATE").fetchall()
             for row in rows:
@@ -150,7 +150,7 @@ class PostgresRunStore(PostgresIncidents, PostgresRepairs):
 
 
 class MemoryRunStore(MemoryIncidents, MemoryRepairs):
-    """Explicit test adapter. Production never silently falls back to this store."""
+    """仅在测试显式指定时使用的存储适配器，生产环境不会自动回退到这里。"""
     def __init__(self):
         from threading import RLock
         self.lock, self.runs, self.history = RLock(), {}, {}

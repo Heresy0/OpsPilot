@@ -1,4 +1,4 @@
-"""Official PostgreSQL saver with the same transaction-level execution fence."""
+"""为官方 PostgreSQL 检查点存储接入统一的事务级执行权保护。"""
 from contextlib import contextmanager
 from langgraph.checkpoint.postgres import PostgresSaver
 
@@ -10,8 +10,8 @@ class FencedPostgresSaver(PostgresSaver):
 
     @contextmanager
     def _cursor(self, *, pipeline=False):
-        # Guard and checkpoint writes share this transaction. A stale owner may
-        # neither overwrite a checkpoint nor commit pending task writes.
+        # 检查执行权与写入检查点使用同一个事务，防止已失去执行权的实例
+        # 覆盖检查点或提交待处理任务的写入。
         with self.lock, self.backend.pool.connection() as conn, conn.transaction():
             self.backend.guard(conn)
             with conn.cursor(binary=True) as cursor:

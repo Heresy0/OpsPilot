@@ -1,4 +1,4 @@
-"""Unified v2 CLI; fake controls and explicitly budgeted live use the same engine."""
+"""v2 诊断命令行入口。模拟模式与显式指定预算的真实模型模式共用同一个引擎。"""
 import argparse
 import json
 import os
@@ -19,7 +19,7 @@ def main(argv=None):
     mode.add_argument('--fake', action='store_true')
     mode.add_argument('--live', action='store_true')
     parser.add_argument('--workflow', choices=['autonomous_v2', 'collaboration'], default='autonomous_v2',
-                        help='collaboration is a compatibility spelling for the v2 closed loop')
+                        help='collaboration 是 v2 闭环诊断的兼容选项')
     parser.add_argument('--model')
     parser.add_argument('--model-budget', type=int)
     parser.add_argument('--tool-budget', type=int)
