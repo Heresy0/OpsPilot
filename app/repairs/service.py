@@ -131,7 +131,8 @@ class RepairService:
     def _event(plan, kind, **fields):
         plan['events'].append({'type': kind, 'at': now(), 'seq': len(plan['events']) + 1, **fields})
 
-    def _plan(self, iid, payload, binding, target, executor, checks, expires_at, *, recommendation_source=None, rule_source=None):
+    def _plan(self, iid, payload, binding, target, executor, checks, expires_at, *,
+              recommendation_source=None, rule_source=None, source_authorization=None):
         action = payload['action']
         plan = {'id': str(uuid4()), 'incident_id': iid, 'proposal': payload, 'status': 'pending_approval',
                 'binding_fingerprint': binding.fingerprint, 'executor': executor.name, 'live': executor.live,
@@ -143,6 +144,8 @@ class RepairService:
                 'symptom_checks': checks, 'expires_at': expires_at.isoformat(), 'events': []}
         if recommendation_source is not None:
             plan['recommendation_source'] = deepcopy(recommendation_source)
+        if source_authorization is not None:
+            plan['source_authorization'] = source_authorization
         if rule_source is not None:
             plan.update(rule_source=rule_source, status='approved')
         if action == 'reload_config':
@@ -233,10 +236,15 @@ class RepairService:
         return self._propose(iid, payload, principal)
 
     @staticmethod
-    def _eligible_engine(run):
+    def _eligible_engine(run, *, manual=False):
         if run and (run.get('config', {}).get('run_spec', {}).get('engine_id') == 'autonomous_v2'
                     or (run.get('result') or {}).get('engine_id') == 'autonomous_v2'
                     or (run.get('result') or {}).get('repair_eligible') is False):
+            if manual:
+                from repairs.source import authorize_manual_source
+                authorization = authorize_manual_source(run)
+                if authorization:
+                    return authorization
             raise IncidentError('REPAIR_ENGINE_NOT_ELIGIBLE', 422)
 
     def _propose(self, iid, payload, principal, *, recommendation_source=None):
@@ -244,7 +252,9 @@ class RepairService:
         if payload['action'] in {'start_service', 'resume_service', 'reload_config', 'resume_consumer', 'refresh_cache'} and not payload.get('approval_details'):
             raise IncidentError('REPAIR_RECOMMENDATION_INCOMPLETE', 422)
         run = self.workflow.get_run(payload['run_id'], principal)
-        self._eligible_engine(run)
+        authorization = self._eligible_engine(run, manual=recommendation_source is None)
+        if authorization and not payload.get('approval_details'):
+            raise IncidentError('REPAIR_RECOMMENDATION_INCOMPLETE', 422)
         if run and (run.get('result') or {}).get('purpose') == 'status_check':
             raise IncidentError('REPAIR_REQUIRES_INCIDENT_DIAGNOSIS', 422)
         if (not run or run['status'] != 'completed' or run['config'].get('incident_id') != iid
@@ -252,6 +262,9 @@ class RepairService:
             raise IncidentError('REPAIR_REQUIRES_REVIEWED_DIAGNOSIS')
         visible = {item['evidence_id'] for item in run['result'].get('evidence', []) if item.get('kind') == 'observation'}
         if not set(payload['evidence_ids']).issubset(visible):
+            raise IncidentError('REPAIR_EVIDENCE_INVALID', 422)
+        if authorization and (not set(payload['evidence_ids']).issubset(authorization['evidence_ids'])
+                or not set(payload['evidence_ids']).intersection(authorization['mechanism_evidence_ids'])):
             raise IncidentError('REPAIR_EVIDENCE_INVALID', 422)
         def create(incident, plans):
             old = next((p for p in plans if p['proposal']['request_key'] == payload['request_key']), None)
@@ -265,6 +278,8 @@ class RepairService:
             if len(plans) >= 100:
                 raise IncidentError('REPAIR_PLAN_LIMIT')
             binding, target, executor = self._target(incident, principal, payload['action'], payload['target'])
+            if authorization and binding.fingerprint != run['config']['run_spec']['provider_binding_sha256']:
+                raise IncidentError('REPAIR_CONFIGURATION_CHANGED')
             if executor.live and (incident.get('demo_case_id')
                     or run['config']['execution']['execution_mode'] != 'live'):
                 raise IncidentError('SYNTHETIC_DIAGNOSIS_CANNOT_REPAIR_LIVE_TARGET', 403)
@@ -276,7 +291,8 @@ class RepairService:
             if payload['action'] == 'rollback_release' and payload['parameters']['version'] not in target.get('versions', []):
                 raise IncidentError('REPAIR_PARAMETER_DENIED', 422)
             plan = self._plan(iid, payload, binding, target, executor, checks,
-                              datetime.now(timezone.utc) + timedelta(minutes=15), recommendation_source=recommendation_source)
+                              datetime.now(timezone.utc) + timedelta(minutes=15),
+                              recommendation_source=recommendation_source, source_authorization=authorization)
             plans.append(plan)
             return plan
         return self._transaction(iid, principal, create)
@@ -318,7 +334,10 @@ class RepairService:
     def _valid(self, incident, plan, principal, *, rule=None):
         origin = plan.get('rule_source')
         if origin is None:
-            self._eligible_engine(self.workflow.get_run(plan['proposal']['run_id'], principal))
+            run = self.workflow.get_run(plan['proposal']['run_id'], principal)
+            authorization = plan.get('source_authorization')
+            if self._eligible_engine(run, manual=bool(authorization)) != authorization:
+                raise IncidentError('REPAIR_SOURCE_CHANGED')
         elif rule is None or origin['policy_digest'] != rule.fingerprint:
             raise IncidentError('RULE_AUTHORIZATION_REQUIRED', 403)
         self._current(incident, plan['proposal'])

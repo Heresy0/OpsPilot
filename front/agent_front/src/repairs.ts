@@ -12,6 +12,7 @@ export type RepairRecommendation = {
 export type RepairResult = {
   run_id: string; status: string; review_status: string; execution_mode?: string; purpose?: string
   engine_id?: string; repair_eligible?: boolean
+  manual_repair?: { eligible: boolean; evidence_ids?: string[]; mechanism_evidence_ids?: string[] }
   incident_snapshot?: { revision: number }
   output?: { recommended_actions?: RepairRecommendation[] }
   evidence?: RepairEvidence[]
@@ -52,7 +53,7 @@ export const repairErrors: Record<string, string> = {
   REPAIR_IN_PROGRESS: '本工单已有修复正在执行，请等待并刷新结果。',
   REPAIR_REQUIRES_REVIEWED_DIAGNOSIS: '需要通过复核且与本工单匹配的完整诊断。',
   REPAIR_REQUIRES_INCIDENT_DIAGNOSIS: '状态核查不能作为修复来源，请使用故障诊断。',
-  REPAIR_ENGINE_NOT_ELIGIBLE: '当前诊断仅供人工核查。已有修复方案可在这里查阅。',
+  REPAIR_ENGINE_NOT_ELIGIBLE: '此报告未获人工修复提案准入。已有修复方案可在这里查阅。',
   REPAIR_RECOMMENDATION_INCOMPLETE: '该诊断建议缺少适用条件、风险或预期验证，不能直接采用；请核对报告后填写人工提案。',
   SYNTHETIC_DIAGNOSIS_CANNOT_REPAIR_LIVE_TARGET: '合成演示不能用于真实修复。',
   REPAIR_TARGET_DENIED: '该目标或动作未登记，请核对服务配置。',
@@ -70,7 +71,9 @@ export const repairErrors: Record<string, string> = {
   SYMPTOM_ALREADY_HEALTHY: '当前指标已满足恢复条件，没有执行修复。',
 }
 export function repairEngineBlocked(result: RepairResult | null): boolean {
-  return result?.engine_id === 'autonomous_v2' || result?.repair_eligible === false
+  return result?.engine_id === 'autonomous_v2'
+    ? result.manual_repair?.eligible !== true
+    : result?.repair_eligible === false
 }
 export function sourceMatches(incident: RepairIncident, result: RepairResult | null): boolean {
   return incident.business_status === 'awaiting_confirmation' && incident.purpose !== 'status_check'

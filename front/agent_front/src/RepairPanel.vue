@@ -28,10 +28,14 @@ const persist = () => {
 const capabilityKey = (item: { action: string; target: string }) => JSON.stringify([item.action, item.target])
 const chosenCapability = computed(() => capabilities.value.find(item => capabilityKey(item) === target.value))
 const selectedPlan = computed(() => plans.value.find(plan => plan.id === selectedId.value))
-const observations = computed(() => props.result?.evidence?.filter(item => item.kind === 'observation') || [])
+const v2Report = computed(() => props.result?.engine_id === 'autonomous_v2')
+const observations = computed(() => props.result?.evidence?.filter(item => item.kind === 'observation'
+  && (!v2Report.value || props.result?.manual_repair?.evidence_ids?.includes(item.evidence_id))) || [])
+const supportsMechanism = computed(() => !v2Report.value
+  || evidenceIds.value.some(id => props.result?.manual_repair?.mechanism_evidence_ids?.includes(id)))
 const engineBlocked = computed(() => repairEngineBlocked(props.result))
 const eligible = computed(() => sourceMatches(props.incident, props.result))
-const recommendations = computed(() => (props.result?.output?.recommended_actions || [])
+const recommendations = computed(() => (v2Report.value ? [] : props.result?.output?.recommended_actions || [])
   .map((item, index) => ({ item, index })).filter(({ item }) => item.requires_approval && item.repair
     && typeof item.condition === 'string' && item.condition.trim().length > 0
     && typeof item.risk === 'string' && item.risk.trim().length > 0
@@ -52,7 +56,7 @@ const blocked = computed(() => busy.value || loading.value || props.parentBusy |
 const canCreate = computed(() => eligible.value && !!chosenCapability.value && !blocked.value
   && !pending.value && reason.value.trim().length > 0 && condition.value.trim().length > 0
   && risk.value.trim().length > 0 && expectedResult.value.trim().length > 0
-  && evidenceIds.value.length > 0 && evidenceIds.value.length <= 8)
+  && evidenceIds.value.length > 0 && evidenceIds.value.length <= 8 && supportsMechanism.value)
 const operator = computed(() => props.role === 'operator')
 const canManagePlan = computed(() => operator.value && !!props.result && !engineBlocked.value)
 const canApprove = computed(() => canManagePlan.value && state.value === 'pending_approval' && !blocked.value && approveConsent.value)
@@ -189,6 +193,7 @@ onUnmounted(() => { alive = false; version++; controller.abort(); window.clearIn
     <div v-if="pending" class="pending-request"><p>上次创建方案的结果尚未确认。请先刷新方案列表。</p>
       <div class="actions"><button v-if="!engineBlocked" class="secondary" :disabled="blocked" @click="retryProposal">重试原创建请求</button><button class="secondary" :disabled="blocked" @click="abandonPending">放弃本地请求</button></div></div>
     <form v-if="eligible && capabilities.length" @submit.prevent="create">
+      <p v-if="v2Report" class="hint">当前入口用于人工修复提案。请独立核实动作适用条件，创建方案后仍需审批。</p>
       <fieldset :disabled="blocked || !!pending">
         <div class="grid">
           <label>已登记动作<select v-model="target" @change="suggestion = ''"><option v-for="cap in capabilities" :key="capabilityKey(cap)" :value="capabilityKey(cap)">{{ cap.target }} · {{ label(cap.action) }}</option></select></label>
@@ -202,6 +207,7 @@ onUnmounted(() => { alive = false; version++; controller.abort(); window.clearIn
         <label>预期结果与验证方法<textarea v-model="expectedResult" rows="2" maxlength="1000" placeholder="说明恢复标准以及执行后如何确认业务结果" required /></label>
         <p class="hint">采用诊断建议会自动填入上述内容；修改建议内容或证据后，将作为人工提案保存。适用条件需要人工核实，登记指标验证不能替代业务确认。</p>
         <fieldset class="evidence-list"><legend>选择支持本次动作的当前观测（1–8 条）</legend>
+          <p v-if="v2Report" class="hint">至少选择一条受支持故障机制引用的观测。</p>
           <label v-for="item in observations" :key="item.evidence_id" class="check"><input v-model="evidenceIds" type="checkbox" :value="item.evidence_id" :disabled="!evidenceIds.includes(item.evidence_id) && evidenceIds.length >= 8" /><span>{{ item.excerpt }}<small>{{ item.evidence_id }}</small></span></label>
           <p v-if="!observations.length" class="hint">没有可用于修复的当前观测证据。</p>
         </fieldset>
