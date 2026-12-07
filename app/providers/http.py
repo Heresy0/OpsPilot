@@ -1,4 +1,4 @@
-"""使用运维人员登记的查询模板，在限定范围内读取 Prometheus 和 Loki 数据。"""
+"""在限定范围内读取登记的 HTTP 观测。"""
 import hashlib
 import json
 import math
@@ -29,6 +29,22 @@ def validate_endpoint(base):
         raise ProviderError('ENDPOINT_TLS_REQUIRED')
 
 
+def _http_client(transport):
+    return httpx.Client(timeout=5, follow_redirects=False, trust_env=False, transport=transport)
+
+
+def _read_json(response, started, *, max_bytes=1_000_000):
+    chunks, size = [], 0
+    for chunk in response.iter_bytes():
+        if time.monotonic() - started > 10:
+            raise ProviderError('TIMEOUT', True)
+        size += len(chunk)
+        if size > max_bytes:
+            raise ProviderError('PROVIDER_RESPONSE_TOO_LARGE')
+        chunks.append(chunk)
+    return json.loads(b''.join(chunks)) if size else {}
+
+
 def request_json(base, method, path, *, params=None, authorization_env=None, transport=None, json_body=None, bearer_env=None):
     validate_endpoint(base)
     headers = {}
@@ -44,28 +60,56 @@ def request_json(base, method, path, *, params=None, authorization_env=None, tra
         headers['Authorization'] = 'Bearer ' + token
     try:
         started = time.monotonic()
-        with httpx.Client(timeout=5, follow_redirects=False, trust_env=False, transport=transport) as client:
+        with _http_client(transport) as client:
             with client.stream(method, base.rstrip('/') + path, params=params, headers=headers, json=json_body) as response:
                 if response.status_code == 429:
                     raise ProviderError('RATE_LIMIT', True)
                 if not 200 <= response.status_code < 300:
                     raise ProviderError('PROVIDER_HTTP_ERROR')
-                chunks, size = [], 0
-                for chunk in response.iter_bytes():
-                    if time.monotonic() - started > 10:
-                        raise ProviderError('TIMEOUT', True)
-                    size += len(chunk)
-                    if size > 1_000_000:
-                        raise ProviderError('PROVIDER_RESPONSE_TOO_LARGE')
-                    chunks.append(chunk)
-                body = b''.join(chunks)
-                return json.loads(body) if body else {}
+                return _read_json(response, started)
     except httpx.TimeoutException:
         raise ProviderError('TIMEOUT', True) from None
     except httpx.HTTPError:
         raise ProviderError('NETWORK_ERROR', True) from None
     except (ValueError, TypeError):
         raise ProviderError('PROVIDER_FORMAT_INVALID') from None
+
+
+def _probe_readiness(base, path, transport):
+    validate_endpoint(base)
+    http_status, body, error = None, {}, None
+    try:
+        started = time.monotonic()
+        with _http_client(transport) as client:
+            with client.stream('GET', base.rstrip('/') + path) as response:
+                http_status = response.status_code
+                body = _read_json(response, started, max_bytes=16_384)
+    except httpx.TimeoutException:
+        error = 'TIMEOUT'
+    except httpx.HTTPError:
+        error = 'NETWORK_ERROR'
+    except ProviderError as exc:
+        error = exc.code
+    except (ValueError, TypeError, RecursionError):
+        error = 'PROVIDER_FORMAT_INVALID'
+
+    if not isinstance(body, dict):
+        body = {}
+        error = 'PROVIDER_FORMAT_INVALID'
+    dependencies = {key: body[key] if body.get(key) in ('up', 'down') else 'unverified'
+                    for key in ('database', 'redis', 'milvus')}
+    has_down = 'down' in dependencies.values()
+    if http_status is None:
+        status, reason = 'connection_failed', error
+    elif has_down and (200 <= http_status < 300 or http_status == 503):
+        status, reason = 'dependency_error', 'DEPENDENCY_DOWN'
+    elif not 200 <= http_status < 300:
+        status, reason = 'http_error', 'HTTP_STATUS'
+    elif error or 'unverified' in dependencies.values() or body.get('status') != 'ok':
+        status, reason = 'unverified', error or 'READINESS_FIELDS_UNVERIFIED'
+    else:
+        status, reason = 'passed', None
+    return {'http_status': http_status, 'status': status, 'reason': reason, 'dependencies': dependencies}
 
 
 def safe_text(text, *, max_chars=1800):
@@ -101,6 +145,19 @@ class HTTPObservationProvider:
             raise ProviderError('SOURCE_NOT_CONFIGURED')
         return request_json(config['url'], 'GET', path, params=params,
                             authorization_env=config.get('authorization_env'), transport=self.transport)
+
+    def check_readiness(self, path, scope):
+        self.authorize(self.principal, scope)
+        config = self.binding.observations.get('readiness') or {}
+        workspace = next((row for row in config.get('workspaces', ()) if row['path'] == path), None)
+        if workspace is None:
+            raise ProviderError('READINESS_PATH_NOT_REGISTERED')
+        report = {'workspace': path.removesuffix('health/ready'), 'path': path,
+                  **_probe_readiness(config['url'], path, self.transport)}
+        if source := workspace.get('work_order_source'):
+            report['work_order_source'] = {'name': source, 'status': 'unverified',
+                                           'reason': 'AUTHORIZED_PROBE_NOT_CONFIGURED'}
+        return report
 
     def _row(self, timestamp, **fields):
         payload = {'timestamp': timestamp, 'service': self.binding.service,

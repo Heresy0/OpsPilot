@@ -34,7 +34,9 @@ def probe(registry, principal, service, environment='staging', minutes=60, *, no
                 'service_version': catalog[0]['service_version'], **window}
     provider = registry.provider(snapshot, principal)
     ticket = provider.ticket()
-    context = RunContext(scope=ticket.scope, limits=Limits(model_calls=0, tool_calls=12,
+    observations = provider.binding.observations
+    workspaces = (observations.get('readiness') or {}).get('workspaces', [])
+    context = RunContext(scope=ticket.scope, limits=Limits(model_calls=0, tool_calls=12 + len(workspaces),
                          reserve_model_calls=0, reserve_seconds=0))
     executor = ToolExecutor(provider, principal, ticket.scope, context)
     knowledge = ToolExecutor(provider, principal, ticket.scope, context, role='knowledge')
@@ -81,25 +83,37 @@ def probe(registry, principal, service, environment='staging', minutes=60, *, no
         checks.append(info)
 
     with activate(context):
-        names = list(provider.binding.observations.get('metrics', {}))
-        if names:
-            # This is connectivity/format verification, not a complete incident history.
-            # Small independent samples fit the existing evidence response-size limit.
-            metric_window = {'start': (end - timedelta(minutes=min(minutes, 5))).isoformat(), 'end': end.isoformat()}
-            for metric in names[:7]:
-                check('get_service_metrics', {**metric_window, 'metrics': [metric], 'granularity': '5m'}, f'metrics/{metric}')
-            if len(names) > 7:
-                gaps.append('metrics: ONLY_FIRST_SEVEN_REGISTERED_METRICS_CHECKED')
-        else:
-            gaps.append('metrics: NO_REGISTERED_METRICS')
-        categories = provider.binding.observations.get('log_queries', {})
-        for category in ('resource', 'dependency', 'configuration'):
-            if category in categories:
-                check('get_service_logs', {**window, 'category': category}, f'logs/{category}')
-        if not categories:
-            gaps.append('logs: NO_REGISTERED_LOG_QUERIES')
-        check('get_service_owner', {'alias': service}, 'owner')
-        check('search_runbooks', {'query': service}, 'runbook', knowledge)
+        for workspace in workspaces:
+            path = workspace['path']
+            name = f'readiness{path}'
+            context.reserve('tool')
+            with context.span('tool', 'get_service_readiness'):
+                result = provider.check_readiness(path, ticket.scope)
+            checks.append({'check': name, 'tool': 'get_service_readiness', **result})
+            if result['reason']:
+                gaps.append(f"{name}: {result['reason']}")
+            if source := result.get('work_order_source'):
+                gaps.append(f"{name}/work_order_source: {source['reason']}")
+        standard_channels = ('metrics', 'log_queries', 'owners', 'runbooks', 'runbook_rag')
+        if not workspaces or any(observations.get(key) for key in standard_channels):
+            names = list(observations.get('metrics', {}))
+            if names:
+                # Small independent samples fit the existing evidence response-size limit.
+                metric_window = {'start': (end - timedelta(minutes=min(minutes, 5))).isoformat(), 'end': end.isoformat()}
+                for metric in names[:7]:
+                    check('get_service_metrics', {**metric_window, 'metrics': [metric], 'granularity': '5m'}, f'metrics/{metric}')
+                if len(names) > 7:
+                    gaps.append('metrics: ONLY_FIRST_SEVEN_REGISTERED_METRICS_CHECKED')
+            else:
+                gaps.append('metrics: NO_REGISTERED_METRICS')
+            categories = observations.get('log_queries', {})
+            for category in ('resource', 'dependency', 'configuration'):
+                if category in categories:
+                    check('get_service_logs', {**window, 'category': category}, f'logs/{category}')
+            if not categories:
+                gaps.append('logs: NO_REGISTERED_LOG_QUERIES')
+            check('get_service_owner', {'alias': service}, 'owner')
+            check('search_runbooks', {'query': service}, 'runbook', knowledge)
     return {'mode': 'registered_read_only_probe', 'service': service, 'environment': environment,
             'run_id': context.run_id,
             'window': window, 'status': 'partial' if gaps else 'passed', 'checks': checks,

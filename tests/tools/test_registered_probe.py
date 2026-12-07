@@ -86,3 +86,94 @@ class RegisteredProbeTests(unittest.TestCase):
         report = probe(registry, Principal('team_a', 'alice'), 'enterprise-indexing', now=self.now)
         self.assertEqual(report['status'], 'partial')
         self.assertIn('metrics: NO_SAMPLES_FOR_queue_depth', report['gaps'])
+
+
+class RegisteredReadinessProbeTests(unittest.TestCase):
+    paths = ('/health/ready', '/erp/health/ready', '/mes/health/ready')
+    statuses = {'database': 'up', 'redis': 'up', 'milvus': 'up'}
+
+    def setUp(self):
+        self.calls = []
+        self.principal = Principal('team_a', 'alice', 'operator')
+
+    def run_probe(self, replies):
+        readiness = {'url': 'https://readiness.example.test:8443', 'workspaces': [
+            {'path': path, **({'work_order_source': 'OpenMES'} if path == self.paths[2] else {})}
+            for path in self.paths]}
+        binding = ServiceBinding('team_a', ('alice',), 'sopilot-tokyo', 'production', 'v1',
+                                 observations={'readiness': readiness})
+
+        def reply(request):
+            self.calls.append(request)
+            self.assertEqual(request.method, 'GET')
+            self.assertEqual((request.url.scheme, request.url.host, request.url.port),
+                             ('https', 'readiness.example.test', 8443))
+            self.assertFalse(request.url.query)
+            self.assertNotIn('Authorization', request.headers)
+            outcome = replies[request.url.path]
+            if isinstance(outcome, type) and issubclass(outcome, httpx.RequestError):
+                raise outcome('private-connection-detail', request=request)
+            return outcome
+
+        registry = ServiceRegistry([binding], provider_factory=lambda *args: HTTPObservationProvider(
+            *args, transport=httpx.MockTransport(reply)))
+        report = probe(registry, self.principal, 'sopilot-tokyo', 'production')
+        self.assertEqual([request.url.path for request in self.calls], list(self.paths))
+        self.assertEqual([check['path'] for check in report['checks']], list(self.paths))
+        self.assertEqual([check['workspace'] for check in report['checks']], ['/', '/erp/', '/mes/'])
+        self.assertTrue(all(check['tool'] == 'get_service_readiness' for check in report['checks']))
+        self.assertEqual(report['run_summary']['model_calls'], 0)
+        self.assertEqual(report['run_summary']['tool_calls'], 3)
+        return report
+
+    def test_three_ready_workspaces_keep_mes_work_order_source_unverified(self):
+        report = self.run_probe({path: httpx.Response(200, json={
+            'status': 'ok', **self.statuses, 'details': 'private-response-detail',
+            'work_order_source': 'unexpected-reporting-value'}) for path in self.paths})
+
+        for check in report['checks']:
+            self.assertEqual(check['http_status'], 200)
+            self.assertEqual(check['status'], 'passed')
+            self.assertEqual(check['dependencies'], self.statuses)
+            self.assertIsNone(check['reason'])
+        self.assertNotIn('work_order_source', report['checks'][0])
+        self.assertNotIn('work_order_source', report['checks'][1])
+        self.assertEqual(report['checks'][2]['work_order_source'], {
+            'name': 'OpenMES', 'status': 'unverified', 'reason': 'AUTHORIZED_PROBE_NOT_CONFIGURED'})
+        self.assertEqual(report['status'], 'partial')
+        self.assertEqual(len(report['gaps']), 1)
+        self.assertNotIn('private-response-detail', json.dumps(report))
+        self.assertNotIn('unexpected-reporting-value', json.dumps(report))
+
+    def test_dependency_http_and_unverified_results_keep_status_and_known_fields(self):
+        report = self.run_probe({
+            self.paths[0]: httpx.Response(503, json={'status': 'unavailable', **self.statuses, 'redis': 'down'}),
+            self.paths[1]: httpx.Response(404, text='private-http-error'),
+            self.paths[2]: httpx.Response(200, json={'status': 'ok', 'database': 'up', 'redis': 'private-status'}),
+        })
+        ready, erp, mes = report['checks']
+
+        self.assertEqual((ready['http_status'], ready['status']), (503, 'dependency_error'))
+        self.assertEqual(ready['dependencies'], {**self.statuses, 'redis': 'down'})
+        self.assertEqual((erp['http_status'], erp['status']), (404, 'http_error'))
+        self.assertEqual(erp['dependencies'], dict.fromkeys(self.statuses, 'unverified'))
+        self.assertEqual((mes['http_status'], mes['status']), (200, 'unverified'))
+        self.assertEqual(mes['dependencies'], {'database': 'up', 'redis': 'unverified', 'milvus': 'unverified'})
+        self.assertTrue(all(check['reason'] for check in report['checks']))
+        self.assertNotIn('private-http-error', json.dumps(report))
+        self.assertNotIn('private-status', json.dumps(report))
+
+    def test_transport_failures_have_no_http_status_and_redirects_are_not_followed(self):
+        report = self.run_probe({
+            self.paths[0]: httpx.ConnectError,
+            self.paths[1]: httpx.ReadTimeout,
+            self.paths[2]: httpx.Response(302, headers={'Location': 'https://other.example.test/'}),
+        })
+
+        for check in report['checks'][:2]:
+            self.assertIsNone(check['http_status'])
+            self.assertEqual(check['status'], 'connection_failed')
+            self.assertEqual(check['dependencies'], dict.fromkeys(self.statuses, 'unverified'))
+            self.assertTrue(check['reason'])
+        self.assertEqual((report['checks'][2]['http_status'], report['checks'][2]['status']), (302, 'http_error'))
+        self.assertNotIn('private-connection-detail', json.dumps(report))

@@ -11,11 +11,19 @@ def public_incident(row):
 
 
 class PostgresIncidents:
-    def create_incident(self, document, principal):
-        iid = str(uuid4())
+    def create_incident(self, document, principal, *, incident_id=None):
+        iid = str(uuid4()) if incident_id is None else incident_id
+        insert = 'INSERT INTO incidents(id,tenant_id,user_id,document) VALUES (%s,%s,%s,%s)'
+        if incident_id is not None:
+            insert += ' ON CONFLICT(id) DO NOTHING'
         with self.pool.connection() as conn:
-            row = conn.execute("INSERT INTO incidents(id,tenant_id,user_id,document) VALUES (%s,%s,%s,%s) RETURNING *",
+            row = conn.execute(insert + ' RETURNING *',
                                (iid, principal.tenant_id, principal.user_id, Jsonb(document))).fetchone()
+            if row is None:
+                row = conn.execute('SELECT * FROM incidents WHERE id=%s AND tenant_id=%s AND user_id=%s',
+                                   (iid, principal.tenant_id, principal.user_id)).fetchone()
+                if row is None:
+                    raise IncidentError('INCIDENT_NOT_FOUND', 404)
         return public_incident(row)
 
     def get_incident(self, iid, principal):
@@ -132,9 +140,14 @@ class PostgresIncidents:
 
 
 class MemoryIncidents:
-    def create_incident(self, document, principal):
+    def create_incident(self, document, principal, *, incident_id=None):
         with self.lock:
-            iid = str(uuid4())
+            iid = str(uuid4()) if incident_id is None else incident_id
+            if incident_id is not None and iid in self.incidents:
+                existing = self.incidents[iid]
+                if not same_owner(existing, principal):
+                    raise IncidentError('INCIDENT_NOT_FOUND', 404)
+                return deepcopy(existing)
             row = {**deepcopy(document), "id": iid, "tenant_id": principal.tenant_id, "user_id": principal.user_id,
                    "business_status": "open", "revision": 1, "latest_run_id": None, "created_at": now(), "updated_at": now()}
             self.incidents[iid] = row
