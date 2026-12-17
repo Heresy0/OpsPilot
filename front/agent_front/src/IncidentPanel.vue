@@ -12,7 +12,7 @@ type Fields = { title: string; symptoms: string; service: string; environment: s
   start: string; end: string; occurred_at: string; impact: string; reported_severity: string; demo_case_id: string | null }
 type Incident = Fields & { id: string; revision: number; latest_run_id: string | null; business_status: string }
 type Demo = { case_id: string; synthetic: boolean; fields: Fields }
-type Service = { service: string; environment: string; service_version: string; metrics: { name: string; unit: string }[] }
+type Service = { service: string; environment: string; service_version: string; metrics: { name: string; unit: string }[]; alerts_enabled?: boolean }
 type Result = { run_id: string; status: string; business_result: string; review_status: string; final: string; execution_mode?: string;
   engine_id?: string; repair_eligible?: boolean;
   followup?: { parent_run_id: string; submissions: { submitted_by: string; submitted_at: string; note: string; observations: { source_name: string; service: string; observed_at: string; content: string }[] }[] };
@@ -79,7 +79,8 @@ const emptyFields = (): Fields => {
 }
 const form = ref<Fields>(emptyFields())
 const key = `incident.workspace.${props.tenantId}.${props.userId}`
-type Saved = { incidentId: string; runId?: string; seq?: number; pending?: { request_key: string; execution_mode: string; model_budget?: number; tool_budget?: number }; confirmationKey?: string }
+type Saved = { incidentId: string; runId?: string; seq?: number; queued?: boolean; pending?: { request_key: string; execution_mode: string; model_budget?: number; tool_budget?: number }; confirmationKey?: string }
+const queueEnabled = ref(false)
 const saved = ref<Saved | null>(null)
 let alive = true, generation = 0, listRequest = 0, streamController: AbortController | null = null
 const pageController = new AbortController()
@@ -149,8 +150,9 @@ const api = async (url: string, options: RequestInit = {}) => {
   return response
 }
 const jsonOptions = (method: string, body: unknown) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+const canOpen = computed(() => !busy.value && !repairBusy.value && !followupBusy.value)
 const guarded = async (work: () => Promise<void>) => {
-  if (busy.value || repairBusy.value || followupBusy.value) return
+  if (!canOpen.value) return
   busy.value = true; error.value = ''; notice.value = ''
   try { await work() } catch (e) { if (alive) error.value = e instanceof Error ? e.message : '操作失败' }
   finally { if (alive) busy.value = false }
@@ -227,13 +229,30 @@ const view = async (row: Incident) => {
   // Keep admission buttons usable while the subscription is open.
   readCurrentRun()
 }
-const openTicket = (row: Incident, trigger: EventTarget | null) => guarded(async () => {
+const showTicket = async (row: Incident, trigger: EventTarget | null) => {
   if (selected.value?.id !== row.id) {
     activeTab.value = row.latest_run_id ? 'diagnosis' : 'info'
     await view(row)
   }
   await showDetail(trigger)
+}
+const openTicket = (row: Incident, trigger: EventTarget | null) => guarded(() => showTicket(row, trigger))
+const openById = (id: string) => guarded(async () => {
+  const row: Incident = await (await api(`incidents/${encodeURIComponent(id)}`)).json()
+  if (!alive) return
+  if (selected.value?.id === row.id && selected.value?.latest_run_id !== row.latest_run_id) {
+    activeTab.value = 'diagnosis'
+    await view(row)
+  }
+  await showTicket(row, null)
+  offset.value = 0
+  await refreshList()
 })
+const reloadServices = () => guarded(async () => {
+  services.value = (await (await api('incident-services')).json()).items
+  emit('service-catalog', services.value)
+})
+defineExpose({ openById, canOpen, reloadServices })
 const newTicket = (trigger: EventTarget | null) => guarded(async () => {
   stopStream(); selected.value = null; form.value = emptyFields(); chosenDemo.value = ''
   activeTab.value = 'info'; creating.value = true
@@ -263,14 +282,28 @@ const persist = () => guarded(async () => {
     jsonOptions(selected.value ? 'PATCH' : 'POST', selected.value ? { revision: selected.value.revision, changes: form.value } : form.value))).json()
   await refreshList(); await view(row); notice.value = '工单已保存'
 })
-const start = () => guarded(async () => {
+const start = (queue = false) => guarded(async () => {
   if (!selected.value || locked.value || !permittedStart.value) return
   stopStream()
   if (!saved.value || saved.value.incidentId !== selected.value.id) saved.value = { incidentId: selected.value.id }
   // Persist before POST. If the 202 response is lost, retry the same key and exact execution allowance.
+  if (!saved.value.pending) saved.value.queued = queue
   saved.value.pending ||= { request_key: crypto.randomUUID(), execution_mode: mode.value,
     ...(mode.value === 'live' ? { model_budget: modelBudget.value, tool_budget: toolBudget.value } : {}) }
   save()
+  if (saved.value.queued) {
+    const res = await props.fetcher(`/api/v1/incidents/${selected.value.id}/queue`, {
+      ...jsonOptions('POST', saved.value.pending), signal:pageController.signal })
+    if (!res.ok) {
+      if (res.status < 500) { saved.value.pending=undefined; saved.value.queued=false; save() }
+      const body = await res.json().catch(()=>({}))
+      throw new Error(typeof body.detail === 'string' ? body.detail : '提交未确认，请重试原请求。')
+    }
+    saved.value.pending = undefined; saved.value.queued=false; save()
+    paidAuthorized.value = false
+    notice.value = '已提交，请到「服务与诊断队列」查看进度。'
+    return
+  }
   const started = await (await api(`incidents/${selected.value.id}/diagnoses`, jsonOptions('POST', saved.value.pending))).json()
   saved.value.runId = started.run_id; saved.value.seq = 0; saved.value.pending = undefined; save()
   runId.value = started.run_id; runStatus.value = 'running'; result.value = null; events.value = []
@@ -304,7 +337,8 @@ onMounted(() => {
   void guarded(async () => {
     let catalog: Service[]
     try {
-      const { items } = await (await api('incident-services')).json()
+      const { items, queue_enabled } = await (await api('incident-services')).json()
+      queueEnabled.value = !!queue_enabled
       if (!Array.isArray(items)) throw new Error('服务目录暂不可用。')
       catalog = items
     } catch (reason) {
@@ -482,12 +516,13 @@ onUnmounted(() => { alive = false; stopStream(); pageController.abort() })
                   <template v-if="showPaidOptions"><label>模型调用上限<input v-model.number="modelBudget" type="number" min="6" max="16" :disabled="busy || locked || !!saved?.pending" @input="paidAuthorized = false" /></label><label>工具调用上限<input v-model.number="toolBudget" type="number" min="1" max="24" :disabled="busy || locked || !!saved?.pending" @input="paidAuthorized = false" /></label></template>
                 </div>
                 <label v-if="showPaidOptions" class="paid-consent"><input v-model="paidAuthorized" type="checkbox" :disabled="busy || locked" />我同意按上述预算执行本次付费诊断（模型最多 {{ modelBudget }} 次，工具最多 {{ toolBudget }} 次）。</label>
-                <div class="actions"><button class="primary" :disabled="busy || locked || !permittedStart" @click="start">{{ saved?.pending ? '重试原启动请求' : mode === 'live' ? '启动付费诊断' : '启动免费演示' }}</button>
+                <div class="actions"><button class="primary" :disabled="busy || locked || !permittedStart" @click="start()">{{ saved?.pending ? '重试原启动请求' : mode === 'live' ? '启动付费诊断' : '启动免费演示' }}</button>
+                  <button v-if="queueEnabled && role === 'operator' && !demoIncidentId && !saved?.pending" class="secondary" :disabled="busy || locked || !permittedStart" @click="start(true)">加入诊断队列</button>
                   <button class="secondary" :disabled="busy || !runId" @click="readCurrentRun">读取结果 / 事件回放</button></div>
               </div>
               <p v-if="saved?.pending" class="hint">上次启动请求结果尚未确认，重试会沿用原请求编号和预算。</p>
               <p v-if="mode === 'live' && demoIncidentId" class="hint">选择开发案例并保存工单后，即可启动免费演示。</p>
-              <p v-else-if="mode === 'live'" class="hint">仅点击启动才会使用模型额度。报告查看、页面刷新与事件回放不会重新发起诊断。</p>
+              <p v-else-if="mode === 'live'" class="hint">启动或排队执行都会使用模型额度。查看报告或回放事件不会重新发起诊断。</p>
             </section>
 
             <div class="ticket-follow-through">

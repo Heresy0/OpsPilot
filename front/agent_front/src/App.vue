@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import GrafanaDashboard from './GrafanaDashboard.vue'
+import AlertPanel from './AlertPanel.vue'
+import OperationsPanel from './OperationsPanel.vue'
 import IncidentPanel from './IncidentPanel.vue'
 import RunbookPanel from './RunbookPanel.vue'
 import opsPilotMark from './assets/opspilot.png'
 
 type Identity = { tenant_id: string; user_id: string; role: string }
 type NavigationLink = { href: string; label: string; icon: string }
-type RegisteredService = { service: string; environment: string }
+type RegisteredService = { service: string; environment: string; alerts_enabled?: boolean }
 type DemoOptions = {
   fetcher: typeof fetch
   token: string
@@ -16,6 +18,7 @@ type DemoOptions = {
 const props = defineProps<{ demo?: DemoOptions }>()
 const request = props.demo?.fetcher ?? window.fetch.bind(window)
 const serviceCatalog = ref<RegisteredService[] | null>()
+const incidentPanel = ref<InstanceType<typeof IncidentPanel> | null>(null)
 const registeredSystems = computed(() => {
   const systems = new Map<string, Set<string>>()
   for (const { service, environment } of serviceCatalog.value ?? []) {
@@ -42,12 +45,15 @@ const workbenchLink: NavigationLink = {
   icon: 'diagnose',
 }
 const runbookLink: NavigationLink = { href: '#/runbooks', label: 'Runbooks', icon: 'book' }
-const monitoringLink: NavigationLink = { href: '#/monitoring', label: 'Grafana 监控', icon: 'server' }
+const monitoringLink: NavigationLink = { href: '#/monitoring', label: 'Grafana 监控', icon: 'gauge' }
+const alertLink: NavigationLink = { href: '#/alerts', label: '告警中心', icon: 'bell' }
+const opsLink: NavigationLink = { href: '#/operations', label: '服务与诊断队列', icon: 'server' }
 const connectionLink: NavigationLink = { href: '#access-token', label: '连接工作台', icon: 'lock' }
 const isOperator = computed(() => identity.value?.role === 'operator')
 const navigation = computed(() => {
   if (!identity.value) return [connectionLink]
   const links = [workbenchLink]
+  if (!props.demo && isOperator.value) links.push(alertLink, opsLink)
   if (!props.demo) links.push(monitoringLink)
   if (isOperator.value) links.push(runbookLink)
   return links
@@ -59,9 +65,16 @@ const pageIcon = computed(() => currentLink.value === connectionLink ? workbench
 const syncNavigation = () => {
   const requested = window.location.hash
   const hash = requested === '#runbook-library' ? runbookLink.href : requested
-  const destination = hash === runbookLink.href && identity.value && !isOperator.value ? workbenchLink.href : hash
+  const restricted = hash === runbookLink.href || hash === alertLink.href || hash === opsLink.href
+  const destination = restricted && identity.value && !isOperator.value ? workbenchLink.href : hash
   if (destination !== requested) window.history.replaceState(null, '', destination)
   routeHash.value = destination
+}
+const openAlertIncident = (id: string) => {
+  if (!incidentPanel.value?.canOpen) return
+  window.location.hash = workbenchLink.href
+  syncNavigation()
+  void incidentPanel.value.openById(id)
 }
 watch(currentLink, (_current, previous) => {
   if (!identity.value || previous === connectionLink) return
@@ -206,8 +219,12 @@ onUnmounted(() => {
           <h1 ref="workspaceHeading" tabindex="-1">{{ showingIncidents || !identity ? 'OpsPilot Action' : currentLink.label }}</h1>
         </div>
         <template v-if="identity">
-          <IncidentPanel v-show="showingIncidents" :key="identityVersion" :ready="true" :workbench-active="showingIncidents" :tenant-id="identity.tenant_id" :user-id="identity.user_id" :role="identity.role" :demo-incident-id="demo?.incidentId" :fetcher="authenticatedFetch"
+          <IncidentPanel ref="incidentPanel" v-show="showingIncidents" :key="identityVersion" :ready="true" :workbench-active="showingIncidents" :tenant-id="identity.tenant_id" :user-id="identity.user_id" :role="identity.role" :demo-incident-id="demo?.incidentId" :fetcher="authenticatedFetch"
             @service-catalog="identity && (serviceCatalog = $event)" />
+          <AlertPanel v-if="currentLink === alertLink" :key="identityVersion" :catalog="serviceCatalog"
+            :fetcher="authenticatedFetch" :can-open="!!incidentPanel?.canOpen" @open-incident="openAlertIncident" />
+          <OperationsPanel v-if="currentLink === opsLink" :key="identityVersion" :fetcher="authenticatedFetch"
+            :can-open="!!incidentPanel?.canOpen" @open-incident="openAlertIncident" @changed="incidentPanel?.reloadServices()" />
           <GrafanaDashboard v-if="currentLink === monitoringLink" :catalog="serviceCatalog" />
           <RunbookPanel v-if="isOperator" v-show="showingRunbooks" id="runbook-library" :key="`runbooks-${identityVersion}`" :read-only="!!demo" :fetcher="authenticatedFetch" />
         </template>

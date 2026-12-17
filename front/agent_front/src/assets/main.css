@@ -223,7 +223,18 @@ textarea { resize: vertical; }
 .nav-link[aria-current] .diagnose-lens { background: var(--surface-lavender); }
 .icon-server::before { inset: 2px 2px 9px; }
 .icon-server::after { inset: 9px 2px 2px; height: auto; border: 1px solid currentColor; border-radius: 2px; background: transparent; box-shadow: none; }
+.icon-gauge::before { inset: 3px 1px; border-radius: 8px 8px 3px 3px; }
+.icon-gauge::after {
+  inset: 10px auto auto 8px;
+  width: 5px;
+  border-radius: 1px;
+  box-shadow: none;
+  transform: rotate(-47deg);
+  transform-origin: left center;
+}
 .icon-book::before { inset: 3px 1px 2px; }
+.icon-bell::before { inset: 2px 2px 4px; border-radius: 8px 8px 2px 2px; }
+.icon-bell::after { inset: auto 7px 1px; height: 2px; box-shadow: none; border-radius: 0 0 4px 4px; }
 .icon-book::after { inset: 3px auto 2px 8px; width: 1px; height: auto; box-shadow: none; }
 .icon-lock::before { inset: 7px 3px 2px; }
 .icon-lock::after {
