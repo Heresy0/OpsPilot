@@ -1,3 +1,11 @@
+# Keep Go sources and embedded SQL identical on Windows and Linux.
+/control/*.go text eol=lf
+/control/*.sql text eol=lf
+/control/go.mod text eol=lf
+/control/go.sum text eol=lf
+/scripts/start_opspilot_local.ps1 text eol=crlf
+/scripts/start_tokyo_prometheus_tunnel.ps1 text eol=crlf
+
 # Frozen legacy snapshots retain original bytes and whitespace across checkouts.
 /archive/legacy/** -text -whitespace
 /archive/legacy/**/*.py text eol=crlf -whitespace
