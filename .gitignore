@@ -19,14 +19,21 @@ __pycache__/
 .env
 .env.*
 !.env.example
-.auth.local.json
-.demo-credentials.local.json
-services.local.json
+# Includes .auth.local.json, .demo-credentials.local.json and services.local.json
+*.local.json
+/site.json
 
 # Frontend dependencies and generated files
 node_modules/
 dist/
 *.tsbuildinfo
+
+# Go control service binaries and local database exports
+/control/control
+/control/control.exe
+/control/*.test
+/control/*.test.exe
+*.dump
 
 # Local data, reports, and logs
 app/data/
@@ -40,9 +47,12 @@ output/
 logs/
 volumes/
 
-# Local project documents (keep files locally, exclude from source tracking)
+# Personal notes, installation details and local runtime state
+/PROJECT_INTERVIEW_CHEATSHEET.md
+/OpsPilot-V1.0本机部署记录.md
 /docs/
-/examples/
+/examples/*
+!/examples/mcp-tools.md
 /tmp/
 
 # Editor and operating system files

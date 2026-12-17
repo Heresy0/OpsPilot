@@ -1,177 +1,124 @@
-# Windows 本地启动
+# Windows 本地运行
 
-本页用于普通本地开发配置，普通后端和 CLI 已统一使用 v2 完整闭环。8176 的真实 Flash 演示保留独立预算与隔离数据库，状态和只读核验见 [v2 导览](examples/current-v2.md)；旧版恢复见[归档说明](archive/legacy/README.md)。统一文档入口见 [README](README.md)。
+[返回项目首页](README.md) · [单机部署手册](OpsPilot-V1.0运行手册.md) · [开发协作](AGENTS.md)
 
-当前后端只运行 IT 工单链路。源码结构和能力以[项目入口](README.md)为准；研究源码和旧演示资料集中在 archive/research，只供追溯。前端已提供轻量 IT 调试页面。历史试点结果见本地[真实联调验收与稳定版收尾](docs/真实联调验收与稳定版收尾-20261010.md)。
+所有命令均从仓库根目录运行。先确认本机是否已有常驻实例。如果只想看报告，用 [免费离线案例](README.md#快速体验) 即可。
 
-## 免费流程演示
+## 常驻实例
 
-已有本项目 Python 环境时，在仓库根目录运行统一 v2 入口：
+本节用于已经部署过 V1.0 的 Windows 主机。新检出的仓库不含站点密钥、登录任务或运行数据。首次搭建完整服务请按[常驻实例准备](OpsPilot-V1.0运行手册.md#常驻实例准备)配置。
 
 ```powershell
-.\.venv\Scripts\python.exe main.py --fake --case case_001 --output output/v2-demo
+Test-Path -LiteralPath 'tmp/opspilot-v1/enabled'
+Get-ScheduledTask -TaskName 'OpsPilot Local Startup' -ErrorAction SilentlyContinue
 ```
 
-使用实际 v2 调查、逐项审阅和有界返工链路，模型决策为脚本替身，观测为合成数据。输出 JSON 和 Markdown 报告，不需要模型 Key、数据库或 Docker，不产生付费请求；这些结果不计模型质量。
+如果标记和任务都存在，可以查看监督进程和同步进程的状态。
 
-真实 Flash 前端演示与历史报告的只读核验见 [v2 导览](examples/current-v2.md)。旧版展示、对照与研究代码见[归档恢复说明](archive/legacy/README.md)，不再作为当前运行入口。
+```powershell
+.\.venv\Scripts\python.exe scripts/opspilot_site.py status
+```
+
+| 入口 | 检查内容 |
+| --- | --- |
+| [工作台](http://127.0.0.1:5174/) · [告警中心](http://127.0.0.1:5174/#/alerts) · [诊断队列](http://127.0.0.1:5174/#/operations) | 使用已有 operator 身份，核对服务登记、派发状态及原工单 |
+| [后端就绪检查](http://127.0.0.1:5174/readyz) · [控制服务就绪检查](http://127.0.0.1:8091/readyz) | 验证本机组件。上游连接另看 `relay.json` 的 `state`、`last_success`、`healthy_rules` |
+| `tmp/opspilot-startup.log` 和 `tmp/opspilot-v1/` | 排查启动和各进程日志。运行目录还保存制品、站点配置、转发进度和备份，请保留 |
+
+[登录启动脚本](scripts/start_opspilot_local.ps1) 在启用标记存在时启动 [站点入口](scripts/opspilot_site.py)。维护前核对待派发、排队、诊断和审批状态。需要停服时运行 `.\.venv\Scripts\python.exe scripts/opspilot_site.py down`。确认任务回到 Ready 后用 `Start-ScheduledTask -TaskName 'OpsPilot Local Startup'` 启动。若部署主机另有 `OpsPilot-V1.0本机部署记录.md`，其中包含本机备份位置和回退记录。
+
+### 东京 SOPilot 只读观测
+
+[同步进程](scripts/sopilot_relay.py) 使用已有 SSH 配置管理本机转发。Prometheus、Alertmanager 和 Loki 分别使用回环端口 19090、19093、13100。保持这些端口专用。不要同时启动独立隧道脚本。正常轮询结束后等待 15 秒，断网、关机和两轮之间的短暂告警可能导致漏采。
+
+同步程序只为符合登记条件的活动告警建单。告警在上游消失后，还需看到同一规则两次不同的健康、非活动评估才同步恢复。恢复时间取本机确认时刻，业务状态需另行核实。
+
+需要核对正式数据源且已有只读访问权限时，使用运行中实例的登记副本。
+
+```powershell
+.\.venv\Scripts\python.exe scripts/probe_registered_service.py --services-file tmp/opspilot-v1/services.json --service sopilot-tokyo --environment production --minutes 1440 --output output/sopilot-tokyo-observability.json
+```
+
+探针核对三个工作区的 HTTPS 就绪端点、最近 5 分钟内的指标样本和指定窗口里的已登记日志。查看 `checks`、`validated_references` 和 `gaps`。空日志、未配置的业务数据源和检查范围限制均会保留。只读探针不调用模型、不创建工单、不执行修复。
 
 ## 首次准备
 
-使用本项目自己的 Python 3.12 环境和 PostgreSQL，不复制其他项目的密钥、令牌或数据。已有环境和配置无需重建。
+下文用于独立开发环境。已有常驻实例时请另配数据库和端口，避免在同一库初始化或启动第二个后端。开发服务器默认使用 5174，若已占用，可用 `npm.cmd --prefix front/agent_front run dev -- --host 127.0.0.1 --port 5175 --strictPort` 指定其他端口。
 
 ```powershell
-cd D:\code\it_incident_agent
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+npm.cmd --prefix front/agent_front ci
+if (-not (Test-Path -LiteralPath '.env')) { Copy-Item -LiteralPath '.env.example' -Destination '.env' }
 .\.venv\Scripts\python.exe scripts/setup_demo_auth.py
 ```
 
-requirements.txt 锁定 IT 运行依赖，包含 PostgreSQL 图检查点适配，不包含 Milvus、Redis 检查点或研究搜索依赖。requirements-incident.txt 是兼容入口。检查点默认关闭，启用与恢复边界见[检查点说明](examples/checkpoint-recovery.md)。未强制卸载额外包或重新创建环境。
+`setup_demo_auth.py` 在首次运行时生成服务端身份摘要 `.auth.local.json` 和本机登录文件 `.demo-credentials.local.json`，已有文件会保留。登录时复制对应身份的 `token` 到工作台。只在本机保存凭据，避免写入源码、日志和提交记录。
 
-Python 构建配置 `pyproject.toml` 复用同一锁定依赖，只打包 `app/` 下的 IT 模块及数据库迁移。`.env.example` 为统一的 IT 配置模板，前端地址覆盖使用 `INCIDENT_API_TARGET`；未设置时按 `PORT` 自动连接。已有真实环境、身份与登记文件不会被模板覆盖。
+| 配置 | 说明 |
+| --- | --- |
+| `POSTGRES_DSN` | 开发用 PostgreSQL。普通后端只需要工单库，完整 V1.0 另有独立控制库 |
+| `INCIDENT_SERVICES_FILE` | 服务、版本、可见用户、观测源与修复目标的登记文件 |
+| `INCIDENT_CHECKPOINT_MODE` | 开发默认关闭。配置 `postgres_v1` 可为新运行启用[检查点恢复](examples/checkpoint-recovery.md) |
+| `MODEL`、`MODEL_BASE_URL`、`MODEL_EXTRA_BODY` | 模型与 OpenAI 兼容接口参数 |
+| `MODEL_API_KEY` 或 `DASHSCOPE_API_KEY` | 真实模型调用凭据，免费案例无需配置 |
+| `PORT`、`INCIDENT_API_TARGET` | Python 端口与 Vite 代理目标 |
 
-免费脚本模式无需模型 Key。真实模型在本项目 .env 配置 MODEL、MODEL_BASE_URL、MODEL_API_KEY（未设置则沿用 DASHSCOPE_API_KEY）；默认 qwen3.7-plus，通过 LangChain ChatOpenAI 调用 OpenAI 兼容的 Chat Completions 接口。通义可配置 MODEL_EXTRA_BODY='{"enable_thinking":false}'，其他服务不支持时使用 '{}'。真实 CLI 的身份令牌使用 INCIDENT_BEARER_TOKEN。身份初始化脚本不会覆盖现有 .auth.local.json 和 .demo-credentials.local.json；不要把它们提交到 Git。
-
-运行配置统一读取 `.env`，`config.json` 作为兼容回退；运行配置仅使用模型、Key和 PostgreSQL DSN。旧研究开关、记忆字段和向量配置不会恢复研究功能。
-
-后端与真实模型 CLI 共用配置读取逻辑：进程环境变量优先于根目录 `.env`，再回退到 `config.json` 和代码默认值。CLI 的 `--model` 可显式覆盖模型；评测计划显示相同的模型配置，但不会初始化模型、验证身份或发送请求。`CONFIG_PATH` 可指定兼容 JSON 文件。修改配置后重启后端及前端开发服务器。
-
-`local_run.py` 额外先读取 `.env.local`，该文件会覆盖已有进程环境变量，再补充 `.env`；使用这一入口时请一并核对本地覆盖文件。隔离收尾验收使用专用脚本和显式测试配置，避免沿用日常运行配置。
-
-## 免费 CLI
-
-无需 Docker、数据库或 Key：
-
-```powershell
-cd D:\code\it_incident_agent
-$env:PYTHONPATH='app'
-$env:PYTHONIOENCODING='utf-8'
-.\.venv\Scripts\python.exe main.py --fake --case case_003 --output output/incident
-.\.venv\Scripts\python.exe scripts/probe_incident_tools.py
-.\.venv\Scripts\python.exe -m evals.incident.check_fixtures
-```
-
-main.py 默认运行 v2 完整闭环；旧参数 --workflow collaboration 是同一 v2 入口的兼容写法。独立 investigation 旧入口已退役，需恢复完整旧版使用。--fake 是脚本控制演示，不是自主决策成绩；completed 不会自动解决工单。输出写入被 Git 忽略的 output/。
+通常进程环境变量优先于根目录 `.env`，随后回退至 `config.json` 和代码默认值。`local_run.py` 会先用 `.env.local` 覆盖进程中的同名变量。修改后需重启对应开发进程。
 
 ## 持久化后端
 
-安装并启动 Docker Desktop，只启动本项目自己的 PostgreSQL：
+新开发环境可使用[本地 Compose](docker-compose.local.yml) 的 PostgreSQL 16。它使用 `it-incident-local` 项目和 5434 端口。**已有常驻实例或自备数据库时跳过 Compose 命令**，确认 `POSTGRES_DSN` 指向独立开发库再继续。
 
 ```powershell
-cd D:\code\it_incident_agent
 docker compose -f docker-compose.local.yml up -d --wait --wait-timeout 300 postgres
 .\.venv\Scripts\python.exe local_run.py check
 .\.venv\Scripts\python.exe local_run.py init
 .\.venv\Scripts\python.exe local_run.py backend
 ```
 
-接口文档：http://127.0.0.1:8003/docs。健康检查：/health。运行结果：/api/v1/runs/{run_id}；SSE事件：/api/v1/runs/{run_id}/events，支持 after_seq / Last-Event-ID。
+另开终端启动 Vite。
 
-业务接口需要 Authorization: Bearer。服务端解析身份，工单与运行按租户/用户隔离；只有本工单 owner 的 operator 能人工确认解决。POST diagnoses 只启动一次，刷新和 SSE 重连不再次发起模型调用。
+```powershell
+.\.venv\Scripts\python.exe local_run.py frontend
+```
 
-默认端口 PostgreSQL 5434、后端8003；Compose项目 it-incident-local，数据卷独立。现有数据库名和账号保留以兼容既有数据，不在目录清理时迁移；旧 Milvus 容器/卷没有删除。
-
-当前 Compose 使用 PostgreSQL 16 的 pgvector 0.8.7 镜像。轻量手册 RAG 通过 POSTGRES_DSN 复用数据库，首次显式导入创建扩展、手册表和片段表；普通后端初始化不创建知识表。原 RAG 配置中的 index_dir 改为 database_dsn_env，配置、导入和隔离验收步骤见[排障手册 RAG](examples/runbook-rag.md)。已有运行实例不会因源码变更自动切换，本次实现验证未改动业务数据库。
-
-前端使用 operator 身份后，展开“排障手册 · 上传与切分”即可上传 UTF-8 的 .md / .txt（最多 256 KiB）。先免费预览，确认向量化费用后导入；Markdown 按标题分节，TXT 按段落切分。同范围同名文件更新单篇资料，保留其他手册。服务必须已配置 runbook_rag，数据库账号需有初始化知识表权限或由管理员提前执行知识迁移。
-
-后端初始化执行运行表、工单迁移和新增002修复表迁移，不需要 Milvus、搜索 Key、个人记忆或研究 Agent。自由工单可通过INCIDENT_SERVICES_FILE绑定真实观测源；未绑定时返回信息缺口，不制造案例证据。后台仅支持单进程，诊断中断标记失败，修复中断转人工处理，不恢复外部写操作。
+默认[开发工作台](http://127.0.0.1:5174/) 通过代理访问[后端接口文档](http://127.0.0.1:8003/docs)。运行事件可通过 `GET /api/v1/runs/{run_id}/events` 订阅，断线后按 `after_seq` 或 `Last-Event-ID` 继续。前后端可分别用 Ctrl+C 停止。仅在确认本次独占开发数据库时使用 `docker compose -f docker-compose.local.yml stop postgres`。
 
 ## 服务登记模板与免费预检
 
-继续使用根目录 `services.local.json`，不需要服务管理页面。登记按“生成独立模板 → 调整固定查询 → 离线预检 → 显式只读试连 → 合入本地登记并重启后端”进行。已有知识库登记可以直接预检，不需要重新生成或替换。
+工作台能登记服务元数据和管理启停。确定数据源、固定查询、凭据引用和可执行目标时使用服务端配置。以下命令在 `output/` 生成独立模板，目标已存在时不会覆盖。把示例租户和用户换为登录身份对应的值。
 
 ```powershell
-cd D:\code\it_incident_agent
-$env:PYTHONIOENCODING='utf-8'
-# 预检当前环境指定的登记文件；未指定环境变量时读取 services.local.json。
-.\.venv\Scripts\python.exe scripts/register_service.py check --json
-
-# 为新服务生成独立的只读模板；身份值应换成 /api/v1/auth/me 返回的真实 tenant_id/user_id。
-.\.venv\Scripts\python.exe scripts/register_service.py template --profile generic --service example-api --tenant example_tenant --user example_operator --environment staging --version v1 --owner-team alice --output output/service-registration/new-service.template.json
+.\.venv\Scripts\python.exe scripts/register_service.py template --profile generic --service example-api --tenant example_tenant --user example_operator --environment staging --version v1 --output output/service-registration/new-service.template.json
 .\.venv\Scripts\python.exe scripts/register_service.py check --file output/service-registration/new-service.template.json --json
 ```
 
-`--profile generic` 复用通用指标和日志例子，替换示例服务、环境标签；`--profile enterprise` 复用现有知识库 Worker 的固定指标和日志映射，其 job/stack/日志环境选择器仍需核对实际部署。可用 `--prometheus-url`、`--loki-url` 指定基础地址；省略则保留示例本机地址。`--user` 可以重复传入。负责人未明确就省略 `--owner-team`，脚本会保留信息缺口。
-
-新增三个知识库组件模板：`--profile enterprise-api`、`--profile postgres`、`--profile redis`，复用 `examples/services.enterprise-stack.example.json`。API 模板登记实际已实现的 HTTP 指标；PostgreSQL/Redis 模板只登记运维日志，独立 exporter 尚未接入，缺少直接指标会明确提示。生成时手册同步服务标识与指定版本；固定 Docker service、stack、日志环境和 Prometheus job 选择器仍须核对部署。
-
-模板始终生成 `repairs: {}`，不会复制示例中的重启权限，也不会自动合并或覆盖 `services.local.json`；目标文件已存在就退出。默认输出到忽略提交的 `output/service-registration/services.template.json`。新增服务时先核对模板 `services[0]`，再手工加入现有文件的 `services` 数组，保留其他登记。修复目标仍需另行登记固定 context/容器ID和新鲜症状恢复规则。
-
-预检和后端启动共用规则：字段类型与必填项、租户/服务/环境重复、访问用户、基础地址和凭据环境变量名称、固定查询来源、日志映射、负责人/手册字段、修复动作和预算、症状指标引用与新鲜度查询。错误只显示字段位置和安全原因；例如 `$.services[0].observations.metrics[1].unit` 指第一个服务下第二个指标缺少单位。动态字典键按文件顺序编号，避免错误输出泄露误填的凭据。
-
-预检退出码：0表示结构有效（可能有提示），1表示配置或文件无效，2表示命令参数无效。空观测渠道、负责人/手册缺失、模板容器占位值以提示保留。预检不验证查询语义、地址可达性、凭据有效性或整体健康，不连接数据库、模型、Docker或外部观测服务。认证头仅登记 `authorization_env` 环境变量名，凭据留在本项目环境中，不把明文写入模板或命令参数。
-
-需要核对实际连接时，显式复用已有免费工具：
+- `generic` 提供通用指标和日志。`enterprise` 使用[索引 Worker 示例](examples/services.enterprise.example.json)。`enterprise-api`、`postgres`、`redis` 参考[多组件示例](examples/services.enterprise-stack.example.json)。
+- 用 `--prometheus-url` 和 `--loki-url` 指定基础地址，核对查询里的环境、服务名和 job。`--user` 可重复，`--owner-team` 可选。凭据只登记环境变量名称。生成的 `repairs` 为空。
+- 离线预检核验字段、重复范围、日志映射、指标引用和修复配置。退出码 0 表示结构有效，1 表示文件或配置无效，2 表示命令参数有误。上述通用模板未填写负责人和手册，预检会给出两条 `CHANNEL_EMPTY` 提示。通过预检后仍需实际验证数据源。
+- 调整模板并核实权限后，用下方命令只读试连。确认报告符合预期后将目标记录加入 `INCIDENT_SERVICES_FILE` 所指文件的 `services` 数组，保留其他登记并重启对应实例。
 
 ```powershell
-# 文件中的租户/用户必须匹配本项目本地 operator 身份；多个 operator 时指定 --user 和 --tenant。
 .\.venv\Scripts\python.exe scripts/probe_registered_service.py --services-file output/service-registration/new-service.template.json --service example-api --environment staging --minutes 60
 ```
 
-试连会实际读取已登记观测，但不调用模型或执行修复。模板占位地址、固定查询和身份未调整时，不应把空结果当成成功。修改实际登记后，重启 HTTP 后端加载；不会自动重启业务 Worker。实现与本次验证见 [服务登记模板与免费预检](docs/服务登记模板与免费预检-20261010.md)。
-
-### 东京 SOPilot 巡检
-
-在仓库根目录执行以下命令。`sopilot-tokyo` 登记在本机 `services.local.json`，由现有 `INCIDENT_SERVICES_FILE` 配置加载。
-
-```powershell
-.\.venv\Scripts\python.exe scripts/probe_registered_service.py --service sopilot-tokyo --environment production --output output/sopilot-tokyo-readiness.json
-```
-
-巡检通过 HTTPS 请求 `/health/ready`、`/erp/health/ready` 和 `/mes/health/ready`。报告保留每个工作区的 HTTP 状态及 `database`、`redis`、`milvus` 的状态，区分连接失败、HTTP 错误、依赖异常和未核验。MES 的 OpenMES 工单来源单独标记为未核验，当前没有已授权的业务探测。退出码 `2` 表示存在检查缺口，因此三个就绪接口全过时仍可能返回 `2`。
-
-## 接入知识库服务的免费只读联调
-
-本地 `services.local.json` 通过 `INCIDENT_SERVICES_FILE` 加载。知识库事件日志支持登记 `log_mapping`，公开骨架见 `examples/services.enterprise.example.json`。指标、日志地址及选择器由管理员固定，凭据不传给模型。
-
-```powershell
-.\.venv\Scripts\python.exe scripts/probe_registered_service.py --service enterprise-indexing --minutes 1440
-```
-
-该命令只查询已登记观测并校验证据，不调用模型、不创建工单或执行修复。结果写入忽略提交的 `output/registered-service-probe.json`；退出码0表示检查通过，2表示有空结果/截断等缺口，1表示无法开始。指标仅检查最近最多5分钟的小样本，日志使用指定窗口。详细操作与边界见 [知识库服务只读接入与联调](docs/知识库服务只读接入与联调-20261009.md)。配置或代码修改后，HTTP 后端需要重新启动。
-
-## 新增 API、PostgreSQL 与 Redis 登记
-
-本机已在 `services.local.json` 追加 `enterprise-api`、`enterprise-postgres`、`enterprise-redis`，沿用索引 Worker 的租户、允许访问用户、环境、版本和本项目已登记观测地址；用户确认三个服务负责人均为 alice。API 的依赖登记为上述数据库和缓存，提供依赖负责人查询；跨服务指标和日志仍需各自工单范围，不自动扩大当前工单权限。原 Worker 登记和修复目标保持原样，新三项 `repairs: {}`。
-
-| 服务 | 当前可查内容 | 限制 |
-| --- | --- | --- |
-| enterprise-api | api_up、request_rate、request_error_rate、request_latency_p95；QA 运维事件的 resource/dependency/configuration 日志；负责人、手册 | api_up 仅为抓取状态；错误速率不是错误百分比；日志未覆盖所有上传/接口异常堆栈 |
-| enterprise-postgres | postgres 容器启动、停止、恢复、连接、认证、写入和超时等固定状态日志；负责人、手册 | 未登记独立指标，没有连接数、CPU、磁盘或慢查询观测 |
-| enterprise-redis | redis 容器启动、停止、持久化及常见资源/认证错误状态日志；负责人、手册 | 未登记独立指标，没有内存、连接数、命中率或阻塞观测 |
-
-API 使用事件白名单和既有日志映射，仅保留事件名与允许的运维字段。PostgreSQL/Redis 在 Loki 查询中提取固定状态短语，不返回SQL、缓存键值、用户或业务内容。历史就绪日志与空日志均不能证明当前健康。源码实现依据为现有知识库监控代码、Prometheus job 和 Alloy 标签；实际查询语义及采样覆盖留待统一试连确认。
-
-当前工单后端已在空闲时重载，8002 和 5174 前端代理的目录读取均能看到四个服务。已打开的页面刷新后重新认证，即可更新服务列表。2026-10-10 已显式执行一次下列免费统一联调，结果见下文；命令保留供后续按需使用：
-
-```powershell
-cd D:\code\it_incident_agent
-$env:PYTHONIOENCODING='utf-8'
-$onboardingServices = @('enterprise-indexing', 'enterprise-api', 'enterprise-postgres', 'enterprise-redis')
-$onboardingResults = @()
-foreach ($onboardingService in $onboardingServices) {
-    .\.venv\Scripts\python.exe scripts/probe_registered_service.py --service $onboardingService --environment staging --minutes 1440 --output "output/service-onboarding/probes/$onboardingService.json"
-    $onboardingResults += [pscustomobject]@{Service=$onboardingService; ExitCode=$LASTEXITCODE}
-}
-$onboardingResults | Format-Table
-```
-
-该批次只读取已登记观测，模型调用为0；多个 operator 时为命令补上 `--user` 和 `--tenant`。PostgreSQL/Redis 缺少指标时，现有探针会报告 `partial / metrics: NO_REGISTERED_METRICS`，这是明确的覆盖缺口。日志无匹配数据也保留缺口。结果不等于整体健康或故障诊断通过。真实诊断与隔离异常演练后续另行显式启动，继续遵循既有预算与付费授权。
-
-登记实施阶段36项定向免费测试通过，实际登记离线预检0错误、2项指标缺口提示；当时未执行真实观测查询或业务修复，未修改知识库项目。详细范围和统一测试计划见 [三个组件接入与后续统一测试](docs/知识库API与PostgreSQL及Redis登记-20261010.md)。
-
-后续统一联调已完成：20次工具尝试、0模型调用，17项检查返回有效结果、3项API QA日志为空，24条实质引用全部校验通过，provider错误0。四份报告均partial：Worker日志因证据容量截断，API固定QA筛选无匹配，PostgreSQL/Redis未登记指标。两次额外只读统计确认API同窗口有5870条日志，固定事件筛选0条；没有故障注入或修复操作。详细结果见 [四服务统一只读联调结果](docs/四服务统一只读联调结果-20261010.md)。
+登记文件中的租户和用户必须与本机 operator 匹配。多个身份时可指定 `--tenant`、`--user`。试连默认输出 `output/registered-service-probe.json`。退出码 0 表示本轮检查通过，1 表示无法开始，2 表示存在缺口。该探针默认最多核对前 7 项登记指标。
 
 ## 日志和指标
 
-真实诊断出现 `REVIEW_TARGET_COVERAGE` 或未登记日志重复查询时，修复、指标采样行为及重新加载步骤见 [真实诊断复核与观测修复](docs/真实诊断复核与观测修复-20261009.md)。长窗口指标采用按证据容量调整的采样，`granularity` 为实际间隔；未截断不表示完整连续历史。
+应用默认写入 `logs/incident.log`，单文件约 2 MB，保留 3 份轮转备份，可用 `INCIDENT_LOG_DIR` 指定目录。`GET /metrics` 返回 Prometheus 格式的指标。工作台需要 operator 令牌，控制服务使用告警读取令牌。进程内计数会随重启清零，队列和工单状态保存在 PostgreSQL。
 
-JSON日志写入控制台和 logs/incident.log，单文件约2 MB，保留3个轮转备份；可通过 INCIDENT_LOG_DIR 修改位置。已有 research.log 不删除。
+排障手册可先预览切分，确认向量化费用后再导入。使用 pgvector 时，参阅[手册检索与迁移说明](examples/runbook-rag.md)。检查工单范围内的指标与图表，参阅[前端配置](front/agent_front/README.md)。
 
-GET /metrics 返回 Prometheus 格式的 it_incident_* 指标，需要 operator 身份。指标为进程内统计，重启清零；事件和运行记录保存到 PostgreSQL。本项目自身尚未部署 Prometheus/Grafana 或告警；知识库试点使用外部已部署的 Prometheus/Loki 作为只读观测源。
+## 通用接入和修复
+
+`purpose=status_check` 用于复核指定观测。`purpose=diagnosis` 用于调查原因和处理建议。遇到 `partial` 或 `needs_information`，核查缺失来源，必要时[补充信息并发起关联诊断](examples/followup-diagnosis.md)。模型复核无法替代业务验证。
+
+1. 在已登记的真实服务上选择满足[修复准入](examples/controlled-repair.md)的诊断报告。状态核查不能创建真实修复。
+2. 选择固定目标和本次观测，核对人工前提、风险、预期结果与验证方法。候选动作由服务端配置限定。
+3. 创建提案后，由工单所属 operator 分步审批、执行。复用原请求编号核查重试，外部结果不明确时先人工核对。
+4. 检查执行记录、新鲜指标和实际业务结果，再由值班员确认结案。Worker 活跃并不能证明索引任务已经完成。
 
 ## 预发 Worker 规则路径
 
@@ -179,7 +126,7 @@ GET /metrics 返回 Prometheus 格式的 it_incident_* 指标，需要 operator 
 
 接入预发环境时，先确认登记文件中有对应服务和版本。目标动作登记为 `start_service`，执行器为 `docker_lifecycle_cli` 或 `docker_lifecycle_http`。目标需固定容器完整 ID，并设置 `workers_active >= 1` 恢复规则和对应 `freshness_query`。指标查询和新鲜度查询使用预发数据源。运行规则前，容器必须处于 `exited` 状态，且原始指标样本新鲜、活跃 Worker 数为 `0`。
 
-将下面 JSON 压成一行放到环境变量 `INCIDENT_WORKER_RULE`。按实际预发登记替换账号、版本、容器 ID、告警标签和授权截止时间。`user_id` 是接收这些工单的已登记 operator。`INCIDENT_WORKER_RULE_TOKEN` 使用此入口专用随机令牌，在预发告警转发端通过 `Authorization: Bearer …` 发送。
+将下面的 JSON 压成一行放到环境变量 `INCIDENT_WORKER_RULE`。示例授权已经过期。按实际预发登记替换账号、版本、容器 ID、告警标签和授权截止时间。`user_id` 是接收这些工单的已登记 operator。`INCIDENT_WORKER_RULE_TOKEN` 使用此入口专用随机令牌，在预发告警转发端通过 `Authorization: Bearer …` 发送。
 
 ```json
 {
@@ -196,7 +143,7 @@ GET /metrics 返回 Prometheus 格式的 it_incident_* 指标，需要 operator 
 
 缺少规则配置时入口返回 404。只接收来自独立预发告警源的通知。生产标签、恢复通知和过期触发不执行。使用告警指纹和触发时间复用工单，重复投递读取原修复结果。只有容器健康检查和登记指标都通过才标记 `verified`。执行后结果不明或验证未通过时，标记 `manual_required`。值班人员确认并关闭原工单前，同一容器的新通知也会被拦截。
 
-当前入口在单后端进程中同步执行和验证。验证可能超过告警网关的默认 HTTP 超时，预发接入时按验证预算配置发送端超时。通过现有 `GET /api/v1/incidents/{id}/repairs` 查看规则授权和执行阶段。首轮使用下方模拟测试确认，不需要连接部署中的知识库。
+当前入口在单后端进程中同步执行和验证。验证可能超过告警网关的默认 HTTP 超时，预发接入时按验证预算配置发送端超时。通过现有 `GET /api/v1/incidents/{id}/repairs` 查看规则授权和执行阶段。下方模拟测试可离线检查该流程。
 
 ```powershell
 $env:PYTHONPATH = "app;."
@@ -205,80 +152,14 @@ $env:PYTHONPATH = "app;."
 
 ## 免费回归
 
-```powershell
-$env:PYTHONPATH='app'
-.\.venv\Scripts\python.exe -m unittest discover -s tests -t . -p 'test_*.py'
-.\.venv\Scripts\python.exe main.py --fake --case case_001 --output output/v2-demo
-```
-
-数据库集成只接受明确隔离的 *_test 库；配置 INCIDENT_TEST_POSTGRES_DSN 后，运行 tests.storage.test_v2_postgres。不能把日常使用的业务库作为测试库。测试只清理本次随机租户的合成记录。
-
-目录、导入、脚本和 CI 已按新模块同步；研究专用测试退出当前 CI，在历史归档中保留。过往研究分数和免费控制成绩都不代表 IT 业务准确率。
+日常验证命令、数据库隔离与 CI 范围见 [AGENTS.md](AGENTS.md#验证)。完整告警接入使用 [V1.0 隔离演练](OpsPilot-V1.0运行手册.md#先跑隔离验证)。
 
 ## 显式真实模型调用
 
-下面的命令仅供用户明确决定执行时使用，本轮没有执行：
+仅在已经确定案例、调用预算和付费范围后使用 `--live`。CLI 读取 `INCIDENT_BEARER_TOKEN` 及模型配置。示例限制为最多 16 次模型调用、8 次工具调用。
 
 ```powershell
-# 统一 v2 闭环需显式提供预算，不自动批量复测。
 .\.venv\Scripts\python.exe main.py --live --case case_003 --model-budget 16 --tool-budget 8 --output output/incident-live
 ```
 
-Key、身份或预算不满足时在请求前停止。未知 Token/费用继续记为 unknown，不估造价格。六类调查工具仍只读；修复使用单独的审批与执行API，写操作不进入自由工具循环。
-
-## 通用接入和修复
-
-后端完善与隔离实测见[后端完善与持久化验收](docs/后端完善与持久化验收-20261009.md)。Docker Desktop可用时，可显式运行scripts/verify_postgres.py --start，使用独立临时测试库5435并自动清理；不能用业务库。真实修复必须登记症状规则及对应指标freshness_query。支持docker_cli执行器，登记固定context和容器ID，无需开放Docker TCP。数据库7项和临时容器重启已实测；2026-10-10知识库试点用户确认修复成功及文档成功入库。
-
-配置结构见examples/services.example.json，具体步骤、权限、API和未完成项见[通用接入与受控修复](docs/通用接入与受控修复.md)。本项目services.local.json已忽略；配置本项目身份、服务版本和固定PromQL/LogQL，然后设置INCIDENT_SERVICES_FILE并重启后端。示例全部为占位值，默认不会连接真实系统。
-
-免费修复演示：
-
-```powershell
-.\.venv\Scripts\python.exe scripts/demo_remediation.py
-```
-
-演示只模拟动作。从诊断报告发起真实修复需登记目标、真实诊断通过复核、operator审批摘要，再显式调用execute。当前Docker HTTP/CLI重启执行器仅支持restart_service，要求精确容器ID、有效HEALTHCHECK及登记症状验证；不会自动开启Docker API。扩缩容、回滚执行器尚未实现。知识库本地登记现已包含 Worker 重启目标和新鲜活跃指标恢复规则；配置保存在忽略提交的services.local.json，不随仓库分发。本次提交收尾不重复执行外部修复或调用模型。
-
-前端修复操作顺序：
-
-1. 选择当前版本的真实故障工单；最新诊断须为live、completed/passed，状态核查不能作为修复来源。
-2. 在“修复方案与执行”选择登记目标，填写处理依据，勾选1–8条支持动作的本次观测。恢复Worker通常参考workers_active=0、queue_depth>0及本次采集到的停止日志；不能仅凭这些数字确定深层原因或证明维护条件已满足。
-3. 创建待审批方案，核对诊断建议中的人工前提以及方案影响、失败处理和恢复验证标准。创建不执行。
-4. 本工单所属operator单独确认并批准方案，再单独确认执行。批准不执行；网络异常后显式重试沿用原请求编号。
-5. 查看执行阶段及新鲜恢复观测，确认实际业务结果，再填写人工确认表单关闭工单。Worker活跃恢复不等于索引或检索全部成功。
-
-诊断与复核现在共享登记能力及症状恢复标准；有条件建议通过复核不等于审批，未知触发原因仍保留信息缺口。旧partial报告不会自动变为通过。该批定向免费回归71项通过，前端9个模拟浏览器场景及类型/构建检查通过；真实业务成功以用户反馈为依据，未另行核验正式闭单或检索结果。
-
-修复提案现已保存并展示三项审批依据：适用条件与执行前确认、操作风险、预期结果与验证方法。选择诊断建议后自动填入；内容或证据有修改时按人工提案保存。后端从已复核结果读取原始建议，保存来源run_id/action_index，三个字段与来源一起纳入审批摘要。新页面的人工提案须填写完整；API的RepairProposal新增可选approval_details对象（condition/risk/expected_result，非空且每项最多1000字符），兼容现有客户端。from-recommendation接口只接收建议编号等原有参数，不能由调用方替换建议原文；缺失审批依据返回REPAIR_RECOMMENDATION_INCOMPLETE。
-
-已创建方案从数据库读取原内容，不随报告展示变化；旧方案不回填，页面明确显示缺失提示，已有摘要和幂等请求保持兼容。本次完善通过37项后端回归、7项隔离数据库检查、11个模拟浏览器场景及前端类型/构建检查。无需为确认界面变化重新付费诊断或创建真实修复。
-
-## 可选前端和停止
-
-工单现在可以显式选择 `purpose=status_check`（观测核查）或 `purpose=diagnosis`（故障原因与建议）；默认兼容旧记录为 diagnosis。状态核查只复核所列观测并说明覆盖范围，不确认整体健康，不生成修复建议。修改目的后先保存修订，再显式启动。实现、验证及使用步骤见[状态核查与登记补查约束](docs/状态核查与登记补查约束-20261009.md)。
-
-故障诊断须包含经过复核的当前观测、原因假设和处理建议。仅有观测、缺少原因或建议时返回 `partial / needs_information`、`DIAGNOSIS_INCOMPLETE`，保留事实和具体缺口，不增加自动重试。修复说明和 Worker 演练示例见[故障诊断完整性修复](docs/故障诊断完整性修复-20261009.md)。
-
-Diagnosis 的引用 Schema 列出本次可见的真实 `REF_` 编号，各引用列表要求不重复，程序继续独立校验。未知引用和重复引用分别报告具体字段位置；使用既有一次纠正额度，不能自动增加预算。实现及免费验证见[诊断引用约束与纠正修复](docs/诊断引用约束与纠正修复-20261009.md)。
-
-当前提供轻量 IT 调试页面，复用 Vue 工单与事件回放，入口已去掉研究和记忆导航。已有前端依赖可直接启动：
-
-```powershell
-cd D:\code\it_incident_agent
-.\.venv\Scripts\python.exe local_run.py frontend
-```
-
-打开 http://127.0.0.1:5174/，输入本项目访问令牌，选择登记服务、填写问题和时间窗口、保存工单，再设置预算并勾选本次付费授权。真实诊断只在点击启动后执行；刷新、读取结果和事件回放不会重新启动。令牌仅保存在页面内存，刷新后重新认证即可读取同一身份的工单。免费开发案例不调用真实模型。
-
-用户反馈服务故障无需先提供索引任务 ID，可描述症状、发生时间与影响范围。当前六个工具查询登记观测和知识，不直接查询索引任务；具体任务是否成功仍由业务页面或人工确认。
-
-前端代理从根目录 .env 读取后端 PORT，当前本机为8002，缺省为8003；也可用 INCIDENT_API_TARGET 指定地址。修改代理配置后重启前端。工单页面已提供已登记重启目标的修复提案、审批、显式执行和进度；普通用户不能审批或执行，状态核查不能创建真实修复。新增修复能力读取接口需重启后端加载。界面、构建与限制见[前端说明](front/agent_front/README.md)。
-
-前后端按 Ctrl+C 停止；数据库仅停止本项目服务并保留数据：
-
-```powershell
-docker compose -f D:\code\it_incident_agent\docker-compose.local.yml stop postgres
-```
-
-详细结构见 [模块说明](docs/项目结构与模块说明.md)，本轮结果和限制见 [清理记录](docs/研究退役与目录整理记录.md)。历史实施、验收和研究文档保留供追溯，其旧启动命令不作为当前入口。
+复核结果时区分模型调用数、工具调用数、供应商计费和最终业务状态。供应商未返回的费用保留未知。
