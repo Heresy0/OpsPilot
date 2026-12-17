@@ -26,6 +26,26 @@ class PostgresIncidents:
                     raise IncidentError('INCIDENT_NOT_FOUND', 404)
         return public_incident(row)
 
+    def put_alert_incident(self, iid, document, delivery_digest, principal, *, version_matches, on_created=None):
+        with self.pool.connection() as conn:
+            if version_matches:
+                inserted = conn.execute('''INSERT INTO incidents(id,tenant_id,user_id,document,alert_delivery_digest)
+                    VALUES (%s,%s,%s,%s,%s) ON CONFLICT(id) DO NOTHING RETURNING id''',
+                    (iid, principal.tenant_id, principal.user_id, Jsonb(document), delivery_digest)).fetchone()
+                if inserted:
+                    if on_created:
+                        on_created(conn)
+                    return iid
+            row = conn.execute('SELECT alert_delivery_digest FROM incidents WHERE id=%s AND tenant_id=%s AND user_id=%s',
+                               (iid, principal.tenant_id, principal.user_id)).fetchone()
+            if row is None:
+                if not version_matches:
+                    raise IncidentError('CONTROL_BRIDGE_SCOPE_FORBIDDEN', 403)
+                raise IncidentError('INCIDENT_NOT_FOUND', 404)
+            if row['alert_delivery_digest'] != delivery_digest:
+                raise IncidentError('ALERT_INCIDENT_DELIVERY_CONFLICT')
+        return iid
+
     def get_incident(self, iid, principal):
         with self.pool.connection() as conn:
             row = conn.execute("SELECT * FROM incidents WHERE id=%s AND tenant_id=%s AND user_id=%s",
@@ -73,6 +93,10 @@ class PostgresIncidents:
                 if old["config"]["execution"] != execution:
                     raise IncidentError("REQUEST_KEY_REUSED")
                 return old["run_id"], False, old["config"]
+            from storage.queue import admit
+            claim = metadata.pop('queue_claim', None)
+            admit(conn, iid, row, claim,
+                  metadata.pop('service_limit', None))
             if row["business_status"] in {"investigating", "resolved"}:
                 raise IncidentError("INCIDENT_LOCKED")
             snapshot = public_incident(row)
@@ -89,6 +113,8 @@ class PostgresIncidents:
                 config['followup_context'] = context
             conn.execute("INSERT INTO research_runs(run_id,checkpoint_thread_id,query,user_id,thread_id,tenant_id,status,config) VALUES (%s,%s,%s,%s,%s,%s,'running',%s)",
                          (run_id, run_id, snapshot["symptoms"], principal.user_id, iid, principal.tenant_id, Jsonb(config)))
+            if claim:
+                conn.execute("UPDATE diagnosis_queue SET run_id=%s, reason=NULL WHERE id=%s", (run_id,claim['id']))
             if config.get('run_spec', {}).get('recovery', {}).get('mode') == 'postgres_v1':
                 from storage.recovery import create_execution
                 create_execution(conn, run_id, config['run_spec'])
@@ -152,6 +178,20 @@ class MemoryIncidents:
                    "business_status": "open", "revision": 1, "latest_run_id": None, "created_at": now(), "updated_at": now()}
             self.incidents[iid] = row
             return deepcopy(row)
+
+    def put_alert_incident(self, iid, document, delivery_digest, principal, *, version_matches):
+        with self.lock:
+            existing = self.incidents.get(iid)
+            if existing is None and version_matches:
+                self.create_incident(document, principal, incident_id=iid)
+                self.alert_delivery_digests[iid] = delivery_digest
+            elif not same_owner(existing, principal):
+                if not version_matches:
+                    raise IncidentError('CONTROL_BRIDGE_SCOPE_FORBIDDEN', 403)
+                raise IncidentError('INCIDENT_NOT_FOUND', 404)
+            elif self.alert_delivery_digests.get(iid) != delivery_digest:
+                raise IncidentError('ALERT_INCIDENT_DELIVERY_CONFLICT')
+        return iid
 
     def get_incident(self, iid, principal):
         with self.lock:

@@ -5,12 +5,20 @@ import math
 import os
 import re
 import time
+import unicodedata
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 import httpx
 from pydantic import ValidationError
 from providers.fixtures import ProviderError
 from providers.logs import LogMapping
+
+
+CHANGE_LIMIT = 10
+DEPLOYMENT_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}')
+DEPLOYMENT_TIME = re.compile(
+    r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}'
+    r'(?:\.([0-9]{1,9}))?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])')
 
 
 def validate_endpoint(base):
@@ -122,6 +130,35 @@ def safe_text(text, *, max_chars=1800):
     return text[:max_chars]
 
 
+def _deployment_time(text, start, end):
+    match = DEPLOYMENT_TIME.fullmatch(text) if isinstance(text, str) else None
+    if match is None:
+        raise ProviderError('PROVIDER_FORMAT_INVALID')
+    try:
+        moment = datetime.fromisoformat(text).astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        raise ProviderError('PROVIDER_FORMAT_INVALID') from None
+    # Python datetime rounds down nanoseconds, so check the remainder at the upper bound.
+    remainder = (match[1] or '')[6:]
+    if not start <= moment <= end or moment == end and remainder.strip('0'):
+        raise ProviderError('PROVIDER_FORMAT_INVALID')
+    return moment.isoformat()
+
+
+def _deployment_url(value):
+    if (not isinstance(value, str) or len(value) > 512 or any(c in value for c in '?#\\')
+            or any(c.isspace() or not c.isprintable() for c in value)):
+        raise ProviderError('PROVIDER_FORMAT_INVALID')
+    try:
+        parsed = urlsplit(value)
+        parsed.port
+    except ValueError:
+        raise ProviderError('PROVIDER_FORMAT_INVALID') from None
+    if parsed.scheme != 'https' or not parsed.hostname or parsed.username is not None:
+        raise ProviderError('PROVIDER_FORMAT_INVALID')
+    return value
+
+
 class HTTPObservationProvider:
     name = 'registered_prometheus_loki'
 
@@ -165,10 +202,47 @@ class HTTPObservationProvider:
         payload['id'] = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:24]
         return payload
 
+    def _deployment_changes(self, config, args, scope):
+        if not config.get('authorization_env'):
+            raise ProviderError('PROVIDER_AUTH_MISSING')
+        body = request_json(config['url'], 'GET', '/internal/v1/deployments', params={
+            'service': scope.service, 'environment': scope.environment,
+            'start': args.start.isoformat(), 'end': args.end.isoformat(),
+        }, bearer_env=config['authorization_env'], transport=self.transport)
+        records = body.get('items') if isinstance(body, dict) else None
+        if not isinstance(records, list) or len(records) > CHANGE_LIMIT:
+            raise ProviderError('PROVIDER_FORMAT_INVALID')
+        rows, seen = [], set()
+        for record in records:
+            if (not isinstance(record, dict) or record.get('service') != scope.service
+                    or record.get('environment') != scope.environment):
+                raise ProviderError('PROVIDER_FORMAT_INVALID')
+            deployment_id, version = record.get('deployment_id'), record.get('version')
+            if not isinstance(deployment_id, str) or not DEPLOYMENT_ID.fullmatch(deployment_id) or deployment_id in seen:
+                raise ProviderError('PROVIDER_FORMAT_INVALID')
+            if (not isinstance(version, str) or not 1 <= len(version) <= 40 or version.strip() != version
+                    or any(unicodedata.category(c) in {'Cc', 'Cs'} for c in version)):
+                raise ProviderError('PROVIDER_FORMAT_INVALID')
+            seen.add(deployment_id)
+            timestamp = _deployment_time(record.get('occurred_at'), args.start, args.end)
+            version = safe_text(version)
+            source_url = _deployment_url(record.get('url'))
+            rows.append(self._row(timestamp, category='deployment', source_type='cicd_deployment',
+                deployment_id=deployment_id, deployment_version=version, source_url=source_url,
+                summary=f'CI/CD 发布记录，版本 {version}，记录 {deployment_id}'))
+        # A full page might conceal older events, even though the endpoint does not paginate.
+        return rows, len(records) == CHANGE_LIMIT
+
     def query(self, name, args, scope, *, max_metric_points=60):
         self.authorize(self.principal, scope)
         if hasattr(args, 'start') and (args.start < scope.start or args.end > scope.end):
             raise ProviderError('WINDOW_DENIED')
+        if hasattr(args, 'start'):
+            now = datetime.now(timezone.utc)
+            if args.start >= now:
+                return [], False
+            if args.end > now:
+                args = args.model_copy(update={'end': now})
         if name == 'get_service_metrics':
             definitions = self.binding.observations.get('metrics', {})
             if any(metric not in definitions for metric in args.metrics):
@@ -198,6 +272,25 @@ class HTTPObservationProvider:
                 if len(series) > 1:
                     raise ProviderError('METRIC_QUERY_NOT_AGGREGATED')
                 points = series[0]['values'] if series else []
+                if definition.get('freshness_query') and points:
+                    fresh = self._read('prometheus', '/api/v1/query', {
+                        'query': definition['freshness_query'], 'time': query_end})
+                    vector = fresh.get('data') if isinstance(fresh, dict) else None
+                    if (not isinstance(vector, dict) or fresh.get('status') != 'success'
+                            or vector.get('resultType') != 'vector'):
+                        raise ProviderError('METRIC_FRESHNESS_UNKNOWN')
+                    samples = vector.get('result')
+                    if not isinstance(samples, list) or len(samples) != 1:
+                        raise ProviderError('METRIC_FRESHNESS_UNKNOWN')
+                    try:
+                        evaluated, age = samples[0]['value']
+                        lag = float(age)
+                        if not math.isfinite(float(evaluated)) or abs(float(evaluated) - query_end) > 60:
+                            raise ProviderError('METRIC_SAMPLE_STALE')
+                    except (KeyError, IndexError, TypeError, ValueError):
+                        raise ProviderError('METRIC_FRESHNESS_UNKNOWN') from None
+                    if not 0 <= lag <= 120:
+                        raise ProviderError('METRIC_SAMPLE_STALE')
                 truncated |= len(points) > point_limit
                 for stamp, value in points[-point_limit:]:
                     moment = datetime.fromtimestamp(float(stamp), timezone.utc)
@@ -253,10 +346,12 @@ class HTTPObservationProvider:
                'search_runbooks': 'runbooks', 'search_incidents': 'incidents'}.get(name)
         if key is None:
             raise ProviderError('TOOL_DENIED')
-        if key not in self.binding.observations:
+        deployment_config = (self.binding.observations.get('deployments')
+                             if key == 'changes' and args.category in {None, 'deployment'} else None)
+        if key not in self.binding.observations and deployment_config is None:
             raise ProviderError('SOURCE_NOT_CONFIGURED')
         rows = []
-        for item in self.binding.observations[key]:
+        for item in self.binding.observations.get(key, []):
             services = {scope.service, *scope.allowed_dependencies} if key == 'owners' else {scope.service}
             if item.get('service', scope.service) not in services or item.get('environment', scope.environment) != scope.environment:
                 continue
@@ -287,5 +382,9 @@ class HTTPObservationProvider:
                 if field in fields:
                     fields[field] = safe_text(fields[field])
             rows.append(self._row(item['timestamp'], **fields))
-        cap = 1 if key == 'owners' else 10 if key == 'changes' else 4
-        return rows[:cap], len(rows) > cap
+        truncated = False
+        if deployment_config is not None:
+            live, truncated = self._deployment_changes(deployment_config, args, scope)
+            rows = sorted([*live, *rows], key=lambda row: datetime.fromisoformat(row['timestamp']), reverse=True)
+        cap = 1 if key == 'owners' else CHANGE_LIMIT if key == 'changes' else 4
+        return rows[:cap], truncated or len(rows) > cap

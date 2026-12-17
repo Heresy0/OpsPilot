@@ -23,22 +23,28 @@ class PostgresRunStore(PostgresIncidents, PostgresRepairs):
             # 即使不会改动列，也可能造成死锁。
             conn.execute('SELECT pg_advisory_xact_lock(724196031)')
             installed = conn.execute("SELECT to_regclass('incident_schema_versions') AS name").fetchone()['name']
-            if installed and conn.execute('SELECT 1 FROM incident_schema_versions WHERE version=3').fetchone():
+            versions = {row['version'] for row in conn.execute('SELECT version FROM incident_schema_versions')} if installed else set()
+            if 5 in versions:
                 return
-            conn.execute("""CREATE TABLE IF NOT EXISTS research_runs (
-                run_id TEXT PRIMARY KEY, checkpoint_thread_id TEXT NOT NULL UNIQUE,
-                query TEXT NOT NULL, user_id TEXT NOT NULL, thread_id TEXT NOT NULL, tenant_id TEXT NOT NULL,
-                status TEXT NOT NULL CHECK (status IN ('running','completed','partial','failed')),
-                config JSONB NOT NULL DEFAULT '{}'::jsonb, result JSONB,
-                next_seq BIGINT NOT NULL DEFAULT 0,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), finished_at TIMESTAMPTZ)""")
-            conn.execute("""CREATE TABLE IF NOT EXISTS research_events (
-                run_id TEXT NOT NULL REFERENCES research_runs(run_id) ON DELETE CASCADE,
-                seq BIGINT NOT NULL, event JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                PRIMARY KEY(run_id, seq))""")
-            conn.execute((Path(__file__).parent / "migrations/001_incidents.sql").read_text(encoding="utf-8"))
-            conn.execute((Path(__file__).parent / 'migrations/002_repairs.sql').read_text(encoding='utf-8'))
-            conn.execute((Path(__file__).parent / 'migrations/003_workflow_recovery.sql').read_text(encoding='utf-8'))
+            migrations = Path(__file__).parent / 'migrations'
+            if 3 not in versions:
+                conn.execute("""CREATE TABLE IF NOT EXISTS research_runs (
+                    run_id TEXT PRIMARY KEY, checkpoint_thread_id TEXT NOT NULL UNIQUE,
+                    query TEXT NOT NULL, user_id TEXT NOT NULL, thread_id TEXT NOT NULL, tenant_id TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK (status IN ('running','completed','partial','failed')),
+                    config JSONB NOT NULL DEFAULT '{}'::jsonb, result JSONB,
+                    next_seq BIGINT NOT NULL DEFAULT 0,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), finished_at TIMESTAMPTZ)""")
+                conn.execute("""CREATE TABLE IF NOT EXISTS research_events (
+                    run_id TEXT NOT NULL REFERENCES research_runs(run_id) ON DELETE CASCADE,
+                    seq BIGINT NOT NULL, event JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    PRIMARY KEY(run_id, seq))""")
+                conn.execute((migrations / '001_incidents.sql').read_text(encoding='utf-8'))
+                conn.execute((migrations / '002_repairs.sql').read_text(encoding='utf-8'))
+                conn.execute((migrations / '003_workflow_recovery.sql').read_text(encoding='utf-8'))
+            if 4 not in versions:
+                conn.execute((migrations / '004_alert_delivery.sql').read_text(encoding='utf-8'))
+            conn.execute((migrations / '005_operations.sql').read_text(encoding='utf-8'))
 
     def setup_checkpoints(self):
         import psycopg
@@ -155,6 +161,7 @@ class MemoryRunStore(MemoryIncidents, MemoryRepairs):
         from threading import RLock
         self.lock, self.runs, self.history = RLock(), {}, {}
         self.incidents, self.cases = {}, {}
+        self.alert_delivery_digests = {}
         self.repair_plans = {}
 
     def create(self, run_id, request, config):

@@ -10,6 +10,9 @@ from config import AppSettings
 from api.health import router as health_router
 from workflow.dependencies import get_workflow_service
 from api.auth import router as auth_router, get_current_principal, Principal
+from api.alerts import router as alert_router
+from api.operations import router as operations_router
+from api.control_bridge import router as control_bridge_router
 from api.incidents import router as incident_router
 from api.repairs import router as repair_router
 from api.rule_path import router as rule_path_router
@@ -52,6 +55,9 @@ def create_app(settings=None) -> FastAPI:
     app.add_api_route('/api/v1/research/runs/{run_id}', get_run, methods=['GET'], include_in_schema=False)
     app.add_api_route('/api/v1/research/runs/{run_id}/events', run_events, methods=['GET'], include_in_schema=False)
     app.include_router(incident_router)
+    app.include_router(alert_router)
+    app.include_router(operations_router)
+    app.include_router(control_bridge_router)
     app.include_router(repair_router)
     app.include_router(rule_path_router)
     app.include_router(runbook_router)
@@ -59,7 +65,9 @@ def create_app(settings=None) -> FastAPI:
     def metrics(principal: Principal = Depends(get_current_principal)):
         if principal.role != "operator":
             raise HTTPException(403, "该接口仅供演示运维身份访问。")
-        return Response(METRICS.render(), media_type="text/plain; version=0.0.4")
+        queue = getattr(get_workflow_service(), 'queue', None)
+        extra = queue.metrics() if queue else ''
+        return Response(METRICS.render() + '\n' + extra, media_type="text/plain; version=0.0.4")
     return app
 
 

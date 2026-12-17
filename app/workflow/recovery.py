@@ -33,6 +33,8 @@ def execute(service, run_id, request):
                 break
             after = batch[-1]['seq']
         context = RunContext(run_id, limits=adapter.limits(request), scope=adapter.scope(request))
+        if getattr(service,'queue',None):
+            context.cancelled = lambda: service.queue.cancelled(run_id)
         journal = Journal(backend, context)
         error = None
         if row['schema_version'] != SCHEMA_VERSION or row['spec_sha256'] != digest(request['run_spec']):

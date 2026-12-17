@@ -36,7 +36,10 @@ async def demos(principal: Principal = Depends(get_current_principal)):
 @router.get('/incident-services')
 async def registered_services(service: WorkflowService = Depends(get_workflow_service),
                               principal: Principal = Depends(get_current_principal)):
-    return {'items': await call(service.services.catalog, principal)}
+    result = {'items': await call(service.services.catalog, principal)}
+    if principal.role == 'operator' and getattr(service, 'queue', None):
+        result['queue_enabled'] = True
+    return result
 
 
 @router.post("/incidents", status_code=201)

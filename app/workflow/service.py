@@ -44,10 +44,15 @@ class WorkflowService:
         self._scheduled_lock, self._scheduled = Lock(), set()
         from providers.registry import ServiceRegistry
         self.services = service_registry if service_registry is not None else ServiceRegistry.from_environment()
+        from providers.operations import bridge_routes
+        self.base_services = self.services
+        self.bridge_routes = bridge_routes(self.services)
         from repairs.service import RepairService
         self.repairs = RepairService(self, repair_executors)
         capacity = max_concurrency or max(1, min(4, int(os.getenv("INCIDENT_MAX_CONCURRENCY", os.getenv("RESEARCH_MAX_CONCURRENCY", 2)))))
         self._capacity = BoundedSemaphore(capacity)
+        self.capacity = capacity
+        self.queue = None
         self._executor = ThreadPoolExecutor(max_workers=capacity, thread_name_prefix="workflow")
         from workflow.execution import IncidentAdapter
         self._incident = IncidentAdapter(self, incident_model_factory)
@@ -67,6 +72,12 @@ class WorkflowService:
                 self._base_config = IncidentConfig.from_file(self._config_path)
             if self._store is None:
                 self._store = PostgresRunStore(self._base_config.postgres_dsn)
+            if isinstance(self._store, PostgresRunStore):
+                from providers.operations import latest, edited_registry
+                with self._store.pool.connection() as conn:
+                    rows = latest(conn)
+                    if rows:
+                        self.services = edited_registry(self.base_services, rows)[0]
             if self.checkpoint_recovery and not isinstance(self._store, PostgresRunStore):
                 raise ValueError('Checkpoint recovery requires PostgreSQL; no in-memory fallback')
             recovery = isinstance(self._store, PostgresRunStore) and (self.checkpoint_recovery or bool(self._store.recoverable()))
@@ -74,9 +85,14 @@ class WorkflowService:
                 self._store.setup_checkpoints()
             count = self._store.fail_interrupted()
             self._store.recover_repairs()
+            if os.getenv('OPSPILOT_QUEUE') == '1' and isinstance(self._store, PostgresRunStore):
+                from workflow.queueing import DiagnosisQueue
+                self.queue = DiagnosisQueue(self, self.capacity)
             if count:
                 logger.warning("interrupted_runs_marked_failed | count=%d", count)
             self._store_started = True
+            if self.queue:
+                self.queue.thread.start()
             if recovery:
                 self._recovery_thread = Thread(target=self._recover_loop, name='incident-recovery', daemon=True)
                 self._recovery_thread.start()
@@ -85,6 +101,9 @@ class WorkflowService:
         with self._admission_lock:
             self._closed = True
         self._recovery_stop.set()
+        if self.queue:
+            self.queue.stop.set()
+            self.queue.thread.join(timeout=15)
         if self._recovery_thread:
             self._recovery_thread.join(timeout=5)
         self._executor.shutdown(wait=True, cancel_futures=False)
@@ -105,6 +124,8 @@ class WorkflowService:
             def emit(event):
                 events.append(self._store.append(run_id, event))
             context = RunContext(run_id, limits=adapter.limits(request), emit=emit, scope=adapter.scope(request))
+            if self.queue:
+                context.cancelled = lambda: self.queue.cancelled(run_id)
             with activate(context):
                 try:
                     result = adapter.execute(request, context, events)
@@ -172,6 +193,23 @@ class WorkflowService:
         validate_demo(document, principal)
         return self._store.create_incident(document, principal)
 
+    def put_alert_incident(self, iid, document, delivery_digest, principal, rule=None):
+        from incidents.support import IncidentError
+        binding = next((entry for entry in self.services.catalog(principal)
+                        if (entry['service'], entry['environment']) == (document['service'], document['environment'])), None)
+        if binding is None:
+            raise IncidentError('CONTROL_BRIDGE_SCOPE_FORBIDDEN', 403)
+        self.start()
+        opts = {}
+        previous = any(r['service'] == document['service'] and r['tenant_id'] == principal.tenant_id
+                       and r['environment'] == document['environment'] and r['owner'] == principal.user_id
+                       and document['service_version'] in r.get('previous_versions', [])
+                       for _, r in self.bridge_routes)
+        if self.queue and rule and not previous:
+            opts['on_created'] = lambda conn: self.queue.automatic(conn,iid,principal,document,rule)
+        return self._store.put_alert_incident(iid, document, delivery_digest, principal,
+                                              version_matches=previous or binding['service_version'] == document['service_version'], **opts)
+
     def list_incidents(self, principal, offset=0, limit=20):
         self.start()
         return self._store.list_incidents(principal, offset, limit)
@@ -190,7 +228,7 @@ class WorkflowService:
         validate_demo(document, principal)
         return self._store.patch_incident(iid, document, revision, principal)
 
-    def start_diagnosis(self, iid, execution, principal):
+    def start_diagnosis(self, iid, execution, principal, *, queue_claim=None):
         from incidents.support import IncidentError
         with self._admission_lock:
             if self._closed:
@@ -209,6 +247,12 @@ class WorkflowService:
             try:
                 model_config = deepcopy(self._base_config)
                 provider_registry = deepcopy(self.services)
+                if self.queue and not incident.get('demo_case_id'):
+                    from providers.fixtures import ProviderError
+                    try:
+                        provider_registry.resolve(incident,principal)
+                    except ProviderError:
+                        raise IncidentError('SERVICE_DISABLED_OR_CHANGED') from None
                 metadata = self._incident.metadata(execution, incident=incident, principal=principal,
                                                    registry=provider_registry, config=model_config)
                 if execution.get('followup'):
@@ -218,6 +262,8 @@ class WorkflowService:
                     metadata['followup_allowed_services'] = [scope.service, *scope.allowed_dependencies]
                 if metadata['run_spec']['engine_id'] != 'autonomous_v2':
                     raise IncidentError('DIAGNOSIS_NOT_ADMITTED: ' + metadata['run_spec']['rollout']['reason'], status=409)
+                if self.queue:
+                    metadata.update(queue_claim=queue_claim, service_limit=self.queue.limit)
                 run_id, created, config = self._store.begin_diagnosis(iid, run_id, execution, principal, metadata)
                 if not created:
                     self._capacity.release()

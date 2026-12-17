@@ -48,6 +48,17 @@ class Endpoint(Origin):
     authorization_env: EnvName | None = None
 
 
+class DeploymentEndpoint(Endpoint):
+    authorization_env: EnvName
+
+
+class AlertEndpoint(Origin):
+    authorization_env: EnvName
+    retry_env: EnvName | None = None
+    source: TargetName
+    owner: TargetName
+
+
 class ReadinessWorkspace(ConfigModel):
     path: ReadinessPath
     work_order_source: Name | None = None
@@ -89,6 +100,8 @@ class LogDescription(ConfigModel):
 class Observations(ConfigModel):
     prometheus: Endpoint | None = None
     loki: Endpoint | None = None
+    deployments: DeploymentEndpoint | None = None
+    alerts: AlertEndpoint | None = None
     readiness: Readiness | None = None
     metrics: dict[Metric, MetricDefinition] = Field(default_factory=dict)
     log_queries: dict[Literal['resource', 'dependency', 'configuration'], Query] = Field(default_factory=dict)
@@ -160,6 +173,8 @@ class ServiceConfig(ConfigModel):
     def distinct_users(self):
         if len(self.users) != len(set(self.users)):
             raise ValueError('DUPLICATE_USERS')
+        if self.observations.alerts and self.observations.alerts.owner not in self.users:
+            raise ValueError('ALERT_OWNER_NOT_REGISTERED')
         return self
 
 
@@ -168,6 +183,7 @@ class ServicesDocument(ConfigModel):
 
 
 MESSAGES = {
+    'ALERT_OWNER_NOT_REGISTERED': '告警归属人必须在该服务允许访问的用户中。',
     'NONBLANK_REQUIRED': '必须填写非空文本。',
     'DUPLICATE_USERS': '允许访问的用户列表不能重复。',
     'DUPLICATE_READINESS_PATH': '同一服务的就绪探测路径不能重复。',
@@ -178,7 +194,7 @@ MESSAGES = {
     'string_pattern_mismatch': '字段格式不符合登记或工具范围规则。',
 }
 SCHEMA_FIELDS = set().union(*(set(model.model_fields) for model in (
-    Endpoint, Readiness, ReadinessWorkspace, MetricDefinition, LogDescription, Observations, SymptomCheck,
+    Endpoint, AlertEndpoint, Readiness, ReadinessWorkspace, MetricDefinition, LogDescription, Observations, SymptomCheck,
     RepairTarget, ServiceConfig, ServicesDocument, LogMapping, RunbookRAGConfig)))
 
 
@@ -257,6 +273,7 @@ def validate_configuration(data):
     except ValidationError as exc:
         return schema_issues(exc, data)
     results, seen = [], set()
+    alert_scopes = set()
     if not document.services:
         results.append(issue('$.services', 'NO_SERVICES', '没有登记服务，真实服务列表将为空。', 'warning'))
     for index, raw in enumerate(document.services):
@@ -271,6 +288,12 @@ def validate_configuration(data):
             results.append(issue(base, 'DUPLICATE_SERVICE', '同一租户、服务和环境只能登记一次。'))
         seen.add(key)
         observations = row.observations
+        if observations.alerts:
+            scope = (observations.alerts.source, row.service, row.environment)
+            if scope in alert_scopes:
+                results.append(issue(base + '.observations.alerts', 'DUPLICATE_ALERT_SCOPE',
+                                     '同一告警来源、服务和环境只能登记一个归属。'))
+            alert_scopes.add(scope)
         for source, definitions in (('prometheus', observations.metrics), ('loki', observations.log_queries)):
             if definitions and getattr(observations, source) is None:
                 results.append(issue(base + '.observations.' + source, 'SOURCE_REQUIRED', '登记了查询但没有对应观测地址。'))

@@ -13,7 +13,7 @@ from workflow.v2.review import evidence_pack_version, review_matches
 _HARD_STOPS = {
     'AUTH_ERROR', 'QUOTA_EXCEEDED', 'PROVIDER_AUTH_MISSING', 'BUDGET_EXCEEDED',
     'SCOPE_DENIED', 'TOOL_DENIED', 'WINDOW_DENIED', 'TIME_BUDGET_EXCEEDED',
-    'TIMEOUT', 'MODEL_OUTPUT_INVALID', 'OUTPUT_TRUNCATED',
+    'TIMEOUT', 'MODEL_OUTPUT_INVALID', 'OUTPUT_TRUNCATED', 'CANCELLED',
 }
 
 
@@ -23,6 +23,21 @@ def _error_code(error):
     if isinstance(error, dict):
         return error.get('code')
     return getattr(error, 'code', None)
+
+
+# These registered metrics are derived from Prometheus up, including SOPilot's service aliases.
+SCRAPE_METRICS = frozenset({'worker_up', 'scrape_up', 'index_worker_up', 'vector_worker_up',
+                            'api_up', 'alertmanager_up', 'alert_gateway_up'})
+
+
+def only_scrape_failure(claim, evidence):
+    """Repeated failed scrapes are one signal, not independent mechanism evidence."""
+    if claim.level != 'mechanism' or not claim.refs:
+        return False
+    payloads = [evidence[r.evidence_id].payload for r in claim.refs if r.evidence_id in evidence]
+    return (len(payloads) == len(claim.refs)
+            and any(p.get('metric') in SCRAPE_METRICS and p.get('value') == 0 for p in payloads)
+            and all(p.get('metric') in SCRAPE_METRICS or p.get('metric') == 'workers_active' for p in payloads))
 
 
 def classify_outcome(draft, reviews, executor, failures, collection_stop, ticket, *, collection=None):
@@ -45,6 +60,7 @@ def classify_outcome(draft, reviews, executor, failures, collection_stop, ticket
                and review_matches(item, targets[item.target_id], reviews.evidence_pack_version)}
     valid = {key: item for key, item in current.items() if item.protocol_status == 'valid'}
     accepted_claims = {claim.id for claim in draft.claims if claim.id in valid
+                       and not (valid[claim.id].relation == 'supported' and only_scrape_failure(claim,executor.evidence))
                        and valid[claim.id].relation in {'supported', 'contradicted'}}
     accepted_checks = {check.id for check in draft.next_steps if check.id in valid
                        and valid[check.id].relation == 'supported'
@@ -53,7 +69,7 @@ def classify_outcome(draft, reviews, executor, failures, collection_stop, ticket
     all_reviewed = bool(targets) and set(targets) == assessed_ids
     review_status = ('passed' if all_reviewed else 'needs_information' if valid else 'not_performed')
     mechanisms = [claim.id for claim in draft.claims if claim.level == 'mechanism'
-                  and claim.id in valid and valid[claim.id].relation == 'supported']
+                  and claim.id in accepted_claims and valid[claim.id].relation == 'supported']
     unresolved = [error for error in failures if not error.get('recovered')]
     failure_codes = list(dict.fromkeys(str(error.get('code', 'INVALID_ITEM')) for error in unresolved))
     # 即使调用方未重复记录同一个错误，也保留真正的取证中断。

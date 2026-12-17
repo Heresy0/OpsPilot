@@ -44,6 +44,13 @@ class ServiceBinding:
     observations: dict = field(default_factory=dict, repr=False)
     repairs: dict = field(default_factory=dict, repr=False)
 
+    def alert_endpoint(self, principal):
+        endpoint = self.observations.get('alerts')
+        if (endpoint and principal.role == 'operator' and principal.tenant_id == self.tenant_id
+                and principal.user_id in self.users and principal.user_id == endpoint['owner']):
+            return endpoint
+        return None
+
     @property
     def fingerprint(self):
         return hashlib.sha256(json.dumps(self.__dict__, sort_keys=True).encode()).hexdigest()
@@ -60,10 +67,17 @@ class ServiceRegistry:
 
     def catalog(self, principal):
         return [{'service': binding.service, 'environment': binding.environment, 'service_version': binding.version,
+                 **({'alerts_enabled': True} if binding.alert_endpoint(principal) else {}),
                  'allowed_dependencies': list(binding.dependencies),
                  'metrics': [{'name': name, **public_capability(item, metric=True)}
                              for name, item in binding.observations.get('metrics', {}).items()]}
                 for binding in self._bindings if binding.tenant_id == principal.tenant_id and principal.user_id in binding.users]
+
+    def alert_endpoint(self, service, environment, principal):
+        for binding in self._bindings:
+            if (binding.tenant_id, binding.service, binding.environment) == (principal.tenant_id, service, environment):
+                return binding.alert_endpoint(principal)
+        return None
 
     def resolve(self, snapshot, principal):
         from copy import deepcopy

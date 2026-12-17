@@ -34,6 +34,7 @@ MESSAGES = {
     "NO_NEW_QUERIES": "没有新的补搜查询，停止重复检索。",
     "INTERNAL_ERROR": "诊断执行失败，请根据运行 ID 查看日志。",
     "PROCESS_INTERRUPTED": "后端进程中断，本次诊断未完成。",
+    "CANCELLED": "操作人已取消后续诊断调用。",
 }
 
 
@@ -89,6 +90,7 @@ class RunContext:
         self.emit_callback = emit
         self.root_span = str(uuid4())
         self.journal = None
+        self.cancelled = None
 
     def elapsed(self):
         return self.journal.elapsed() if self.journal is not None else time.monotonic() - self.started
@@ -124,6 +126,8 @@ class RunContext:
             self.tokens['known_calls'] += 1
 
     def reserve(self, kind, terminal=False):
+        if self.cancelled and self.cancelled():
+            raise ExecutionError("CANCELLED")
         if self.journal is not None:
             return self.journal.reserve(kind, terminal)
         return self._reserve_memory(kind, terminal)

@@ -392,6 +392,7 @@ def investigate(model, provider, principal, *, context=None, limits=None, event_
 
 
 def publish(draft, reviews, executor, context, failures, stop, events, ticket, decisions, repairs):
+    from workflow.v2.outcome import SCRAPE_METRICS, only_scrape_failure
     from workflow.v2.review import review_matches, evidence_pack_version
     current_packs = {evidence_pack_version(executor),
                      evidence_pack_version(executor, collection=collection_view(executor))}
@@ -417,13 +418,18 @@ def publish(draft, reviews, executor, context, failures, stop, events, ticket, d
     for claim in draft.claims:
         review = by_id.get(claim.id)
         relation = review.relation if review and review.protocol_status == 'valid' else None
+        limited = relation == 'supported' and only_scrape_failure(claim,executor.evidence)
+        if limited:
+            relation = 'insufficient'
+        explanation = ('只能确认监控采集失败，业务可用性和原因尚未核实。' if limited else
+                       review.issue if review else '尚未完成审阅')
         hypotheses.append({'hypothesis_id': claim.id, 'cause': claim.statement, 'level': claim.level,
             'support_refs': [r.model_dump(mode='json') for r in claim.refs],
             'counter_refs': [r.model_dump(mode='json') for r in claim.counter_refs],
             'status': {'supported': 'supported', 'contradicted': 'refuted', 'partial': 'unresolved', 'insufficient': 'unresolved'}.get(relation, 'tentative'),
-            'evidence_explanation': review.issue if review else '尚未完成审阅', 'pending_checks': []})
+            'evidence_explanation': explanation, 'pending_checks': []})
         if relation not in {'supported', 'contradicted'}:
-            gaps.append(f'{claim.id}：' + (review.issue if review else '尚未完成审阅'))
+            gaps.append(f'{claim.id}：' + explanation)
     for action in draft.next_steps:
         review = by_id.get(action.id)
         data = {'action': action.action, 'condition': action.condition,
@@ -444,6 +450,11 @@ def publish(draft, reviews, executor, context, failures, stop, events, ticket, d
     outcome = classify_outcome(draft, reviews, executor, failures, stop, ticket,
                                collection=collection_view(executor))
     context.stop_reason = outcome.pop('reason')
+    failed_scrapes = [e.evidence_id for e in executor.evidence.values()
+                      if e.payload.get('metric') in SCRAPE_METRICS and e.payload.get('value') == 0]
+    if failed_scrapes:
+        gaps.append('监控抓取失败（' + ', '.join(failed_scrapes[:3]) +
+                    '）。历史活跃数不能证明故障时进程仍在运行，需独立核对进程、网络与采集端。')
     if not executor.evidence:
         gaps.append('未取得当前观测；不能确认故障机制或服务健康。')
     used_ids = {ref.evidence_id for target in [*draft.facts, *draft.claims, *draft.next_steps]
