@@ -5,6 +5,7 @@ from dataclasses import asdict, is_dataclass, replace
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -299,8 +300,11 @@ def make_plan(args, config, world):
     settings = {**MODEL_SETTINGS, 'model': config.model}
     fingerprint = digest(json.dumps({'settings': settings, 'base_url': config.base_url,
                                     'extra_body': config.extra_body}, sort_keys=True).encode())
-    git = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=ROOT, capture_output=True, text=True, check=True)
-    dirty = subprocess.run(['git', 'status', '--porcelain'], cwd=ROOT, capture_output=True, text=True, check=True)
+    # On Windows, restoring os.environ can drop empty GIT_CONFIG_VALUE_* entries
+    # from the inherited native environment. Pass the full mapping explicitly.
+    git_env = os.environ.copy()
+    git = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=ROOT, env=git_env, capture_output=True, text=True, check=True)
+    dirty = subprocess.run(['git', 'status', '--porcelain'], cwd=ROOT, env=git_env, capture_output=True, text=True, check=True)
     app_files = {p.relative_to(ROOT).as_posix(): digest(p.read_bytes()) for p in sorted((ROOT / 'app').rglob('*.py'))}
     budget = GlobalPaidBudget(args.budget_ledger, args.max_model_calls) if args.budget_ledger else None
     count = len(args.cases) * args.repeats * len(args.arms)
