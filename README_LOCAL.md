@@ -6,7 +6,7 @@
 
 ## 常驻实例
 
-本节用于已经部署过 V1.0 的 Windows 主机。新检出的仓库不含站点密钥、登录任务或运行数据。首次搭建完整服务请按[常驻实例准备](OpsPilot-V1.0运行手册.md#常驻实例准备)配置。
+本节用于已经部署过 OpsPilot 的 Windows 主机。V1.1 原地升级沿用 `tmp/opspilot-v1/` 目录和登录任务。新检出的仓库不含站点密钥、登录任务或运行数据。首次搭建完整服务请按[常驻实例准备](OpsPilot-V1.0运行手册.md#常驻实例准备)配置。
 
 ```powershell
 Test-Path -LiteralPath 'tmp/opspilot-v1/enabled'
@@ -25,7 +25,19 @@ Get-ScheduledTask -TaskName 'OpsPilot Local Startup' -ErrorAction SilentlyContin
 | [后端就绪检查](http://127.0.0.1:5174/readyz) · [控制服务就绪检查](http://127.0.0.1:8091/readyz) | 验证本机组件。上游连接另看 `relay.json` 的 `state`、`last_success`、`healthy_rules` |
 | `tmp/opspilot-startup.log` 和 `tmp/opspilot-v1/` | 排查启动和各进程日志。运行目录还保存制品、站点配置、转发进度和备份，请保留 |
 
-[登录启动脚本](scripts/start_opspilot_local.ps1) 在启用标记存在时启动 [站点入口](scripts/opspilot_site.py)。维护前核对待派发、排队、诊断和审批状态。需要停服时运行 `.\.venv\Scripts\python.exe scripts/opspilot_site.py down`。确认任务回到 Ready 后用 `Start-ScheduledTask -TaskName 'OpsPilot Local Startup'` 启动。若部署主机另有 `OpsPilot-V1.0本机部署记录.md`，其中包含本机备份位置和回退记录。
+[登录启动脚本](scripts/start_opspilot_local.ps1) 在启用标记存在时启动 [站点入口](scripts/opspilot_site.py)。维护前核对待派发、排队、诊断和审批状态。需要停服时运行 `.\.venv\Scripts\python.exe scripts/opspilot_site.py down`。确认任务回到 Ready 后用 `Start-ScheduledTask -TaskName 'OpsPilot Local Startup'` 启动。若部署主机另有 `OpsPilot-V1.1本机部署记录.md`，其中包含本机备份位置和回退记录。
+
+### V1.1 常驻观察模式
+
+当前安装通过 [Redis 独立容器](docker-compose.observer.yml) 观察热点，绑定 `127.0.0.1:16379`。批写已开启，派发池有 2 个 Worker。工作台只显示预计配额，接收器不按 Redis 结果延后交付。变更开关、重新绑定制品和故障回退见 [Windows 站点配置](OpsPilot-V1.1运行手册.md#8-windows-站点配置)。
+
+```powershell
+.\.venv\Scripts\python.exe scripts/opspilot_site.py check
+docker compose -f docker-compose.observer.yml ps
+Invoke-RestMethod -Uri 'http://127.0.0.1:8091/readyz'
+```
+
+启动后先看到 `hotspots=warming`。统计收齐 12 个五秒桶时进入 `ready`。在告警中心检查所选服务和环境、页面上的“仅观察”及采样时间。若显示“平稳”且计数为 0，同时核对同步进程心跳和上游规则健康。没有新通知时无需人为触发故障。
 
 ### 东京 SOPilot 只读观测
 
