@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -28,8 +29,21 @@ var (
 )
 
 type PostgresStore struct {
-	pool *pgxpool.Pool
+	pool        *pgxpool.Pool
+	writers     chan struct{}
+	batchWrite  bool
+	afterCommit func(Scope, time.Time, map[string]counts)
+	wake        func(Scope)
+	heat        *hotspots
 }
+
+type counts struct {
+	Firing   int64 `json:"firing"`
+	Resolved int64 `json:"resolved"`
+	NewJobs  int64 `json:"new_jobs"`
+}
+
+type receivedAtKey struct{}
 
 func openStore(ctx context.Context, dsn string) (*PostgresStore, error) {
 	pool, err := pgxpool.New(ctx, dsn)
@@ -40,7 +54,8 @@ func openStore(ctx context.Context, dsn string) (*PostgresStore, error) {
 		pool.Close()
 		return nil, fmt.Errorf("initialize control schema: %w", err)
 	}
-	return &PostgresStore{pool: pool}, nil
+	// Reserve some connections for dispatch, health and the read endpoints.
+	return &PostgresStore{pool: pool, writers: make(chan struct{}, max(1, min(12, int(pool.Config().MaxConns)-2)))}, nil
 }
 
 func bootstrapStore(ctx context.Context, pool *pgxpool.Pool) error {
@@ -117,6 +132,21 @@ ON CONFLICT (alert_id) DO NOTHING
 `
 
 func (s *PostgresStore) SaveAlerts(ctx context.Context, scope Scope, alerts []Alert) error {
+	received, ok := ctx.Value(receivedAtKey{}).(time.Time)
+	if !ok {
+		received = time.Now()
+	}
+	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
+	select {
+	case s.writers <- struct{}{}:
+		defer func() { <-s.writers }()
+	case <-timer.C:
+		refused.Add(1)
+		return errors.New("alert writers busy")
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	// Lock occurrences in a consistent order across overlapping batches. Keep
 	// the sender's order when the batch contains updates for the same occurrence.
 	ordered := slices.Clone(alerts)
@@ -127,11 +157,34 @@ func (s *PostgresStore) SaveAlerts(ctx context.Context, scope Scope, alerts []Al
 		return a.StartsAt.Compare(b.StartsAt)
 	})
 
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
+	// A singleton is already an atomic statement (including the job insert).
+	// Exec waits for its implicit commit, avoiding two extra round trips on
+	// relay traffic. Keep explicit batch transactions and the serial fallback.
+	exec := s.pool.Exec
+	var tx pgx.Tx
+	if !s.batchWrite || len(ordered) != 1 {
+		var err error
+		tx, err = s.pool.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback(ctx)
+		exec = tx.Exec
 	}
-	defer tx.Rollback(ctx)
+	deltas := make(map[string]counts)
+	var created uint64
+	record := func(alert Alert, tag pgconn.CommandTag) {
+		c := deltas[alert.Name]
+		if alert.Status == "resolved" {
+			c.Resolved++
+		} else {
+			c.Firing++
+		}
+		c.NewJobs += tag.RowsAffected()
+		created += uint64(tag.RowsAffected())
+		deltas[alert.Name] = c
+	}
+	var batch pgx.Batch
 	for _, alert := range ordered {
 		startsAt, startsAtNS := timeParts(alert.StartsAt)
 		var endsAt *time.Time
@@ -140,14 +193,53 @@ func (s *PostgresStore) SaveAlerts(ctx context.Context, scope Scope, alerts []Al
 			at, ns := timeParts(*alert.EndsAt)
 			endsAt, endsAtNS = &at, &ns
 		}
-		if _, err := tx.Exec(ctx, saveAlertSQL,
+		args := []any{
 			scope.Source, scope.Service, scope.Environment, scope.Version,
 			alert.Fingerprint, alert.Name, alert.Severity, alert.Status,
-			startsAt, startsAtNS, endsAt, endsAtNS); err != nil {
+			startsAt, startsAtNS, endsAt, endsAtNS}
+		if s.batchWrite && len(ordered) > 1 {
+			batch.Queue(saveAlertSQL, args...)
+			continue
+		}
+		tag, err := exec(ctx, saveAlertSQL, args...)
+		if err != nil {
+			var dbErr *pgconn.PgError
+			if tx == nil && !pgconn.SafeToRetry(err) && !errors.As(err, &dbErr) {
+				uncertainCommits.Add(1)
+			}
 			return fmt.Errorf("persist alert batch: %w", err)
 		}
+		record(alert, tag)
 	}
-	return tx.Commit(ctx)
+	if batch.Len() > 0 {
+		result := tx.SendBatch(ctx, &batch)
+		for _, alert := range ordered {
+			tag, err := result.Exec()
+			if err != nil {
+				return errors.Join(err, result.Close())
+			}
+			record(alert, tag)
+		}
+		if err := result.Close(); err != nil {
+			return err
+		}
+	}
+	if tx != nil {
+		if err := tx.Commit(ctx); err != nil {
+			if !errors.Is(err, pgx.ErrTxCommitRollback) {
+				uncertainCommits.Add(1)
+			}
+			return err
+		}
+	}
+	newJobs.Add(created)
+	if created != 0 && s.wake != nil {
+		s.wake(scope)
+	}
+	if s.afterCommit != nil && len(deltas) > 0 {
+		s.afterCommit(scope, received, deltas)
+	}
+	return nil
 }
 
 func (s *PostgresStore) PutDeployment(ctx context.Context, source string, deployment Deployment) error {
@@ -210,16 +302,32 @@ func (s *PostgresStore) ListDeployments(ctx context.Context, source, service, en
 	return deployments, rows.Err()
 }
 
+// Walk each partial index in its own order, checking scope by immutable alert
+// ID. Keeping this lookup correlated prevents plans which sort or repeatedly
+// join the entire backlog after ANALYZE changes the cardinality estimates.
 const claimJobSQL = `
-WITH next_job AS (
-    SELECT job.id
+WITH registered AS (
+    SELECT EXISTS (SELECT 1 FROM opspilot_control.alerts
+       WHERE source=$1 AND service=$2 AND environment=$3) AS present
+), pending AS (
+    SELECT job.id, job.available_at AS due
     FROM opspilot_control.incident_jobs AS job
-    JOIN opspilot_control.alerts AS alert ON alert.id = job.alert_id
-    WHERE alert.source = $1 AND alert.service = $2 AND alert.environment = $3
-        AND ((job.state = 'pending' AND job.available_at <= statement_timestamp())
-          OR (job.state = 'running' AND job.lease_expires_at <= statement_timestamp()))
-    ORDER BY CASE WHEN job.state = 'pending' THEN job.available_at ELSE job.lease_expires_at END, job.id
+    WHERE job.state = 'pending' AND job.available_at <= statement_timestamp()
+        AND (SELECT present FROM registered)
+        AND (SELECT (source,service,environment)=($1,$2,$3) FROM opspilot_control.alerts WHERE id=job.alert_id)
+    ORDER BY job.available_at, job.id
     LIMIT 1 FOR UPDATE OF job SKIP LOCKED
+), expired AS (
+    SELECT job.id, job.lease_expires_at AS due
+    FROM opspilot_control.incident_jobs AS job
+    WHERE job.state = 'running' AND job.lease_expires_at <= statement_timestamp()
+        AND (SELECT present FROM registered)
+        AND (SELECT (source,service,environment)=($1,$2,$3) FROM opspilot_control.alerts WHERE id=job.alert_id)
+    ORDER BY job.lease_expires_at, job.id
+    LIMIT 1 FOR UPDATE OF job SKIP LOCKED
+), next_job AS (
+    SELECT id FROM (SELECT * FROM pending UNION ALL SELECT * FROM expired) AS candidates
+    ORDER BY due, id LIMIT 1
 ), leased AS (
     UPDATE opspilot_control.incident_jobs AS job
     SET state = 'running', lease_token = gen_random_uuid(), attempt = job.attempt + 1,
@@ -231,7 +339,8 @@ WITH next_job AS (
 SELECT leased.id::text, leased.lease_token::text, leased.attempt,
        alert.source, alert.service, alert.environment, alert.version, alert.fingerprint,
        alert.starts_at, alert.starts_at_ns, leased.trigger_ends_at, leased.trigger_ends_at_ns,
-       leased.trigger_name, leased.trigger_severity
+       leased.trigger_name, leased.trigger_severity,
+       greatest(0, extract(epoch from statement_timestamp()-leased.created_at))::float8
 FROM leased JOIN opspilot_control.alerts AS alert ON alert.id = leased.alert_id
 `
 
@@ -242,12 +351,13 @@ func (s *PostgresStore) Claim(ctx context.Context, scope Scope, lease time.Durat
 	// A firing accepted before a resolution still dispatches its historical
 	// incident. Always dispatch the original firing payload, even after a retry.
 	job := Job{Alert: Alert{Status: "firing"}}
+	var age float64
 	var startsAtNS int16
 	var endsAtNS *int16
 	err := s.pool.QueryRow(ctx, claimJobSQL, scope.Source, scope.Service, scope.Environment, lease.Microseconds()).Scan(
 		&job.ID, &job.LeaseToken, &job.Attempt,
 		&job.Scope.Source, &job.Scope.Service, &job.Scope.Environment, &job.Scope.Version, &job.Alert.Fingerprint,
-		&job.Alert.StartsAt, &startsAtNS, &job.Alert.EndsAt, &endsAtNS, &job.Alert.Name, &job.Alert.Severity,
+		&job.Alert.StartsAt, &startsAtNS, &job.Alert.EndsAt, &endsAtNS, &job.Alert.Name, &job.Alert.Severity, &age,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -255,6 +365,7 @@ func (s *PostgresStore) Claim(ctx context.Context, scope Scope, lease time.Durat
 	if err != nil {
 		return nil, err
 	}
+	job.Wait = time.Duration(age * float64(time.Second))
 	job.Alert.StartsAt = job.Alert.StartsAt.UTC().Add(time.Duration(startsAtNS))
 	if job.Alert.EndsAt != nil {
 		endsAt := job.Alert.EndsAt.UTC().Add(time.Duration(*endsAtNS))

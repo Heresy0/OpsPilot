@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type dispatchStore interface {
@@ -84,26 +86,60 @@ func (b bridgeClient) deliver(ctx context.Context, job Job) (reason string, perm
 	}
 }
 
-func dispatchOne(ctx context.Context, store dispatchStore, scope Scope, bridge bridgeClient) (bool, error) {
+func claimNext(ctx context.Context, store dispatchStore, scope Scope, gate dispatchGate) (*Job, time.Duration, error) {
+	if gate != nil {
+		wait, err := gate.permit(ctx, scope)
+		if errors.Is(err, errNoWork) {
+			return nil, 0, nil
+		}
+		if wait > 0 || err != nil {
+			return nil, wait, err
+		}
+	}
 	claimCtx, cancelClaim := context.WithTimeout(ctx, 5*time.Second)
 	job, err := store.Claim(claimCtx, scope, 45*time.Second)
 	cancelClaim()
-	if err != nil || job == nil {
-		return false, err
+	if err != nil {
+		storageErrors.Add(1)
+		return nil, 0, err
 	}
+	return job, 0, nil
+}
+
+func dispatchClaimed(ctx context.Context, store dispatchStore, job *Job, bridge bridgeClient) error {
+	waitLatency.observe(job.Wait)
+	if job.Attempt > 1 {
+		retries.Add(1)
+	}
+	inFlight.Add(1)
+	defer inFlight.Add(-1)
+	start := time.Now()
 	reason, permanent := bridge.deliver(ctx, *job)
+	deliveryLatency.observe(time.Since(start))
 	deliveries.Add(1)
 	if reason != "" {
 		rejected.Add(1)
+		if permanent {
+			permanentFailures.Add(1)
+		}
+		if reason == "BRIDGE_UNAVAILABLE" || reason == "BRIDGE_RECEIPT_INVALID" {
+			missingReceipts.Add(1)
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		// Let the lease expire if shutdown interrupted an in-flight request.
-		return false, err
+		return err
 	}
 	updateCtx, cancelUpdate := context.WithTimeout(ctx, 5*time.Second)
 	defer cancelUpdate()
 	if reason == "" {
-		return true, store.Complete(updateCtx, job.ID, job.LeaseToken)
+		err := store.Complete(updateCtx, job.ID, job.LeaseToken)
+		if err == nil {
+			delivered.Add(1)
+		} else {
+			storageErrors.Add(1)
+		}
+		return err
 	}
 	var retryAt *time.Time
 	if !permanent {
@@ -111,26 +147,50 @@ func dispatchOne(ctx context.Context, store dispatchStore, scope Scope, bridge b
 		retryAt = &next
 	}
 	if err := store.Fail(updateCtx, job.ID, job.LeaseToken, reason, retryAt); err != nil {
-		return false, err
+		storageErrors.Add(1)
+		return err
 	}
 	slog.Warn("incident dispatch deferred or rejected", "job_id", job.ID, "reason", reason, "permanent", permanent)
-	return true, nil
+	return nil
 }
 
 func clampAttempt(attempt int) int {
 	return min(max(attempt, 0), 6)
 }
 
-func dispatchLoop(ctx context.Context, store dispatchStore, scope Scope, bridge bridgeClient) {
+// Log only a stable error class, never the DSN or raw database text.
+func dispatchError(err error) string {
+	var pg *pgconn.PgError
+	switch {
+	case errors.As(err, &pg):
+		return pg.Code
+	case errors.Is(err, context.DeadlineExceeded):
+		return "DEADLINE"
+	case errors.Is(err, ErrLeaseLost):
+		return "LEASE_LOST"
+	case pgconn.Timeout(err):
+		return "TIMEOUT"
+	default:
+		return "STORAGE_UNAVAILABLE"
+	}
+}
+
+func dispatchLoop(ctx context.Context, store dispatchStore, scope Scope, bridge bridgeClient, gate dispatchGate) {
 	for ctx.Err() == nil {
-		didWork, err := dispatchOne(ctx, store, scope, bridge)
-		if err != nil && !errors.Is(err, context.Canceled) {
-			slog.Warn("incident dispatch storage operation failed")
+		job, delay, err := claimNext(ctx, store, scope, gate)
+		if job != nil {
+			err = dispatchClaimed(ctx, store, job, bridge)
 		}
-		if didWork && err == nil {
+		if err != nil && !errors.Is(err, context.Canceled) {
+			slog.Warn("incident dispatch storage operation failed", "code", dispatchError(err))
+		}
+		if job != nil && err == nil {
 			continue
 		}
-		timer := time.NewTimer(time.Second)
+		if delay <= 0 || err != nil {
+			delay = time.Second
+		}
+		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()

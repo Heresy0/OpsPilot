@@ -37,6 +37,7 @@ type Job struct {
 	Alert          Alert
 	Scope          Scope
 	Attempt        int
+	Wait           time.Duration
 }
 
 type intakeStore interface {
@@ -60,17 +61,20 @@ type alertDelivery struct {
 
 func api(cfg config, store intakeStore) http.Handler {
 	mux := http.NewServeMux()
+	var heat *hotspots
 	if cfg.retryToken != "" {
 		mux.HandleFunc("POST /internal/v1/alerts/{id}/retry", bearer(cfg.retryToken, retryHandler(cfg, store)))
 	}
 	if db, ok := store.(*PostgresStore); ok {
+		heat = db.heat
 		mux.HandleFunc("GET /metrics", bearer(cfg.alertReadToken, controlMetrics(db)))
 	}
 	if cfg.alertReadToken != "" {
-		mux.HandleFunc("GET /internal/v1/alerts", bearer(cfg.alertReadToken, listAlerts(cfg.scope, store)))
+		mux.HandleFunc("GET /internal/v1/alerts", bearer(cfg.alertReadToken, listAlerts(cfg, store)))
+		mux.HandleFunc("GET /internal/v1/alert-hotspots", bearer(cfg.alertReadToken, hotspotHandler(cfg.scope, heat)))
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, http.StatusOK, map[string]string{"status": "ok"})
+		reply(w, http.StatusOK, map[string]string{"status": "ok", "hotspots": heat.health()})
 	})
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
@@ -79,9 +83,18 @@ func api(cfg config, store intakeStore) http.Handler {
 			fail(w, http.StatusServiceUnavailable, "STORAGE_UNAVAILABLE")
 			return
 		}
-		reply(w, http.StatusOK, map[string]string{"status": "ready"})
+		reply(w, http.StatusOK, map[string]string{"status": "ready", "hotspots": heat.health()})
 	})
 	mux.HandleFunc("POST /api/v1/webhooks/alertmanager", bearer(cfg.alertToken, func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		receivedBatches.Add(1)
+		committed := false
+		defer func() {
+			intakeLatency.observe(time.Since(start))
+			if !committed {
+				failedBatches.Add(1)
+			}
+		}()
 		var delivery alertDelivery
 		if !decode(w, r, &delivery, 1<<20, false) {
 			return
@@ -91,6 +104,8 @@ func api(cfg config, store intakeStore) http.Handler {
 			return
 		}
 		alerts := make([]Alert, 0, len(delivery.Alerts))
+		observeBatch(len(delivery.Alerts))
+		truncatedEntries.Add(uint64(delivery.TruncatedAlerts))
 		for _, entry := range delivery.Alerts {
 			if !cfg.matchesAlert(entry.Labels) {
 				continue
@@ -116,10 +131,15 @@ func api(cfg config, store intakeStore) http.Handler {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
+		ctx = context.WithValue(ctx, receivedAtKey{}, start)
 		if err := store.SaveAlerts(ctx, cfg.scope, alerts); err != nil {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				intakeTimeouts.Add(1)
+			}
 			fail(w, http.StatusServiceUnavailable, "STORAGE_UNAVAILABLE")
 			return
 		}
+		committed = true
 		accepted.Add(uint64(len(alerts)))
 		ignored.Add(uint64(len(delivery.Alerts) - len(alerts)))
 		reply(w, http.StatusAccepted, map[string]int{

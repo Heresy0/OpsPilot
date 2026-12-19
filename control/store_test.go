@@ -116,6 +116,7 @@ func TestPostgresAlertJobs(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(worker.Close)
+	requireDispatchable(t, ctx, worker, rotatedScope, true)
 	job, err := worker.Claim(ctx, rotatedScope, time.Minute)
 	if err != nil || job == nil {
 		t.Fatalf("claim initial job: %v, %v", job, err)
@@ -138,6 +139,7 @@ func TestPostgresAlertJobs(t *testing.T) {
 	`, job.ID); err != nil {
 		t.Fatal(err)
 	}
+	requireDispatchable(t, ctx, worker, rotatedScope, true)
 	reclaimed, err := worker.Claim(ctx, rotatedScope, time.Minute)
 	if err != nil || reclaimed == nil || reclaimed.ID != job.ID || reclaimed.Attempt != 2 || reclaimed.LeaseToken == job.LeaseToken {
 		t.Fatalf("expired lease must issue another token for the same job: %v, %v", reclaimed, err)
@@ -160,6 +162,7 @@ func TestPostgresAlertJobs(t *testing.T) {
 	`, job.ID); err != nil {
 		t.Fatal(err)
 	}
+	requireDispatchable(t, ctx, store, rotatedScope, true)
 	retry, err := store.Claim(ctx, rotatedScope, time.Minute)
 	if err != nil || retry == nil || retry.ID != job.ID || retry.Attempt != 3 {
 		t.Fatalf("retry job: %v, %v", retry, err)
@@ -242,6 +245,7 @@ func TestPostgresClaimsStayInScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, wanted := range append([]Scope{scope}, foreignScopes...) {
+		requireDispatchable(t, ctx, store, wanted, true)
 		job, err := store.Claim(ctx, wanted, time.Minute)
 		if err != nil || job == nil || job.Scope != wanted {
 			t.Fatalf("claim in scope %+v: %+v, %v", wanted, job, err)
@@ -249,11 +253,20 @@ func TestPostgresClaimsStayInScope(t *testing.T) {
 		if err := store.Complete(ctx, job.ID, job.LeaseToken); err != nil {
 			t.Fatal(err)
 		}
+		requireDispatchable(t, ctx, store, wanted, false)
+	}
+}
+
+func requireDispatchable(t *testing.T, ctx context.Context, store *PostgresStore, scope Scope, want bool) {
+	t.Helper()
+	if ready, err := store.dispatchable(ctx, scope); err != nil || ready != want {
+		t.Fatalf("dispatchable %+v: got %t, %v, want %t", scope, ready, err, want)
 	}
 }
 
 func requireNoPostgresJob(t *testing.T, ctx context.Context, store *PostgresStore, scope Scope) {
 	t.Helper()
+	requireDispatchable(t, ctx, store, scope, false)
 	job, err := store.Claim(ctx, scope, time.Minute)
 	if err != nil || job != nil {
 		t.Fatalf("expected no claimable job: %v, %v", job, err)

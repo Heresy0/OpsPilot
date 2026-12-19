@@ -11,9 +11,11 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
-func run(ctx context.Context, routes []config) error {
+func run(ctx context.Context, routes []config, t tuning, hot hotspotConfig) error {
 	cfg := routes[0]
 	startupCtx, cancelStartup := context.WithTimeout(ctx, 15*time.Second)
 	store, err := openStore(startupCtx, cfg.dsn)
@@ -31,8 +33,26 @@ func run(ctx context.Context, routes []config) error {
 	workerCtx, stopWorker := context.WithCancel(ctx)
 	defer stopWorker()
 	var workers sync.WaitGroup
-	for _, route := range routes {
-		workers.Go(func() { dispatchLoop(workerCtx, store, route.scope, newBridgeClient(route)) })
+	store.batchWrite = t.batch
+	var gate dispatchGate
+	if hot.mode != "off" {
+		backend := redisBackend{client: redis.NewClient(hot.options)}
+		defer backend.client.Close()
+		store.heat = newHotspots(hot, routes, backend, backend, store, time.Now())
+		store.afterCommit = store.heat.record
+		gate = store.heat
+		workers.Go(func() { store.heat.run(workerCtx) })
+	}
+	if t.workers > 0 {
+		pool := newPool(routes, t, store, gate)
+		store.wake = pool.notify
+		for range t.workers {
+			workers.Go(func() { pool.worker(workerCtx) })
+		}
+	} else {
+		for _, route := range routes {
+			workers.Go(func() { dispatchLoop(workerCtx, store, route.scope, newBridgeClient(route), gate) })
+		}
 	}
 	server := &http.Server{
 		Addr: cfg.address, Handler: routedAPI(routes, store),
@@ -60,6 +80,10 @@ func run(ctx context.Context, routes []config) error {
 		}
 	}
 	workers.Wait()
+	if store.heat != nil {
+		// Include requests which committed during graceful HTTP shutdown.
+		store.heat.flush(context.Background(), time.Now())
+	}
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
@@ -72,13 +96,23 @@ func main() {
 		slog.Error("invalid control configuration", "error", err)
 		os.Exit(1)
 	}
+	t, err := parseTuning(os.Getenv)
+	if err != nil {
+		slog.Error("invalid control configuration", "error", err)
+		os.Exit(1)
+	}
+	hot, err := parseHotspots(os.Getenv, cfg)
+	if err != nil {
+		slog.Error("invalid hotspot configuration", "error", err)
+		os.Exit(1)
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--check-config" {
 		slog.Info("configuration validated", "routes", len(cfg))
 		return
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, cfg); err != nil {
+	if err := run(ctx, cfg, t, hot); err != nil {
 		slog.Error("control service stopped", "error", err)
 		os.Exit(1)
 	}

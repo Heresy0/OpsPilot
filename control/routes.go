@@ -195,12 +195,22 @@ func retryHandler(c config, store intakeStore) http.HandlerFunc {
 func controlMetrics(s *PostgresStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var age float64
-		err := s.pool.QueryRow(r.Context(), `SELECT COALESCE(EXTRACT(epoch FROM now()-min(created_at)),0) FROM opspilot_control.incident_jobs WHERE state IN ('pending','running')`).Scan(&age)
+		var depth, failed int64
+		var lockWait int
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		err := s.pool.QueryRow(ctx, `SELECT
+            greatest(0,extract(epoch FROM now()-min(created_at) FILTER(WHERE state!='failed'))),
+            count(*) FILTER(WHERE state!='failed'),count(*) FILTER(WHERE state='failed'),
+            (SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock')
+            FROM opspilot_control.incident_jobs WHERE state IN ('pending','running','failed')`).Scan(&age, &depth, &failed, &lockWait)
 		if err != nil {
 			fail(w, 503, "STORAGE_UNAVAILABLE")
 			return
 		}
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-		fmt.Fprintf(w, "opspilot_alerts_accepted_total %d\nopspilot_alerts_ignored_total %d\nopspilot_dispatch_attempts_total %d\nopspilot_dispatch_failures_total %d\nopspilot_oldest_dispatch_seconds %.3f\n", accepted.Load(), ignored.Load(), deliveries.Load(), rejected.Load(), age)
+		fmt.Fprintf(w, "opspilot_db_waiting_locks %d\n", lockWait)
+		fmt.Fprintf(w, "opspilot_oldest_dispatch_seconds %.3f\nopspilot_dispatch_depth %d\nopspilot_dispatch_failed %d\n", age, depth, failed)
+		renderMetrics(w, s)
 	}
 }

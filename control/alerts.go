@@ -12,9 +12,9 @@ import (
 const alertPageSize = 20
 
 type AlertFilter struct {
-	Status, Dispatch string
-	After            pgtype.UUID
-	Incident         pgtype.UUID
+	Status, Dispatch, Rule string
+	After                  pgtype.UUID
+	Incident               pgtype.UUID
 }
 
 type AlertRecord struct {
@@ -47,6 +47,11 @@ func parseAlertFilter(query url.Values) (AlertFilter, bool) {
 		switch key {
 		case "source", "service", "environment":
 			// These are checked against the configured scope by the handler.
+		case "rule":
+			if !scopeName.MatchString(values[0]) {
+				return filter, false
+			}
+			filter.Rule = values[0]
 		case "status":
 			if values[0] != "firing" && values[0] != "resolved" {
 				return filter, false
@@ -74,7 +79,8 @@ func parseAlertFilter(query url.Values) (AlertFilter, bool) {
 	return filter, true
 }
 
-func listAlerts(scope Scope, store intakeStore) http.HandlerFunc {
+func listAlerts(cfg config, store intakeStore) http.HandlerFunc {
+	scope := cfg.scope
 	return func(w http.ResponseWriter, r *http.Request) {
 		query, err := url.ParseQuery(r.URL.RawQuery)
 		filter, valid := parseAlertFilter(query)
@@ -85,6 +91,10 @@ func listAlerts(scope Scope, store intakeStore) http.HandlerFunc {
 		if query.Get("source") != scope.Source || query.Get("service") != scope.Service ||
 			query.Get("environment") != scope.Environment {
 			fail(w, http.StatusForbidden, "ALERT_SCOPE_DENIED")
+			return
+		}
+		if _, ok := cfg.additionalAlertNames[filter.Rule]; filter.Rule != "" && filter.Rule != cfg.alertName && !ok {
+			fail(w, http.StatusForbidden, "ALERT_RULE_DENIED")
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
@@ -112,13 +122,14 @@ func (s *PostgresStore) ListAlerts(ctx context.Context, scope Scope, filter Aler
 		  AND ($4 = '' OR a.status = $4)
 		  AND ($5 = '' OR COALESCE(j.state, 'none') = $5)
 		  AND ($8::uuid IS NULL OR j.id = $8)
+		  AND ($9='' OR a.name=$9)
 		  AND ($6::uuid IS NULL OR (a.starts_at, a.starts_at_ns, a.id) < (
 		      SELECT starts_at, starts_at_ns, id FROM opspilot_control.alerts
 		      WHERE id = $6 AND source = $1 AND service = $2 AND environment = $3
 		  ))
 		ORDER BY a.starts_at DESC, a.starts_at_ns DESC, a.id DESC
 		LIMIT $7`, scope.Source, scope.Service, scope.Environment,
-		filter.Status, filter.Dispatch, filter.After, alertPageSize+1, filter.Incident)
+		filter.Status, filter.Dispatch, filter.After, alertPageSize+1, filter.Incident, filter.Rule)
 	if err != nil {
 		return AlertPage{}, err
 	}
