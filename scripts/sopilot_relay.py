@@ -10,6 +10,11 @@ import time
 
 import httpx
 
+if __package__:
+    from .opspilot_state import publish_state as save
+else:
+    from opspilot_state import publish_state as save
+
 PROM = 'http://127.0.0.1:19090'
 AM = 'http://127.0.0.1:19093'
 LOKI = 'http://127.0.0.1:13100'
@@ -17,12 +22,6 @@ JOBS = {'tokyo-api', 'tokyo-index-worker', 'tokyo-vector-worker', 'tokyo-alertma
 NETWORKS = (('tokyo-alert-evaluator-prometheus-1', 'enterprise-cloud-lab_default'),
             ('tokyo-alerting-alertmanager-1', 'tokyo-alerting_alerting'))
 FLAGS = getattr(sp, 'CREATE_NO_WINDOW', 0)
-
-
-def save(path, value):
-    new = path.with_suffix('.new')
-    new.write_text(json.dumps(value, indent=2), encoding='utf-8')
-    os.replace(new, path)
 
 
 def timestamp(value):

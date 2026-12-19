@@ -109,16 +109,16 @@ print(int(os.getenv('PORT', '8003')))
     $site = Join-Path $logDirectory 'opspilot-v1'
     if (Test-Path -LiteralPath (Join-Path $site 'enabled') -PathType Leaf) {
         if (-not (Test-Path -LiteralPath (Join-Path $site 'site.json') -PathType Leaf)) {
-            throw 'OpsPilot V1.0 deployment settings are missing.'
+            throw 'OpsPilot deployment settings are missing.'
         }
-        Write-StartupLog 'Starting the V1.0 supervisor on 127.0.0.1:5174 with the local SOPilot relay.'
+        Write-StartupLog 'Starting the installed OpsPilot supervisor on 127.0.0.1:5174 with the local SOPilot relay.'
         $env:PYTHONUTF8 = '1'
         $supervisor = Start-Process -FilePath $python -ArgumentList @('-u', 'scripts/opspilot_site.py', 'up') `
             -WorkingDirectory $root -WindowStyle Hidden -PassThru -Wait `
             -RedirectStandardOutput (Join-Path $site 'supervisor.log') `
             -RedirectStandardError (Join-Path $site 'supervisor.err.log')
-        if ($supervisor.ExitCode -ne 0) { throw 'V1.0 supervisor exited. Check the protected supervisor logs.' }
-        Write-StartupLog 'V1.0 supervisor exited cleanly.'
+        if ($supervisor.ExitCode -ne 0) { throw 'OpsPilot supervisor exited. Check the protected supervisor logs.' }
+        Write-StartupLog 'OpsPilot supervisor exited cleanly.'
         return
     }
     & $docker --context $dockerContext compose -f $composeFile up -d --no-deps --no-recreate --wait --wait-timeout 90 postgres

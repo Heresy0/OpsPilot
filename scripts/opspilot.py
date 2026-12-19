@@ -15,6 +15,12 @@ import httpx
 import psycopg
 
 ROOT = Path(__file__).resolve().parents[1]
+if __package__:
+    from .opspilot_state import publish_state, read_state
+else:
+    sys.path.insert(0, str(ROOT / 'scripts'))
+    from opspilot_state import publish_state, read_state
+
 WEB = ROOT / 'front/agent_front'
 HOME = Path(os.environ.get('OPSPILOT_HOME',ROOT / 'tmp/opspilot-v1')).resolve()
 MANIFEST = HOME/'release.json'
@@ -41,17 +47,14 @@ FLAGS = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 
 def write_state(**fields):
-    tmp = STATE.with_suffix('.new')
-    tmp.write_text(json.dumps(dict(pid=os.getpid(),web=PORT,control=ADDR,
-        heartbeat=time.time(),**fields),indent=2),encoding='utf-8')
-    os.replace(tmp, STATE)
+    publish_state(STATE, dict(pid=os.getpid(), web=PORT, control=ADDR, heartbeat=time.time(), **fields))
 
 
 def state():
     try:
-        data = json.loads(STATE.read_text(encoding='utf-8'))
+        data = read_state(STATE)
         return data if time.time()-data['heartbeat'] < 20 else {}
-    except (OSError,ValueError,KeyError):
+    except (FileNotFoundError,ValueError,KeyError):
         return {}
 
 
@@ -109,6 +112,8 @@ def child(name, command):
     if log.exists() and log.stat().st_size > 2_000_000:
         os.replace(log, log.with_suffix('.previous.log'))
     env = os.environ.copy()
+    if name != 'control':
+        env.pop('OPSPILOT_REDIS_URL', None)
     if name == 'relay':
         keep = {'OPSPILOT_HOME', 'OPSPILOT_ROUTES_FILE', 'OPSPILOT_CONTROL_ADDR',
                 'OPSPILOT_TOKYO_SSH_CONFIG', 'SYSTEMROOT', 'WINDIR', 'PATH', 'TEMP', 'TMP',
@@ -148,6 +153,7 @@ def package(exe):
     target.mkdir(parents=True)
     shutil.copy2(exe,target/'control.exe')
     shutil.copy2(ROOT/'scripts/sopilot_relay.py',target/'sopilot_relay.py')
+    shutil.copy2(ROOT/'scripts/opspilot_state.py',target/'opspilot_state.py')
     shutil.copytree(WEB/'dist',target/'dist')
     shutil.copytree(ROOT/'fixtures/incident',target/'fixtures/incident')
     shutil.copytree(ROOT/'app',target/'app',ignore=shutil.ignore_patterns('__pycache__','*.pyc','data','.env*'))
@@ -166,11 +172,17 @@ def check_config():
     from dotenv import load_dotenv
     from providers.registry import ServiceRegistry
     from providers.operations import bridge_routes
-    from workflow.queueing import load_policies
+    from workflow import queueing
     load_dotenv(ROOT/'.env',override=False)
+    # The launcher stays in the checkout when a release is rolled back. V1.0
+    # validates its own limits at startup and has no per-service queue cap.
+    if hasattr(queueing, 'queue_limits'):
+        queueing.queue_limits(queueing.configured_capacity())
+    elif int(os.getenv('OPSPILOT_SERVICE_MAX_AUTO_PENDING', '0')):
+        raise ValueError('active release does not support OPSPILOT_SERVICE_MAX_AUTO_PENDING')
     registry=ServiceRegistry.from_environment()
     routes=bridge_routes(registry)
-    policies=load_policies(os.getenv('OPSPILOT_AUTOMATION_FILE'),registry)
+    policies=queueing.load_policies(os.getenv('OPSPILOT_AUTOMATION_FILE'),registry)
     auth=json.loads(Path(os.environ['INCIDENT_AUTH_FILE']).read_text(encoding='utf-8'))
     operators={(p['tenant_id'],p['user_id']) for p in auth['principals'] if p.get('role')=='operator'}
     for _,row in routes:
@@ -247,7 +259,7 @@ def supervise():
                         processes[name]=child(name,command)
                     if name == 'relay':
                         try:
-                            relay = json.loads((HOME/'relay.json').read_text(encoding='utf-8'))
+                            relay = read_state(HOME/'relay.json')
                             # Windows venv launchers have a different PID than their interpreter.
                             # Only use heartbeats emitted after the current child was started.
                             if (relay['timestamp'] < relay_started or relay['state'] != 'ready'

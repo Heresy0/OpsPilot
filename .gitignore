@@ -50,6 +50,7 @@ volumes/
 # Personal notes, installation details and local runtime state
 /PROJECT_INTERVIEW_CHEATSHEET.md
 /OpsPilot-V1.0本机部署记录.md
+/OpsPilot-V1.1本机部署记录.md
 /docs/
 /examples/*
 !/examples/mcp-tools.md

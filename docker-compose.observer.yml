@@ -1,0 +1,47 @@
+name: opspilot-observe
+services:
+  redis:
+    image: redis:8.2.10-alpine
+    pull_policy: never
+    container_name: opspilot-sopilot-redis
+    restart: unless-stopped
+    user: redis
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    ports:
+      - "127.0.0.1:16379:6379"
+    command:
+      - redis-server
+      - --aclfile
+      - /run/opspilot/redis.acl
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      - --maxmemory
+      - 128mb
+      - --maxmemory-policy
+      - noeviction
+    tmpfs:
+      - /data:rw,noexec,nosuid,size=4m,mode=1777
+    volumes:
+      - type: bind
+        source: ./tmp/opspilot-v1/redis/redis.acl
+        target: /run/opspilot/redis.acl
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./tmp/opspilot-v1/redis/observer.password
+        target: /run/opspilot/observer.password
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD-SHELL", 'REDISCLI_AUTH="$$(cat /run/opspilot/observer.password)" redis-cli --user opspilot --raw ping | grep -qx PONG']
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
