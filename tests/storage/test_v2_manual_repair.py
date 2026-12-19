@@ -44,6 +44,9 @@ class PostgresManualRepairTests(unittest.TestCase):
     test_configuration_drift_after_approval = controls.V2ManualRepairTests.test_configuration_change_after_approval_prevents_write
     test_other_owner = controls.V2ManualRepairTests.test_other_user_cannot_read_or_execute_plan
     test_unknown_receipt = controls.V2ManualRepairTests.test_unknown_write_receipt_is_not_automatically_repeated
+    test_unknown_baseline = controls.V2ManualRepairTests.test_unknown_or_healthy_baseline_never_writes
+    test_partial_baseline = controls.V2ManualRepairTests.test_one_abnormal_and_one_unknown_check_blocks_repair
+    test_registration_changed_in_flight = controls.V2ManualRepairTests.test_registration_change_during_preflight_blocks_execution
 
     def test_proposal_survives_store_reopen_and_requires_new_explicit_execution(self):
         self.diagnose()

@@ -42,6 +42,7 @@ export const repairLabels: Record<string, string> = {
   executing: '执行与验证中', verified: '恢复验证通过', blocked: '执行前已阻止', manual_required: '需要人工处理',
   expired: '方案已过期', source_changed: '工单或诊断已变化', configuration_changed: '服务配置已变化',
   proposed: '方案已创建', rule_authorized: '规则预授权', execution_claimed: '已领取执行', preflight_passed: '执行预检完成',
+  preflight_blocked: '执行预检已阻止操作',
   action_started: '开始执行动作', action_completed: '动作请求完成', verification: '恢复验证', execution_error: '执行检查异常',
   interrupted: '执行中断，转人工处理',
 }
@@ -69,6 +70,13 @@ export const repairErrors: Record<string, string> = {
   TARGET_ALREADY_APPLIED: '登记配置已经加载，无需再次执行。',
   CONTROL_RECEIPT_INVALID: '操作回执无效，结果不确定，请人工核实，勿重复执行。',
   SYMPTOM_ALREADY_HEALTHY: '当前指标已满足恢复条件，没有执行修复。',
+  SYMPTOM_SAMPLE_MISSING: '没有可用的监控样本，请核对采集状态。',
+  SYMPTOM_SAMPLE_STALE: '监控样本已过期，请等待新样本。',
+  SYMPTOM_SOURCE_STALE: '原始数据不够新，请核实采集时间。',
+  SYMPTOM_NOT_AGGREGATED: '监控查询返回多组结果，请核对指标范围。',
+  SYMPTOM_UNCONFIRMED: '无法确认当前业务异常，请人工核查。',
+  SYMPTOM_RESPONSE_INVALID: '监控结果无法解析，已停止修复。',
+  SYMPTOM_FRESHNESS_INVALID: '无法确认监控数据的采集时间，已停止修复。',
 }
 export function repairEngineBlocked(result: RepairResult | null): boolean {
   return result?.engine_id === 'autonomous_v2'

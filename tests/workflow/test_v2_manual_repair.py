@@ -149,6 +149,60 @@ class V2ManualRepairTests(unittest.TestCase):
         self.assertEqual(self.service.get_incident(self.incident['id'], self.owner)['business_status'],
                          'awaiting_confirmation')
 
+    def test_unknown_or_healthy_baseline_never_writes(self):
+        self.diagnose()
+        stamp = datetime.now(timezone.utc).timestamp()
+        value = {'value': [stamp, '10']}
+        initial = deepcopy(self.state)
+        for index, (samples, age, code) in enumerate([
+            ([], 0, 'SYMPTOM_SAMPLE_MISSING'),
+            ([{'value': [stamp, 'NaN']}], 0, 'SYMPTOM_RESPONSE_INVALID'),
+            ([{'value': [stamp, True]}], 0, 'SYMPTOM_RESPONSE_INVALID'),
+            ([{'value': {str(stamp): 'invalid', '10': 'invalid'}}], 0, 'SYMPTOM_RESPONSE_INVALID'),
+            ([value], False, 'SYMPTOM_FRESHNESS_INVALID'),
+            ([value, value], 0, 'SYMPTOM_NOT_AGGREGATED'),
+            ([{'value': [stamp-3600, '10']}], 0, 'SYMPTOM_SAMPLE_STALE'),
+            ([value], 3600, 'SYMPTOM_SOURCE_STALE'),
+            (None, 0, 'PROVIDER_HTTP_ERROR'),
+            ([{'value': [stamp, '0']}], 0, 'SYMPTOM_ALREADY_HEALTHY'),
+        ]):
+            with self.subTest(code=code):
+                self.writes, self.state = 0, deepcopy(initial)
+                def metrics(request):
+                    if samples is None:
+                        return httpx.Response(503)
+                    result = ([{'value': [stamp, str(age)]}]
+                              if request.url.params['query'] == 'registered_queue_age' else samples)
+                    return httpx.Response(200, json={'status': 'success',
+                        'data': {'resultType': 'vector', 'result': result}})
+                self.service.repairs.symptom_verifier = SymptomVerifier(transport=httpx.MockTransport(metrics))
+                self.payload['request_key'] = f'plan-{index}'
+                plan = self.approve(self.propose())
+                result = self.execute(plan).json()
+                self.assertEqual(self.writes, 0)
+                self.assertEqual(result['status'], 'blocked')
+                self.assertIn(code, [e.get('code') for e in result['events']])
+                self.assertNotIn('action_started', [e['type'] for e in result['events']])
+
+    def test_one_abnormal_and_one_unknown_check_blocks_repair(self):
+        self.binding.observations['metrics']['second'] = {
+            'query': 'missing', 'freshness_query': 'age', 'unit': 'items'}
+        self.binding.repairs['worker']['symptom_checks'].append(
+            {'metric': 'second', 'operator': 'lte', 'threshold': 0})
+        self.service.services = self.registry(self.binding)
+        self.diagnose()
+        plan = self.approve(self.propose())
+        def metrics(request):
+            if request.url.params['query'] == 'missing':
+                return httpx.Response(200, json={'status': 'success',
+                    'data': {'resultType': 'vector', 'result': []}})
+            return self.platform(request)
+        self.service.repairs.symptom_verifier = SymptomVerifier(transport=httpx.MockTransport(metrics))
+        result = self.execute(plan).json()
+        self.assertEqual(self.writes, 0)
+        self.assertEqual(result['status'], 'blocked')
+        self.assertIn('SYMPTOM_SAMPLE_MISSING', [e.get('code') for e in result['events']])
+
     def test_source_assessment_rejects_stale_reviews_and_unverified_or_incomplete_sources(self):
         result = self.diagnose()
         mutations = [lambda r:r.update(status='partial'), lambda r:r.update(review_status='not_performed'),
@@ -220,6 +274,25 @@ class V2ManualRepairTests(unittest.TestCase):
         response = self.execute(plan)
         self.assertEqual(response.json()['detail'], 'REPAIR_CONFIGURATION_CHANGED')
         self.assertEqual(self.writes, 0)
+
+    def test_registration_change_during_preflight_blocks_execution(self):
+        self.diagnose()
+        plan = self.approve(self.propose())
+        changed = deepcopy(self.binding)
+        changed.repairs['worker']['verification_attempts'] = 2
+
+        def metrics(request):
+            result = self.platform(request)
+            if request.url.params['query'] == 'registered_queue_age':
+                self.service.services = self.registry(changed)
+            return result
+
+        self.service.repairs.symptom_verifier = SymptomVerifier(transport=httpx.MockTransport(metrics))
+        result = self.execute(plan).json()
+        self.assertEqual(self.writes, 0)
+        self.assertEqual(result['status'], 'blocked')
+        self.assertIn('REPAIR_CONFIGURATION_CHANGED', [e.get('code') for e in result['events']])
+        self.assertNotIn('action_started', [e['type'] for e in result['events']])
 
     def test_incident_revision_change_invalidates_approved_plan(self):
         self.diagnose()

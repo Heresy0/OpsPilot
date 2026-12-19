@@ -15,7 +15,7 @@ from repairs.executors import DockerExecutor, DockerCLIExecutor, DockerLifecycle
 from repairs.application import ApplicationHTTPExecutor
 from repairs.rule_path import ALERT_MAX_AGE, WORKER_ACTION
 from storage.repairs import guard_active
-from repairs.verification import SymptomVerifier, validate_checks
+from repairs.verification import SymptomVerifier, stale_reason, validate_checks
 
 
 class RepairService:
@@ -406,11 +406,23 @@ class RepairService:
         executor, target, proposal = selected['executor'], selected['target'], plan['proposal']
         deadline = time.monotonic() + 180
         status = 'blocked'
+        baseline = None
         def checkpoint(kind, **fields):
             def save(incident, plans):
                 stored = self._find(plans, pid)
                 if stored['status'] != 'executing':
                     raise IncidentError('REPAIR_STATE_CONFLICT')
+                if kind == 'action_started':
+                    # Preflight may have waited on more than one upstream.
+                    # Recheck authorization at the durable write boundary.
+                    self._valid(incident, stored, principal, rule=rule)
+                    if time.monotonic() >= deadline:
+                        raise ProviderError('REPAIR_TIME_BUDGET_EXCEEDED')
+                    if baseline is not None:
+                        stamp = datetime.now(timezone.utc).timestamp()
+                        for item in baseline['checks']:
+                            if reason := stale_reason(item, stamp):
+                                raise ProviderError(reason)
                 self._event(stored, kind, **fields)
                 return stored
             return self._transaction(iid, principal, save)
@@ -425,10 +437,15 @@ class RepairService:
                     self.active_containers.add(container)
                     owns_container = True
             before = executor.preflight(target, proposal['action'], proposal['parameters'])
-            baseline = self.symptom_verifier.verify(selected['binding'], target, deadline=deadline) if target.get('symptom_checks') else None
-            checkpoint('preflight_passed', observation=before, symptoms=baseline)
-            if baseline is not None and baseline['passed'] is True:
-                raise ProviderError('SYMPTOM_ALREADY_HEALTHY')
+            baseline = (self.symptom_verifier.verify(selected['binding'], target, deadline=deadline)
+                        if target.get('symptom_checks') else None)
+            if (executor.live or target.get('symptom_checks')) and not isinstance(baseline, dict):
+                raise ProviderError('SYMPTOM_UNCONFIRMED')
+            if baseline is not None and (baseline.get('state') != 'abnormal' or baseline.get('passed') is not False):
+                checkpoint('preflight_blocked', observation=before, symptoms=baseline)
+                if baseline.get('state') == 'healthy':
+                    raise ProviderError('SYMPTOM_ALREADY_HEALTHY')
+                raise ProviderError(baseline.get('code') or 'SYMPTOM_UNCONFIRMED')
             if rule is not None:
                 if before.get('status') != 'exited':
                     raise ProviderError('RULE_TARGET_NOT_EXITED')
@@ -436,8 +453,11 @@ class RepairService:
                 if any(check.get('code') for check in checks) or not any(
                         check['metric'] == 'workers_active' and check.get('value') == 0 for check in checks):
                     raise ProviderError('RULE_SYMPTOM_UNCONFIRMED')
-                if datetime.now(timezone.utc) >= datetime.fromisoformat(plan['expires_at']):
-                    raise ProviderError('RULE_AUTHORIZATION_EXPIRED')
+            if time.monotonic() >= deadline:
+                raise ProviderError('REPAIR_TIME_BUDGET_EXCEEDED')
+            if datetime.now(timezone.utc) >= datetime.fromisoformat(plan['expires_at']):
+                raise ProviderError('RULE_AUTHORIZATION_EXPIRED' if rule else 'REPAIR_EXPIRED')
+            checkpoint('preflight_passed', observation=before, symptoms=baseline)
             operation = str(uuid4()) if getattr(executor, 'operation_id_required', False) else None
             if operation:
                 before = {**before, 'operation_id':operation}
@@ -471,7 +491,8 @@ class RepairService:
                     time.sleep(interval)
         except Exception as exc:
             status = 'manual_required' if attempted else 'blocked'
-            checkpoint('execution_error', code=exc.code if isinstance(exc, ProviderError) else 'EXECUTOR_FAILED')
+            code = exc.code if isinstance(exc, (ProviderError, IncidentError)) else 'EXECUTOR_FAILED'
+            checkpoint('execution_error', code=code)
         finally:
             if owns_container:
                 with self.container_lock:
