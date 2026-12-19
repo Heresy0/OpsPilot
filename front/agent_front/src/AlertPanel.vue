@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
+import AlertHeat from './AlertHeat.vue'
 
 type Source = { service: string; environment: string; alerts_enabled?: boolean }
 const dispatchLabels = { none: '无派发任务', pending: '等待派发', running: '派发中', completed: '已建单', failed: '派发失败' }
@@ -19,25 +20,36 @@ const sources = computed(() => props.catalog?.filter(s => s.alerts_enabled) ?? [
 const sourceIndex = ref(0), status = ref(''), dispatch = ref('')
 const source = computed(() => sources.value[sourceIndex.value])
 const page = ref<Page>(), cursors = ref<string[]>([])
-const rule = ref('')
+const rule = ref(''), retrying = ref('')
+const heat = ref<InstanceType<typeof AlertHeat>>()
+const disabled = ref(false), localRule = ref('')
 const groups = computed(() => {
   const counts = new Map<string, number>()
   for (const row of page.value?.items ?? []) counts.set(row.name, (counts.get(row.name) ?? 0) + 1)
   return counts
 })
-const visible = computed(() => page.value?.items.filter(row => !rule.value || row.name === rule.value))
+const visible = computed(() => page.value?.items.filter(row =>
+  !disabled.value || !localRule.value || row.name === localRule.value))
+function revoked() {
+  controller?.abort()
+  page.value = undefined
+  loading.value = false
+  error.value = '请重新确认当前身份和服务登记。'
+}
 const retry = async (id:string) => {
-  if (!source.value) return
+  if (!source.value || retrying.value) return
   const reason = window.prompt('填写重试原因，将记录操作人并沿用原工单 ID。')?.trim()
   if (!reason) return
   const {service,environment} = source.value
   const active = controller
+  retrying.value = id
   try {
     const res = await props.fetcher('/api/v1/alerts/'+id+'/retry?'+new URLSearchParams({service,environment}), {
       method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({reason}), signal:active?.signal})
     if (!res.ok) throw new Error()
     if (active===controller) await load([])
-  } catch { if (active===controller) error.value='重试未确认，请刷新并核对派发状态和重试权限。' }
+  } catch { if (active===controller && !active?.signal.aborted) error.value='重试未确认，请刷新并核对派发状态和重试权限。' }
+  finally { if (retrying.value === id) retrying.value = '' }
 }
 const loading = ref(false), error = ref('')
 const clock = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'medium', hour12: false })
@@ -48,7 +60,7 @@ async function load(history: string[]) {
   controller?.abort()
   const request = controller = new AbortController()
   page.value = undefined
-  rule.value = ''
+  localRule.value = ''
   error.value = ''
   loading.value = !!source.value
   cursors.value = history
@@ -57,6 +69,7 @@ async function load(history: string[]) {
   const params = new URLSearchParams({ service, environment })
   if (status.value) params.set('status', status.value)
   if (dispatch.value) params.set('dispatch', dispatch.value)
+  if (rule.value) params.set('rule', rule.value)
   const after = history.at(-1)
   if (after) params.set('after', after)
   try {
@@ -71,7 +84,10 @@ async function load(history: string[]) {
     if (!request.signal.aborted) loading.value = false
   }
 }
-watch([source, status, dispatch], () => load([]), { immediate: true })
+watch(sources, list => { if (sourceIndex.value >= list.length) sourceIndex.value = 0 })
+watch(source, () => { rule.value = ''; disabled.value = false }, { flush: 'sync' })
+watch(disabled, off => { if (off) rule.value = ''; else localRule.value = '' })
+watch([source, status, dispatch, rule], () => load([]), { immediate: true })
 onUnmounted(() => controller?.abort())
 </script>
 
@@ -98,10 +114,13 @@ onUnmounted(() => controller?.abort())
             <option v-for="(label, key) in dispatchLabels" :key="key" :value="key">{{ label }}</option>
           </select>
         </label>
-        <button class="primary" :disabled="loading" @click="load([])">刷新告警</button>
+        <button class="primary" :disabled="loading" @click="heat?.refresh(); load([])">刷新告警</button>
       </div>
+      <AlertHeat v-if="source" ref="heat" :service="source.service" :environment="source.environment"
+        :fetcher="fetcher" :selected="rule" @select="rule = $event" @disabled="disabled = $event" @revoked="revoked" />
       <div class="paging">
         <span>按触发时间倒序 · {{ clock.resolvedOptions().timeZone }}</span>
+        <button v-if="rule" class="secondary" @click="rule = ''">清除规则 {{ rule }} ×</button>
         <button class="secondary" :disabled="loading || !cursors.length" @click="load(cursors.slice(0, -1))">上一页</button>
         第 {{ cursors.length + 1 }} 页
         <button class="secondary" :disabled="!page?.next" @click="page?.next && load([...cursors, page.next])">下一页</button>
@@ -109,9 +128,10 @@ onUnmounted(() => controller?.abort())
       <p v-if="loading" role="status">正在读取告警…</p>
       <p v-else-if="error" role="alert">{{ error }}</p>
       <p v-else-if="!page?.items.length" role="status">没有符合当前筛选条件的告警。</p>
-      <div v-if="groups.size" class="filters">本页告警组
-        <button class="secondary" :disabled="!rule" @click="rule=''">全部</button>
-        <button v-for="[name,count] in groups" :key="name" class="secondary" :disabled="rule===name" @click="rule=name">{{ name }} · {{ count }}</button>
+      <div v-if="disabled && groups.size" class="filters">本页告警组
+        <button class="secondary" :disabled="!localRule" @click="localRule=''">全部</button>
+        <button v-for="[name,count] in groups" :key="name" class="secondary"
+          :disabled="localRule===name" @click="localRule=name">{{ name }} · {{ count }}</button>
       </div>
       <article v-for="row in visible" :key="row.id">
         <div class="event">
@@ -119,7 +139,9 @@ onUnmounted(() => controller?.abort())
           <span class="badge" :class="row.status">{{ row.status === 'firing' ? '告警中' : '已恢复' }}</span>
           <span>级别 · {{ severityLabels[row.severity] }}</span>
           <span :class="{ failed: row.dispatch === 'failed' }">{{ dispatchLabels[row.dispatch] }}</span>
-          <button v-if="row.dispatch==='failed'" class="secondary" @click="retry(row.id)">重试派发</button>
+          <button v-if="row.dispatch==='failed'" class="secondary" :disabled="!!retrying" @click="retry(row.id)">
+            {{ retrying === row.id ? '正在确认…' : '重试派发' }}
+          </button>
           <button v-if="row.incident_id" class="secondary" :disabled="!canOpen" :title="row.incident_id"
             @click="$emit('open-incident', row.incident_id)">打开工单 ↗</button>
         </div>

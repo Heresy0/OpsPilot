@@ -5,6 +5,11 @@ type Service = {service: string; environment: string; version: string; owner: st
 type Rule = {service: string; environment: string; rule: string; paused: boolean; daily_calls: number; expires_at: string; model_budget: number; tool_budget: number}
 const names = { waiting: '排队中', leased: '准入检查', running: '执行中', completed: '已完成', partial: '有限结果',
   failed: '失败', cancelled: '已取消', skipped: '已跳过', review: '需人工核查' }
+const reasons: Record<string, string> = {
+  SERVICE_AUTO_QUEUE_FULL: '本服务的自动诊断等待队列已满', NOT_AUTHORIZED: '未获得自动诊断授权',
+  AUTHORIZATION_EXPIRED: '自动诊断授权已过期', ALERT_RECOVERED: '告警已恢复', DAILY_BUDGET: '当日预算不足',
+  QUEUE_FULL: '全局等待队列已满', AUTOMATION_PAUSED: '已暂停自动诊断', COOLDOWN: '仍在冷却期',
+}
 type Job = {id: string; incident_id: string; rule: string | null; service: string; environment: string; state: keyof typeof names;
   attempts: number; reason: string | null; cancel_requested: boolean; created_at: string; reserved: number}
 const props = defineProps<{fetcher: (url:string, options?:RequestInit)=>Promise<Response>;canOpen:boolean}>()
@@ -84,7 +89,8 @@ const cancel = (j:Job)=>perform(async()=>{
     <p v-if="!jobs.length">{{enabled?'暂无任务':'队列未启用'}}</p>
     <article v-for="j in jobs" :key="j.id">
       <div><strong>{{j.service}}</strong> · {{j.environment}} · {{j.rule || '手动提交'}} · {{names[j.state]}}
-        <small>{{new Date(j.created_at).toLocaleString()}} · 认领 {{j.attempts}} 次 · 自动预算 {{j.reserved}} 次 {{j.reason || ''}}</small></div>
+        <small>{{new Date(j.created_at).toLocaleString()}} · 认领 {{j.attempts}} 次 · 自动预算 {{j.reserved}} 次
+          <span v-if="j.reason" :title="j.reason"> · {{ reasons[j.reason] || j.reason }}</span></small></div>
       <button class="secondary" :disabled="!canOpen" @click="emit('open-incident',j.incident_id)">打开工单</button>
       <button v-if="['waiting','leased','running'].includes(j.state)" :disabled="busy||j.cancel_requested" class="secondary" @click="cancel(j)">{{j.cancel_requested?'正在取消':'取消任务'}}</button>
     </article>
