@@ -1,0 +1,306 @@
+{
+  "__inputs": [
+    {
+      "name": "DS_PROMETHEUS",
+      "label": "Prometheus",
+      "type": "datasource",
+      "pluginId": "prometheus",
+      "pluginName": "Prometheus"
+    }
+  ],
+  "title": "OpsPilot · 告警与派发",
+  "uid": "opspilot-v11",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": {
+    "from": "now-30m",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "接收吞吐",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(opspilot_alerts_accepted_total[1m]))",
+          "legendFormat": "条目/秒"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(opspilot_intake_requests_total[1m]))",
+          "legendFormat": "请求/秒"
+        },
+        {
+          "refId": "C",
+          "expr": "sum(rate(opspilot_intake_failures_total[1m]))",
+          "legendFormat": "失败请求/秒"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "接收延迟",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95,sum by(le)(rate(opspilot_intake_seconds_bucket[1m])))",
+          "legendFormat": "P95"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.99,sum by(le)(rate(opspilot_intake_seconds_bucket[1m])))",
+          "legendFormat": "P99"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "派发与建单",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(opspilot_dispatch_created_total[1m]))",
+          "legendFormat": "新增任务"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(opspilot_dispatch_completed_total[1m]))",
+          "legendFormat": "完成"
+        },
+        {
+          "refId": "C",
+          "expr": "sum(rate(opspilot_dispatch_failures_total[1m]))",
+          "legendFormat": "失败尝试"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "最早任务等待时间",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(opspilot_oldest_dispatch_seconds)",
+          "legendFormat": "派发"
+        },
+        {
+          "refId": "B",
+          "expr": "max(opspilot_queue_oldest_seconds)",
+          "legendFormat": "诊断"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "队列积压",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(opspilot_dispatch_depth)",
+          "legendFormat": "待派发"
+        },
+        {
+          "refId": "B",
+          "expr": "max(opspilot_dispatch_failed)",
+          "legendFormat": "永久失败"
+        },
+        {
+          "refId": "C",
+          "expr": "max(opspilot_queue_depth)",
+          "legendFormat": "待诊断"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "数据库等待",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(opspilot_db_pool_wait_seconds_total[1m]))",
+          "legendFormat": "Go 连接池累计等待/秒"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(opspilot_queue_lock_seconds_total[1m])) / sum(rate(opspilot_queue_lock_requests_total[1m]))",
+          "legendFormat": "诊断锁平均申请耗时"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Redis 与热点治理",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(opspilot_hotspot_degraded)",
+          "legendFormat": "降级实例"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(opspilot_dispatch_limited_total[1m]))",
+          "legendFormat": "限流次数/秒"
+        },
+        {
+          "refId": "C",
+          "expr": "sum(rate(opspilot_hotspot_dropped_total[1m]))",
+          "legendFormat": "统计丢弃/秒"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "热点摘要读取",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(opspilot_hotspot_queries_total[1m]))",
+          "legendFormat": "查询"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(opspilot_hotspot_reads_total[1m]))",
+          "legendFormat": "回源"
+        }
+      ]
+    }
+  ]
+}

@@ -19,6 +19,11 @@ import httpx
 import psycopg
 import yaml
 
+if __package__:
+    from .opspilot_state import read_state
+else:
+    from opspilot_state import read_state
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT/'scripts'
 sys.path.insert(0,str(ROOT/'app'))
@@ -234,8 +239,10 @@ def run(args, stack, home, report, out):
         def status():
             if proc.poll() is not None:
                 raise RuntimeError('supervisor exited')
-            file=home/'status.json'
-            return json.loads(file.read_text()) if file.exists() else {}
+            try:
+                return read_state(home/'status.json')
+            except FileNotFoundError:
+                return {}
         wait('workbench readiness',lambda:status().get('status')=='ready')
         report['build']=status()['versions']
         step(launcher+['up'],'second-start')
@@ -324,7 +331,9 @@ def run(args, stack, home, report, out):
         report['duplicate_tickets']=sum(len(tickets(n))-1 for n,*_ in SERVICES)
         assert report['duplicate_tickets']==0
         assert len(queue('worker'))==1
-        report['queue_metrics']=client.get(web+'/metrics',headers=headers['worker']).text.splitlines()[-2:]
+        metric_lines = client.get(web+'/metrics',headers=headers['worker']).raise_for_status().text.splitlines()
+        report['queue_metrics'] = [line for line in metric_lines if line.startswith(
+            ('opspilot_queue_', 'opspilot_budget_rejections_total '))]
         save(out/'summary.json',report)
         if not args.live_once:
             print('Checking backup/restore and database reconnect',flush=True)
