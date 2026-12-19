@@ -35,8 +35,9 @@ class Metrics:
         with self.lock:
             if kind == 'repair_stage':
                 action, stage = event.get('action'), event.get('stage')
-                if action in {'restart_service', 'scale_service', 'rollback_release'} and stage in {
-                        'proposed', 'approved', 'rejected', 'execution_claimed', 'preflight_passed', 'action_started',
+                if action in {'restart_service', 'scale_service', 'rollback_release', 'resume_consumer',
+                              'start_service', 'resume_service', 'reload_config', 'refresh_cache'} and stage in {
+                        'proposed', 'approved', 'rejected', 'execution_claimed', 'preflight_passed', 'preflight_blocked', 'action_started',
                         'action_completed', 'verification', 'execution_error', 'verified', 'blocked', 'manual_required'}:
                     self.remediation_stages[(action, stage)] += 1
             if kind == "warning":

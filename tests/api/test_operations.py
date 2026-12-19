@@ -8,6 +8,24 @@ from api.auth import Principal, get_current_principal
 from app_main import create_app
 from workflow.dependencies import get_workflow_service
 from providers.registry import ServiceBinding, ServiceRegistry
+from workflow.queueing import configured_capacity, queue_limits
+
+
+class QueueLimitsTests(unittest.TestCase):
+    @patch.dict('os.environ', clear=True)
+    def test_off_by_default_and_configured_at_preflight(self):
+        self.assertEqual(queue_limits(configured_capacity()), (1, 100, 0))
+        cfg = {'OPSPILOT_MAX_PENDING':'10', 'OPSPILOT_SERVICE_MAX_AUTO_PENDING':'3'}
+        with patch.dict('os.environ', cfg):
+            self.assertEqual(queue_limits(configured_capacity()), (1, 10, 3))
+        for key, value in [('OPSPILOT_SERVICE_MAX_AUTO_PENDING', '-1'),
+                           ('OPSPILOT_SERVICE_MAX_AUTO_PENDING', '11'),
+                           ('OPSPILOT_SERVICE_MAX_AUTO_PENDING', 'x'),
+                           ('OPSPILOT_SERVICE_CONCURRENCY','3'),
+                           ('OPSPILOT_MAX_PENDING','0')]:
+            with self.subTest(key=key, value=value), patch.dict('os.environ', {**cfg,key:value}):
+                with self.assertRaises(ValueError):
+                    queue_limits(configured_capacity())
 
 
 class OperationsAPITests(unittest.TestCase):

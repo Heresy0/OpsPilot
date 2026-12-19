@@ -49,7 +49,8 @@ class WorkflowService:
         self.bridge_routes = bridge_routes(self.services)
         from repairs.service import RepairService
         self.repairs = RepairService(self, repair_executors)
-        capacity = max_concurrency or max(1, min(4, int(os.getenv("INCIDENT_MAX_CONCURRENCY", os.getenv("RESEARCH_MAX_CONCURRENCY", 2)))))
+        from workflow.queueing import configured_capacity
+        capacity = max_concurrency or configured_capacity()
         self._capacity = BoundedSemaphore(capacity)
         self.capacity = capacity
         self.queue = None
@@ -206,7 +207,8 @@ class WorkflowService:
                        and document['service_version'] in r.get('previous_versions', [])
                        for _, r in self.bridge_routes)
         if self.queue and rule and not previous:
-            opts['on_created'] = lambda conn: self.queue.automatic(conn,iid,principal,document,rule)
+            opts['on_created'] = lambda conn, revision: self.queue.automatic(
+                conn, iid, principal, document, rule, inserted_revision=revision)
         return self._store.put_alert_incident(iid, document, delivery_digest, principal,
                                               version_matches=previous or binding['service_version'] == document['service_version'], **opts)
 

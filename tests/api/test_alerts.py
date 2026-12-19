@@ -18,6 +18,9 @@ SOURCE = {'owner': 'oncall', 'source': 'local-receiver',
 SERVICE = {'tenant_id': 'local-team', 'service': 'worker', 'environment': 'staging',
            'version': 'v2', 'users': ['oncall', 'colleague'], 'observations': {'alerts': SOURCE}}
 PATH = '/api/v1/alerts?service=worker&environment=staging'
+HOT = PATH.replace('/alerts?', '/alert-hotspots?')
+ROUTE = dict(tenant_id='local-team', owner='oncall', source=SOURCE['source'], service='worker',
+             environment='staging', version='v2', rules=['WorkerUnavailable', 'Other'])
 
 
 class AlertTests(unittest.TestCase):
@@ -25,7 +28,8 @@ class AlertTests(unittest.TestCase):
         self.owner = Principal('local-team', 'oncall', 'operator')
         self.registry = ServiceRegistry([ServiceBinding(**SERVICE)])
         self.app = create_app()
-        self.app.dependency_overrides[get_workflow_service] = lambda: SimpleNamespace(services=self.registry)
+        self.app.dependency_overrides[get_workflow_service] = lambda: SimpleNamespace(
+            services=self.registry, bridge_routes=(('BRIDGE_TOKEN', ROUTE),))
         self.app.dependency_overrides[get_current_principal] = lambda: self.owner
         self.client = TestClient(self.app)
         self.addCleanup(self.client.close)
@@ -88,3 +92,54 @@ class AlertTests(unittest.TestCase):
         self.assertFalse(errors(SERVICE))
         self.assertIn('ALERT_OWNER_NOT_REGISTERED', errors({**SERVICE, 'users': ['colleague']}))
         self.assertIn('DUPLICATE_ALERT_SCOPE', errors(SERVICE, {**SERVICE, 'tenant_id': 'other'}))
+
+    @patch('api.alerts.request_json')
+    def test_hotspot_role_scope_and_rule_authorization_precede_upstream(self, read):
+        self.assertEqual(self.client.get(HOT+'&source=injected').status_code, 422)
+        self.assertEqual(self.client.get(HOT+'&service=other').status_code, 422)
+        self.assertEqual(self.client.get(PATH+'&rule=unknown').status_code, 403)
+        self.assertEqual(self.client.get(PATH+'&rule=bad%20rule').status_code, 422)
+        for user, code in [(Principal('local-team', 'oncall'), 403),
+                           (Principal('other', 'oncall', 'operator'), 404),
+                           (Principal('local-team', 'colleague', 'operator'), 404)]:
+            self.owner = user
+            self.assertEqual(self.client.get(HOT).status_code, code)
+            self.assertEqual(self.client.get(PATH+'&rule=Other').status_code, code)
+        read.assert_not_called()
+        self.owner = Principal('local-team', 'oncall', 'operator')
+        read.return_value = dict(items=[], next=None)
+        cursor = str(uuid4())
+        response = self.client.get(PATH+'&rule=WorkerUnavailable&after='+cursor)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(read.call_args.kwargs['params'], dict(service='worker', environment='staging',
+                         source=SOURCE['source'], rule='WorkerUnavailable', after=cursor))
+
+    @patch('api.alerts.request_json')
+    def test_hotspot_contract_rejects_foreign_or_inconsistent_results(self, read):
+        total = dict(firing=1000, new_jobs=1, resolved=1)
+        data = dict(service='worker', environment='staging', source=SOURCE['source'], version='v2',
+                    mode='observe', quality='complete', state='STORM', quota='normal', backlog=0,
+                    window_start='2026-12-12T00:00:00Z', window_end='2026-12-12T00:01:00Z',
+                    sampled_at='2026-12-12T00:01:01Z', total=total, rules=[dict(total, rule='WorkerUnavailable')])
+        read.return_value = data
+        result = self.client.get(HOT)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json(), data)
+        self.assertEqual(result.headers['cache-control'], 'no-store')
+        self.assertNotIn('BRIDGE_TOKEN', result.text)
+        read.assert_called_once_with(SOURCE['url'], 'GET', '/internal/v1/alert-hotspots',
+            params=dict(service='worker', environment='staging', source=SOURCE['source']),
+            bearer_env=SOURCE['authorization_env'])
+        for invalid in [dict(source='private'), dict(service='private'), dict(version='private'),
+                        dict(rules=[dict(total,rule='private')]), dict(quality='warming'),
+                        dict(total=dict(total, firing=0)), dict(window_end='2026-12-12T00:01:01Z'),
+                        dict(lease_token='private'), dict(total=dict(total, resolved=True))]:
+            with self.subTest(invalid=invalid):
+                read.return_value = dict(data, **invalid)
+                rejected = self.client.get(HOT)
+                self.assertEqual(rejected.status_code, 502, rejected.text)
+                self.assertNotIn('private', rejected.text)
+        read.return_value = dict(data, quality='degraded', state='UNKNOWN', quota='local')
+        self.assertEqual(self.client.get(HOT).status_code, 200)
+        read.side_effect = ProviderError('NETWORK_ERROR')
+        self.assertEqual(self.client.get(HOT).status_code, 503)

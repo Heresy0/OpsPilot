@@ -30,11 +30,11 @@ class PostgresIncidents:
         with self.pool.connection() as conn:
             if version_matches:
                 inserted = conn.execute('''INSERT INTO incidents(id,tenant_id,user_id,document,alert_delivery_digest)
-                    VALUES (%s,%s,%s,%s,%s) ON CONFLICT(id) DO NOTHING RETURNING id''',
+                    VALUES (%s,%s,%s,%s,%s) ON CONFLICT(id) DO NOTHING RETURNING revision''',
                     (iid, principal.tenant_id, principal.user_id, Jsonb(document), delivery_digest)).fetchone()
                 if inserted:
                     if on_created:
-                        on_created(conn)
+                        on_created(conn, inserted['revision'])
                     return iid
             row = conn.execute('SELECT alert_delivery_digest FROM incidents WHERE id=%s AND tenant_id=%s AND user_id=%s',
                                (iid, principal.tenant_id, principal.user_id)).fetchone()

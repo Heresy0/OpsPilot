@@ -42,14 +42,28 @@ def load_policies(path, registry):
     return policies
 
 
+def configured_capacity():
+    return max(1, min(4, int(os.getenv('INCIDENT_MAX_CONCURRENCY', os.getenv('RESEARCH_MAX_CONCURRENCY', '2')))))
+
+
+def queue_limits(capacity):
+    limit = int(os.getenv('OPSPILOT_SERVICE_CONCURRENCY', '1'))
+    maximum = int(os.getenv('OPSPILOT_MAX_PENDING', '100'))
+    max_auto = int(os.getenv('OPSPILOT_SERVICE_MAX_AUTO_PENDING', '0'))
+    if not 1 <= limit <= capacity:
+        raise ValueError('OPSPILOT_SERVICE_CONCURRENCY exceeds capacity or is not positive')
+    if not 1 <= maximum <= 10000:
+        raise ValueError('OPSPILOT_MAX_PENDING must be 1..10000')
+    if not 0 <= max_auto <= maximum:
+        raise ValueError('OPSPILOT_SERVICE_MAX_AUTO_PENDING must be 0..OPSPILOT_MAX_PENDING')
+    return limit, maximum, max_auto
+
+
 class DiagnosisQueue:
     def __init__(self, service, capacity):
         self.service, self.capacity = service, capacity
         self.pool = service._store.pool
-        self.limit = int(os.getenv('OPSPILOT_SERVICE_CONCURRENCY','1'))
-        self.maximum = int(os.getenv('OPSPILOT_MAX_PENDING','100'))
-        if not 1 <= self.limit <= capacity or not 1 <= self.maximum <= 10000:
-            raise ValueError('invalid diagnosis queue limits')
+        self.limit, self.maximum, self.max_auto_pending = queue_limits(capacity)
         self.policies = load_policies(os.getenv('OPSPILOT_AUTOMATION_FILE'), service.base_services)
         self.stop = Event()
         self.thread = Thread(target=self.loop, daemon=True, name='opspilot-admission')
@@ -58,7 +72,7 @@ class DiagnosisQueue:
         with self.pool.connection() as conn:
             return sql.enqueue(conn,self.service._store,iid,actor,execution,self.maximum)
 
-    def automatic(self, conn, iid, actor, document, rule):
+    def automatic(self, conn, iid, actor, document, rule, *, inserted_revision=None):
         policy = self.policies.get((actor.tenant_id,actor.user_id,document['service'],document['environment'],rule))
         reason = None
         if not policy or document['reported_severity'] not in policy.severities:
@@ -69,8 +83,12 @@ class DiagnosisQueue:
         if policy:
             request = DiagnosisRequest(**request, execution_mode='live', model_budget=policy.model_budget,
                                        tool_budget=policy.tool_budget).model_dump()
-        sql.enqueue(conn,self.service._store,iid,actor,request,self.maximum,
-                    policy.model_dump(mode='json') if policy else None,rule,reason)
+        snapshot = policy.model_dump(mode='json') if policy else None
+        if reason and inserted_revision is not None:
+            sql.record_initial_skip(conn, iid, actor, document, inserted_revision, request, snapshot, rule, reason)
+            return
+        sql.enqueue(conn, self.service._store, iid, actor, request, self.maximum,
+                    snapshot, rule, reason, self.max_auto_pending)
 
     def cancelled(self, rid):
         with self.pool.connection() as conn:
@@ -156,5 +174,15 @@ class DiagnosisQueue:
     def metrics(self):
         with self.pool.connection() as conn:
             r = conn.execute("""SELECT count(*) FILTER (WHERE state IN ('waiting','leased')) AS depth,
-                count(*) FILTER (WHERE reason='DAILY_BUDGET') AS rejected FROM diagnosis_queue""").fetchone()
-        return f"opspilot_queue_depth {r['depth']}\nopspilot_budget_rejections_total {r['rejected']}\n"
+                count(*) FILTER (WHERE reason='DAILY_BUDGET') AS rejected,
+                greatest(extract(epoch FROM now()-min(created_at) FILTER
+                    (WHERE state IN ('waiting','leased'))),0) AS oldest,
+                count(*) FILTER (WHERE reason='SERVICE_AUTO_QUEUE_FULL') AS capped
+                FROM diagnosis_queue""").fetchone()
+        seconds, count = sql.lock_stats()
+        return (f"opspilot_queue_depth {r['depth']}\n"
+                f"opspilot_queue_oldest_seconds {r['oldest']}\n"
+                f"opspilot_queue_lock_seconds_total {seconds:.6f}\n"
+                f"opspilot_queue_lock_requests_total {count}\n"
+                f"opspilot_queue_service_capped_total {r['capped']}\n"
+                f"opspilot_budget_rejections_total {r['rejected']}\n")

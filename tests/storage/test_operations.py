@@ -94,6 +94,52 @@ class OperationsTests(unittest.TestCase):
         self.q.tick()
         self.assertEqual(self.q.list(self.p)[0]['reason'],'REVISION_CHANGED')
 
+    def test_service_auto_cap_includes_leases_but_excludes_manual_and_other_services(self):
+        self.q.max_auto_pending = 1
+        key = next(iter(self.q.policies))
+        self.q.policies[key] = self.policy.model_copy(update={'daily_calls': 80})
+        def submit(_):
+            doc = dict(self.doc, reported_severity='high')
+            iid = self.create(reported_severity='high')
+            with self.store.pool.connection() as conn:
+                self.q.automatic(conn, iid, self.p, doc, 'Down')
+            return iid
+        with ThreadPoolExecutor(4) as pool:
+            list(pool.map(submit, range(4)))
+        jobs = self.q.list(self.p)
+        self.assertEqual(sum(j['state'] == 'waiting' for j in jobs), 1)
+        self.assertEqual(sum(j['reason'] == 'SERVICE_AUTO_QUEUE_FULL' for j in jobs), 3)
+        self.assertEqual(sum(j['reserved'] for j in jobs), 8)
+        self.assertEqual(self.claim()['state'], 'leased')
+        skipped = submit(0)
+        self.assertEqual(next(j['reason'] for j in self.q.list(self.p) if j['incident_id'] == skipped),
+                         'SERVICE_AUTO_QUEUE_FULL')
+        manual = self.q.submit(self.create(), self.p, self.req)
+        self.assertEqual(manual['state'], 'waiting')
+        doc = dict(self.doc, service='other', reported_severity='high')
+        iid = self.create(service='other', reported_severity='high')
+        self.q.policies[(self.p.tenant_id, 'alice', 'other', doc['environment'], 'Down')] = (
+            self.policy.model_copy(update={'service': 'other'}))
+        with self.store.pool.connection() as conn:
+            self.q.automatic(conn, iid, self.p, doc, 'Down')
+        self.assertEqual(next(j['state'] for j in self.q.list(self.p) if j['incident_id'] == iid), 'waiting')
+
+    def test_initial_skip_is_atomic_idempotent_and_does_not_lock_budget(self):
+        iid = str(uuid4())
+        doc = dict(self.doc, reported_severity='high')
+        with patch('storage.queue.lock', side_effect=AssertionError('unnecessary lock')):
+            for _ in range(2):
+                self.svc.put_alert_incident(iid, doc, 'a'*64, self.p, 'Unregistered')
+        rows = self.q.list(self.p)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(tuple(rows[0][k] for k in ('state','reason','reserved','revision')),
+                         ('skipped','NOT_AUTHORIZED',0,1))
+        failed_id = str(uuid4())
+        with patch('storage.queue.record_initial_skip', side_effect=RuntimeError('rollback')):
+            with self.assertRaisesRegex(RuntimeError, 'rollback'):
+                self.svc.put_alert_incident(failed_id, doc, 'b'*64, self.p, 'Unregistered')
+        self.assertIsNone(self.store.get_incident(failed_id, self.p))
+
     def test_admission_cancel_and_replay(self):
         iid=self.create()
         job=self.q.submit(iid,self.p,self.req)
@@ -124,6 +170,24 @@ class OperationsTests(unittest.TestCase):
             self.store.begin_diagnosis(iid,str(uuid4()),claimed['execution'],self.p,dict(queue_claim=claimed))
         self.assertIsNone(self.store.get_incident(iid,self.p)['latest_run_id'])
 
+    def test_clock_regression_does_not_enable_a_zero_cooldown(self):
+        def reserve():
+            iid = self.create(reported_severity='high')
+            with self.store.pool.connection() as conn:
+                self.q.automatic(conn, iid, self.p, dict(self.doc, reported_severity='high'), 'Down')
+            return next(job for job in self.q.list(self.p) if job['incident_id'] == iid)
+
+        first = reserve()
+        self.assertEqual(first['reserved'], 8)
+        with self.store.pool.connection() as conn:
+            conn.execute("""UPDATE diagnosis_queue SET created_at=clock_timestamp()+interval '1 minute'
+                            WHERE id=%s""", (first['id'],))
+        second = reserve()
+        self.assertEqual((second['reason'], second['reserved']), ('DAILY_BUDGET', 0))
+        self.q.policies[next(iter(self.q.policies))] = self.policy.model_copy(update={'cooldown_seconds': 30})
+        third = reserve()
+        self.assertEqual((third['reason'], third['reserved']), ('COOLDOWN', 0))
+
     def test_daily_reservation_recovery_pause_and_expiry(self):
         def automatic(_):
             doc=dict(self.doc,reported_severity='high')
@@ -138,7 +202,7 @@ class OperationsTests(unittest.TestCase):
         items=self.q.list(self.p)
         self.assertEqual(sum(j['reserved'] for j in items),8)
         self.assertEqual(sum(j['reason']=='DAILY_BUDGET' for j in items),2)
-        self.q.cancel(items[0]['id'],self.p)
+        self.q.cancel(next(j['id'] for j in items if j['reserved']),self.p)
         recovered=automatic(1)
         self.assertEqual(lookup(recovered)['reserved'],8)
         with patch('workflow.queueing.request_json',return_value={'items':[dict(name='Down',severity='high',status='resolved')]}):
