@@ -52,16 +52,19 @@ volumes/
 /OpsPilot-V1.0本机部署记录.md
 /OpsPilot-V1.1本机部署记录.md
 # Keep the local docs index and private notes out of Git.
-# Only the published project plans and runbooks belong in these directories.
+# Allow only individual public plans, tasks and runbooks.
 /docs/*
 !/docs/plans/
+!/docs/tasks/
 !/docs/runbooks/
 /docs/plans/*
+/docs/tasks/*
 /docs/runbooks/*
 !/docs/plans/AIOps生产试点实施方案.md
 !/docs/plans/OpsPilot-V1.0开发计划.md
 !/docs/plans/OpsPilot-V1.1开发计划.md
 !/docs/plans/OpsPilot-V1.2开发计划.md
+!/docs/tasks/OpsPilot-V1.2-A.md
 !/docs/runbooks/OpsPilot-V1.0运行手册.md
 !/docs/runbooks/OpsPilot-V1.1运行手册.md
 /examples/*

@@ -10,6 +10,12 @@
 - 通用启动器 `scripts/opspilot.py` 读取环境变量。[Windows 站点](docs/runbooks/OpsPilot-V1.1运行手册.md#8-windows-站点配置)通过 `scripts/opspilot_site.py` 读取本机配置，`v11.local.json` 绑定对应制品。核对运行版本时查看站点状态和 `release.json`，工作区和已部署制品可能不同。
 - V1.1 沿用 `autonomous_v2` 诊断引擎。优先沿用现有 FastAPI、Go、PostgreSQL 和 Vue 3 实现。用户界面、操作提示和项目说明使用中文，接口字段、状态码和命令保留原名。
 
+## 多会话协作
+
+- **主会话**维护 `main`，确定需求、跨模块契约和验收标准，复核提交后统一合并、更新计划。关键决定写入仓库，方便新会话接手。
+- **开发会话**每个任务用独立工作树和 `codex/…` 分支。先核对目录和分支，隔离端口、测试库和运行目录。实现方式自主决定，涉及契约变更时同步主会话。
+- **交付**在任务分支提交，交回分支名、提交号、验证结果和遗留风险。合并、推送和部署由主会话按授权安排。
+
 ## 按改动定位
 
 | 任务 | 主要入口 | 对应测试 |
@@ -59,5 +65,5 @@ npm.cmd --prefix front/agent_front run build
 ## 交付
 
 - `tmp/opspilot-v1/` 存有常驻制品、备份、令牌、Redis 密码与 ACL、同步进度。保留该目录。`.env`、`*.local.json`、本机部署记录、数据库转储、原始日志以及 `output/` 留在本机。文档和看板使用占位符或脱敏汇总。
-- 新增文件先检查 `git status --short -uall` 和 `git check-ignore -v`。版本计划与验收记录放在 `docs/plans/`，部署、演练和回退步骤放在 `docs/runbooks/`。公开文档在 `.gitignore` 中逐项放行，保留其他本机资料的忽略规则。`examples/` 下部分新文件也会被忽略，文档链接应指向能随仓库检出的文件。
+- 新增文件先检查 `git status --short -uall` 和 `git check-ignore -v`。版本计划与验收记录放在 `docs/plans/`，任务书放在 `docs/tasks/`，部署、演练和回退步骤放在 `docs/runbooks/`。公开文档在 `.gitignore` 中逐项放行，保留其他本机资料的忽略规则。`examples/` 下部分新文件也会被忽略，文档链接应指向能随仓库检出的文件。
 - 提交前检查 `git diff --check`、`git diff --cached --check` 和暂存文件清单。说明改动、验证范围、跳过项和运行风险。源码提交、部署切换和远端发布分别记录。
