@@ -1,4 +1,4 @@
-"""Fault injection is confined to disposable resources created by v11_lab."""
+"""Fault injection is confined to disposable resources created by scripts.v11.lab."""
 import asyncio
 from collections import Counter
 from datetime import datetime, timedelta, timezone
@@ -11,8 +11,8 @@ import time
 import aiohttp
 
 from scripts.rehearse_v1 import ROOT, docker, port, save, wait
-from scripts.v11_lab import BASELINE, Bridge, clean_env, stop
-from scripts.v11_replay import alert, expected, relay_replay
+from .lab import BASELINE, Bridge, clean_env, stop
+from .replay import alert, expected, relay_replay
 
 
 def check(condition, reason):

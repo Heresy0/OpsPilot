@@ -3,9 +3,9 @@ import os
 from pathlib import Path
 
 from scripts.rehearse_v1 import save, wait
-from scripts.v11_checks import check, resolved, summary
-from scripts.v11_lab import stop
-from scripts.v11_replay import RULES, alert, expected
+from .checks import check, resolved, summary
+from .lab import stop
+from .replay import RULES, alert, expected
 
 
 def browser_executable():

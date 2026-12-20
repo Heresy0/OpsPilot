@@ -1,6 +1,8 @@
 # 脚本导航
 
-本页按用途索引常用脚本。项目入口见[根 README](../README.md)，架构见[代码导览](../examples/architecture.md)。
+从仓库根目录执行命令。日常操作直接使用本目录的脚本，`v11/` 存放演练内部模块。项目入口见[根 README](../README.md)，架构见[代码导览](../examples/architecture.md)。
+
+[平台启停](#平台运行与隔离验收) · [告警演练](#告警风暴演练) · [前端演示](#诊断与前端演示) · [服务接入](#服务接入与工程核验) · [实验复现](#实验计划运行与机制复现) · [离线统计](#裁决与离线统计)
 
 ## 先运行哪些命令
 
@@ -13,20 +15,31 @@ $env:PYTHONPATH='app;.'
 .\.venv\Scripts\python.exe main.py --fake --case case_001 --output output/v2-demo
 ```
 
-首次安装和普通开发环境见[本地启动说明](../README_LOCAL.md)。8176 的既有真实演示、账本及只读检查命令见[当前 v2 导览](../examples/current-v2.md#只读核验现有演示)。回读已有报告不会重新运行模型。
+首次安装和普通开发环境见[本地启动说明](../README_LOCAL.md)。已部署站点用 `.\.venv\Scripts\python.exe scripts/opspilot_site.py status` 查看状态。历史演示使用的 8176 端口和只读复核步骤见[早期 v2 演示](../examples/current-v2.md#只读核验现有演示)。
 
 ## 平台运行与隔离验收
 
 | 文件 | 用途与执行边界 |
 | --- | --- |
 | [opspilot.py](opspilot.py) | 构建、校验、运行和回退一个独立安装。先检查安装目录和数据库 |
-| [opspilot_site.py](opspilot_site.py) · [sopilot_relay.py](sopilot_relay.py) | 常驻实例管理、[Redis 观察配置](../OpsPilot-V1.1运行手册.md#8-windows-站点配置)与东京告警同步。日常开发只查看常驻状态 |
-| [rehearse_v1.py](rehearse_v1.py) | 双服务、离线诊断、备份和恢复。`--live-once` 会调用付费模型 |
+| [opspilot_site.py](opspilot_site.py) · [start_opspilot_local.ps1](start_opspilot_local.ps1) | Windows 站点配置与登录启动，含 [Redis 观察配置](../docs/runbooks/OpsPilot-V1.1运行手册.md#8-windows-站点配置) |
+| [sopilot_relay.py](sopilot_relay.py) | 管理只读隧道，读取东京告警并向本机接收器同步触发和恢复 |
+| [start_tokyo_prometheus_tunnel.ps1](start_tokyo_prometheus_tunnel.ps1) | 单独转发 Prometheus。常驻同步已管理此端口时不要重复启动 |
 | [opspilot_state.py](opspilot_state.py) | 守护进程和同步程序共享的本机状态读写。Windows 文件占用时短暂重试，随同步程序打包 |
-| [rehearse_v11.py](rehearse_v11.py) | [V1.1 演练入口](../OpsPilot-V1.1运行手册.md)。默认执行本机小样例，按需选择稳态、突发、冷热、降级与准入检查 |
-| [v11_report.py](v11_report.py) | [复核本地归档](../OpsPilot-V1.1运行手册.md#7-离线复核归档)，重新核对种子、请求、实例、提交通知、慢单与延迟，无需重启服务 |
-| [v11_lab.py](v11_lab.py) · [v11_replay.py](v11_replay.py) | 创建临时数据库和回环服务，生成输入、重放离线快照、核对告警与工单 |
-| [v11_checks.py](v11_checks.py) · [v11_ui.py](v11_ui.py) · [v11_dashboard.py](v11_dashboard.py) | 由演练入口调用，分别验证故障处理、浏览器交互和 Grafana 看板 |
+| [rehearse_v1.py](rehearse_v1.py) | 双服务、离线诊断、备份和恢复。`--live-once` 会调用付费模型 |
+
+## 告警风暴演练
+
+- **跑新演练**　[rehearse_v11.py](rehearse_v11.py) 默认运行小样例，其他场景见 [V1.1 运行手册](../docs/runbooks/OpsPilot-V1.1运行手册.md#6-重放整套验收)。
+- **查已有结果**　[v11_report.py](v11_report.py) [离线复核](../docs/runbooks/OpsPilot-V1.1运行手册.md#7-离线复核归档)输入、请求、工单与延迟，无需启动服务。
+
+| 内部模块 | 职责 |
+| --- | --- |
+| [v11/lab.py](v11/lab.py) | 创建临时数据库、回环服务和临时凭据，结束后回收资源 |
+| [v11/replay.py](v11/replay.py) | 生成输入、重放离线快照、核对实例和工单 |
+| [v11/checks.py](v11/checks.py) | 验证失败重试、诊断准入、Redis 降级与版本回退 |
+| [v11/ui.py](v11/ui.py) | 浏览器交互检查 |
+| [v11/dashboard.py](v11/dashboard.py) | 验证 [Grafana 看板](../monitoring/opspilot-v11.json)及监控查询 |
 
 ## 诊断与前端演示
 

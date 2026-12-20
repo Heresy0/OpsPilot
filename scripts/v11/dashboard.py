@@ -8,9 +8,9 @@ from urllib.parse import urlsplit
 import yaml
 
 from scripts.rehearse_v1 import ROOT, save, wait
-from scripts.v11_checks import check
-from scripts.v11_lab import clean_env, start_container
-from scripts.v11_replay import alert, expected
+from .checks import check
+from .lab import clean_env, start_container
+from .replay import alert, expected
 
 
 PROMETHEUS = 'prom/prometheus:v3.14.0'

@@ -1,6 +1,6 @@
 # OpsPilot V1.0 单机运行手册
 
-[开发计划与验收范围](OpsPilot-V1.0开发计划.md) · [服务登记与预检](README_LOCAL.md#服务登记模板与免费预检) · [Windows 常驻实例与 SOPilot 同步](README_LOCAL.md#常驻实例)
+[开发计划与验收范围](../plans/OpsPilot-V1.0开发计划.md) · [服务登记与预检](../../README_LOCAL.md#服务登记模板与免费预检) · [Windows 常驻实例与 SOPilot 同步](../../README_LOCAL.md#常驻实例)
 
 本文用于新建单机实例。若 Windows 主机已通过登录任务接管 5174 和 8091 端口，使用 `scripts/opspilot_site.py status` 检查现有实例，避免重复安装。
 

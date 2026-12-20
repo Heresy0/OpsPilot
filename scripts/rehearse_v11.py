@@ -22,8 +22,8 @@ import aiohttp
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.rehearse_v1 import save, wait
-from scripts.v11_lab import BASELINE, Bridge, Lab, PG_IMAGE, PG_POOL, REDIS_IMAGE, build, resources
-from scripts.v11_replay import batches, expected, occurrence, relay_replay
+from scripts.v11.lab import BASELINE, Bridge, Lab, PG_IMAGE, PG_POOL, REDIS_IMAGE, build, resources
+from scripts.v11.replay import batches, expected, occurrence, relay_replay
 from runtime.version import implementation_version
 
 
@@ -119,7 +119,7 @@ def trial(lab, kind, events, batch, rate, args):
     with lab.database() as conn:
         stop_time = conn.execute('SELECT extract(epoch FROM clock_timestamp())::float8').fetchone()[0]
     if args.mode != 'off' and not mock:
-        from scripts.v11_checks import summary
+        from scripts.v11.checks import summary
         result['hotspots_at_stop'] = {name:summary(lab, name) for name in ('worker','checkout')}
     if failed:
         # A missed response does not prove a rollback. Preserve the first audit
@@ -370,17 +370,17 @@ def main():
                         with ExitStack() as stack:
                             lab = Lab(stack, servers, exe, folder, config)
                             if kind in ('recovery','admission','hotspots','relay'):
-                                from scripts.v11_checks import admission, hotspots, recovery, relay
+                                from scripts.v11.checks import admission, hotspots, recovery, relay
                                 result = {'hotspots':hotspots, 'admission':admission,
                                           'recovery':recovery, 'relay':relay}[kind](lab)
                             elif kind == 'rollback':
-                                from scripts.v11_checks import rollback
+                                from scripts.v11.checks import rollback
                                 result = rollback(lab, baseline)
                             elif kind == 'ui':
-                                from scripts.v11_ui import ui
+                                from scripts.v11.ui import ui
                                 result = ui(lab)
                             elif kind == 'dashboard':
-                                from scripts.v11_dashboard import dashboard
+                                from scripts.v11.dashboard import dashboard
                                 result = dashboard(lab)
                             else:
                                 result = trial(lab, kind, events, batch, rate, args)

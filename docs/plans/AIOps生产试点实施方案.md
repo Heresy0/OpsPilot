@@ -1,6 +1,6 @@
 # OpsPilot 生产试点实施方案
 
-本文保留首批试点的设计与演练记录。当前安装、迁移和回退步骤以 [V1.0 运行手册](OpsPilot-V1.0运行手册.md)为准，后续验收见 [V1.0 开发计划](OpsPilot-V1.0开发计划.md)。
+本文保留首批试点的设计与演练记录。当前安装、迁移和回退步骤以 [V1.0 运行手册](../runbooks/OpsPilot-V1.0运行手册.md)为准，后续验收见 [V1.0 开发计划](OpsPilot-V1.0开发计划.md)。
 
 ## 交付目标
 
@@ -41,7 +41,7 @@ Go 使用标准 HTTP 库、一个常驻进程和 PostgreSQL。按实际用量再
 
 首批已通过本机隔离 PostgreSQL 上的组件测试和 Go 到 Python 的 HTTP 联调。联调覆盖告警重复投递、建单提交后首次响应丢失、后台重试、告警恢复、工单继续保持打开，以及诊断工具读取发布记录。SOPilot 的真实告警与发布来源将在预发演练后进入生产旁路验收。
 
-仓库根目录的 `control/` 是独立 Go 模块，要求 Go 1.25 或以上版本。先按[本地启动说明](README_LOCAL.md)启动 Python 和 PostgreSQL，再另开终端运行 `go -C control run .`。本地开发时 Go 可以在空库中初始化自己的 schema。预发和生产先备份控制库，再用迁移身份按顺序执行 `control/schema.sql` 和 `control/v2.sql`。已有版本 1 的控制库只需执行后者。迁移完成后使用低权限账号运行服务。Go 启动读到当前 schema 版本后会跳过 DDL。通过私网或 TLS 反向代理限制内部接口可达范围。
+仓库根目录的 `control/` 是独立 Go 模块，要求 Go 1.25 或以上版本。先按[本地启动说明](../../README_LOCAL.md)启动 Python 和 PostgreSQL，再另开终端运行 `go -C control run .`。本地开发时 Go 可以在空库中初始化自己的 schema。预发和生产先备份控制库，再用迁移身份按顺序执行 `control/schema.sql` 和 `control/v2.sql`。已有版本 1 的控制库只需执行后者。迁移完成后使用低权限账号运行服务。Go 启动读到当前 schema 版本后会跳过 DDL。通过私网或 TLS 反向代理限制内部接口可达范围。
 
 Go 运行角色需要 `opspilot_control` 的 `USAGE`、版本表的 `SELECT`、`alerts` 和 `incident_jobs` 的 `SELECT, INSERT, UPDATE`、`deployments` 的 `SELECT, INSERT`。V1.0 还需为 `route_owners` 授予 `SELECT, INSERT, UPDATE`，为手动重试的审计表 `retry_audit` 授予 `INSERT`。Python 核心表同样由迁移身份预建，运行角色只访问自己的 schema。启用 PostgreSQL 检查点时，部署前一并预建检查点表。恢复到新数据库后要重新核对库级 `CONNECT`、schema 和表的权限。
 

@@ -11,7 +11,7 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.rehearse_v11 import distribution, summarize, workload
-from scripts.v11_replay import batches, expected, occurrence
+from scripts.v11.replay import batches, expected, occurrence
 
 
 def require(value, reason):

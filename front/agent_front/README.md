@@ -1,27 +1,35 @@
 # OpsPilot 故障工作台
 
-复用 Vue 3、TypeScript、Vite 和现有 IncidentPanel。当前入口仅提供 IT 工单调试，不展示研究或记忆导航。
+工作台使用 Vue 3、TypeScript 和 Vite。[App.vue](src/App.vue) 负责身份、导航和跨页面打开工单。连接真实后端并使用 operator 身份后，可进入告警中心和服务与诊断队列。
+
+## 按页面查代码
+
+| 页面或功能 | 前端入口 | 后端接口 |
+| --- | --- | --- |
+| 告警中心、热点与规则筛选 | [AlertPanel](src/AlertPanel.vue) · [AlertHeat](src/AlertHeat.vue) | [alerts.py](../../app/api/alerts.py) |
+| 工单与诊断历史 | [IncidentPanel](src/IncidentPanel.vue) · [FollowupPanel](src/FollowupPanel.vue) | [incidents.py](../../app/api/incidents.py) |
+| 服务与诊断队列 | [OperationsPanel](src/OperationsPanel.vue) | [operations.py](../../app/api/operations.py) |
+| 实时进度与报告 | [sse.ts](src/sse.ts) · [ReportView](src/ReportView.vue) | [runs.py](../../app/api/runs.py) |
+| 审批与恢复验证 | [RepairPanel](src/RepairPanel.vue) | [repairs.py](../../app/api/repairs.py) |
+| 排障手册 | [RunbookPanel](src/RunbookPanel.vue) | [runbooks.py](../../app/api/runbooks.py) |
 
 ## 离线演示
 
-在前端目录执行 `npm run build:demo`，用浏览器打开仓库 `output/incident-demo.html`。桌面默认展示示例报告，手机从工单列表进入详情。演示可创建和编辑工单、运行免费诊断、查看诊断历史和排障手册。示例数据保存在当前页面内存，重新加载即恢复初始数据。
+在仓库根目录执行 `npm.cmd --prefix front/agent_front run build:demo`，用浏览器打开 `output/incident-demo.html`。桌面默认展示示例报告，手机从工单列表进入详情。演示可创建和编辑工单、运行免费诊断、查看诊断历史和排障手册。示例数据保存在当前页面内存，重新加载即恢复初始数据。
 
 ## 启动
 
-在项目根目录启动后端，再开一个终端启动前端：
+先检查[常驻实例](../../README_LOCAL.md#常驻实例)。常驻站点和开发服务器都使用 `5174`。已有站点时直接访问[工作台](http://127.0.0.1:5174/)，不要再启动开发服务。
+
+在独立开发环境首次安装依赖时，在仓库根目录执行 `npm.cmd --prefix front/agent_front ci`。随后用两个终端分别启动后端和前端。
 
 ```powershell
-cd D:\code\it_incident_agent
 .\.venv\Scripts\python.exe local_run.py backend
 # 另一个终端
 .\.venv\Scripts\python.exe local_run.py frontend
 ```
 
-页面：http://127.0.0.1:5174/。开发服务器仅绑定127.0.0.1，端口被占用时退出，不自动换端口。
-
-开发代理读取根目录的 .env 中 PORT，默认连接8003；当前本机配置为8002。可通过 INCIDENT_API_TARGET 指定地址。配置变化后重启前端。/api、/health、/docs、/openapi.json 由开发服务器代理，模型 Key 和根目录后端配置不传给浏览器。
-
-依赖未安装时在本目录执行 npm ci；已有 node_modules 可直接启动。本轮未安装新依赖。
+[开发服务器配置](vite.config.ts)仅监听 `127.0.0.1:5174`，端口被占用时退出。代理按 `INCIDENT_API_TARGET` 或 `PORT` 连接后端，默认端口为 `8003`。修改配置后重启前端。模型密钥保留在服务端。
 
 ## 使用
 

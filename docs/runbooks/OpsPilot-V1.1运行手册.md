@@ -1,10 +1,10 @@
 # OpsPilot V1.1 运行与验收手册
 
-适用于单团队、一个 Python 调度实例和一个或多个 Go 接收器。基础身份、服务登记、路由、数据目录和双库备份沿用 [V1.0 运行手册](OpsPilot-V1.0运行手册.md)。[开发计划和实测记录](OpsPilot-V1.1开发计划.md)给出目标、负载和已知限制。
+适用于单团队、一个 Python 调度实例和一个或多个 Go 接收器。基础身份、服务登记、路由、数据目录和双库备份沿用 [V1.0 运行手册](OpsPilot-V1.0运行手册.md)。[开发计划和实测记录](../plans/OpsPilot-V1.1开发计划.md)给出目标、负载和已知限制。
 
 ## 1. 先跑一次小规模对账
 
-从仓库根目录使用 Python 3.12、Go 1.26 以上、Node.js 20.19+ 或 22.12+ 和已运行的 Docker。Python 依赖见 [requirements.txt](requirements.txt)，Go 依赖由 [go.mod](control/go.mod) 固定。热点演练使用本地镜像 `postgres:16-alpine` 和 `redis:8.2.10-alpine`。脚本使用 `--pull never`，开始前先用 `docker image inspect` 核对镜像。
+从仓库根目录使用 Python 3.12、Go 1.26 以上、Node.js 20.19+ 或 22.12+ 和已运行的 Docker。Python 依赖见 [requirements.txt](../../requirements.txt)，Go 依赖由 [go.mod](../../control/go.mod) 固定。热点演练使用本地镜像 `postgres:16-alpine` 和 `redis:8.2.10-alpine`。脚本使用 `--pull never`，开始前先用 `docker image inspect` 核对镜像。
 
 ```powershell
 npm.cmd --prefix front/agent_front ci
@@ -52,7 +52,7 @@ $env:OPSPILOT_SERVICE_MAX_AUTO_PENDING = '10'
 .\.venv\Scripts\python.exe scripts/opspilot.py check
 ```
 
-`check` 只检查配置和前置条件。变更开关须重启对应进程。启动前确认 `OPSPILOT_HOME`、两个 DSN、服务文件和端口属于本次实例。若 `tmp/opspilot-v1/enabled` 存在，先看 [常驻实例](README_LOCAL.md#常驻实例) 的状态，保留 5174、8091 和该实例的数据库。
+`check` 只检查配置和前置条件。变更开关须重启对应进程。启动前确认 `OPSPILOT_HOME`、两个 DSN、服务文件和端口属于本次实例。若 `tmp/opspilot-v1/enabled` 存在，先看 [常驻实例](../../README_LOCAL.md#常驻实例) 的状态，保留 5174、8091 和该实例的数据库。
 
 ## 3. 值班员怎样读热点
 
@@ -69,7 +69,7 @@ $env:OPSPILOT_SERVICE_MAX_AUTO_PENDING = '10'
 
 ## 4. 监控与处置
 
-从 Go 和 Python 各自受保护的 `/metrics` 抓取指标。Go 使用路由告警读凭据，Python 使用有权限的工作台凭据。抓取端分别配置凭据文件，按安装打标签。将 [Grafana JSON](monitoring/opspilot-v11.json) 导入已有 Grafana，选择 Prometheus 数据源，再按[工作台监控说明](front/agent_front/README.md#grafana-监控与工单观测图表)设置入口。多实例抓取共享数据库时，库中积压使用 `max`，进程独立的计数增量使用 `sum`。
+从 Go 和 Python 各自受保护的 `/metrics` 抓取指标。Go 使用路由告警读凭据，Python 使用有权限的工作台凭据。抓取端分别配置凭据文件，按安装打标签。将 [Grafana JSON](../../monitoring/opspilot-v11.json) 导入已有 Grafana，选择 Prometheus 数据源，再按[工作台监控说明](../../front/agent_front/README.md#grafana-监控与工单观测图表)设置入口。多实例抓取共享数据库时，库中积压使用 `max`，进程独立的计数增量使用 `sum`。
 
 | 排查问题 | PromQL |
 | --- | --- |
@@ -90,7 +90,7 @@ Redis 时钟向后校正时，令牌桶保留小数余额和上次补充时间�
 
 Windows 上若出现 `status.json` 或 `relay.json` 访问冲突，先检查心跳时间和进程状态。当前代码在读取或原子替换文件被短暂拒绝时累计等待最多 630 ms。若持续拒绝，核对目录权限、文件占用和守护进程日志。不要把读失败当成服务已停，也不要手动删除状态文件或重放告警。
 
-本机隔离测试每秒 20 条的冷服务在默认容量 12 下曾等待超过 2 秒，增大到 80 的三轮实际限流对照中，最长交付间隔约 73 ms。容量 80 只是本机校准点，线上应按接收器数量、下游承载、冷服务最长等待和热点排空时间复测。详见 [S6 实测](OpsPilot-V1.1开发计划.md#s6-冷服务隔离)。
+本机隔离测试每秒 20 条的冷服务在默认容量 12 下曾等待超过 2 秒，增大到 80 的三轮实际限流对照中，最长交付间隔约 73 ms。容量 80 只是本机校准点，线上应按接收器数量、下游承载、冷服务最长等待和热点排空时间复测。详见 [S6 实测](../plans/OpsPilot-V1.1开发计划.md#s6-冷服务隔离)。
 
 派发使用 45 秒租约和原始任务 ID。重启时允许旧租约自然过期。收到永久拒绝后先查原始失败原因和工单，再从工作台填原因重试。工单 ID 冲突、修复回执未知均需人工核实。监控样本缺失、过期、多值、来源不新鲜或仅部分检查可用时，写入前阻断并记下原因。
 
@@ -193,7 +193,7 @@ try {
 
 ## 7. 离线复核归档
 
-保留一轮演练的完整目录，包括 JSON 明细。使用[复核脚本](scripts/v11_report.py)传入目录名中 `opspilot-v11-` 之后的编号。下面直接选取本机最后完成的一个正常负载场景，也可在命令末尾给出多个编号。该命令只读本机归档，不会创建容器、联网或调用模型。
+保留一轮演练的完整目录，包括 JSON 明细。使用[复核脚本](../../scripts/v11_report.py)传入目录名中 `opspilot-v11-` 之后的编号。下面直接选取本机最后完成的一个正常负载场景，也可在命令末尾给出多个编号。该命令只读本机归档，不会创建容器、联网或调用模型。
 
 ```powershell
 $run = Get-ChildItem -LiteralPath output -Directory -Filter 'opspilot-v11-*' |
@@ -217,7 +217,7 @@ if ($run) {
 
 ## 8. Windows 站点配置
 
-适用于已有 [OpsPilot 登录任务与本机站点](README_LOCAL.md#常驻实例) 的主机。`scripts/opspilot_site.py` 会先清理进程继承的 `OPSPILOT_*` 环境变量。它从受限的 `tmp/opspilot-v1/` 目录读取站点设置。第 2 节的通用环境变量示例仅用于独立实例。
+适用于已有 [OpsPilot 登录任务与本机站点](../../README_LOCAL.md#常驻实例) 的主机。`scripts/opspilot_site.py` 会先清理进程继承的 `OPSPILOT_*` 环境变量。它从受限的 `tmp/opspilot-v1/` 目录读取站点设置。第 2 节的通用环境变量示例仅用于独立实例。
 
 ### 首次初始化专用 Redis
 
@@ -231,7 +231,7 @@ docker compose -f docker-compose.observer.yml up -d --pull never --no-recreate -
 
 `init-observer` 在站点下新建 `redis/`，生成独立凭据和 ACL。目录已存在时不会覆盖。容器只使用对应的两个只读文件。凭据、连接串、站点配置和备份均留在受限目录。若文件缺失，先核实备份和当前容器的挂载，避免在运行中替换凭据。
 
-[观察容器](docker-compose.observer.yml) 使用 `127.0.0.1:16379`、`unless-stopped` 重启策略、128 MiB Redis 内存上限和 256 MiB 容器上限。数据目录在内存中，快照和 AOF 均关闭。重启后重新收集时间桶。Redis 不保存工单、告警实例和诊断预算。该账号只能访问统计键和 `sopilot-local` 命名空间下以 `:observe` 结尾的模拟配额键。
+[观察容器](../../docker-compose.observer.yml) 使用 `127.0.0.1:16379`、`unless-stopped` 重启策略、128 MiB Redis 内存上限和 256 MiB 容器上限。数据目录在内存中，快照和 AOF 均关闭。重启后重新收集时间桶。Redis 不保存工单、告警实例和诊断预算。该账号只能访问统计键和 `sopilot-local` 命名空间下以 `:observe` 结尾的模拟配额键。
 
 ### 绑定制品
 

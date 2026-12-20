@@ -19,7 +19,7 @@ import psycopg
 from psycopg import sql
 
 from scripts.rehearse_v1 import ROOT, SCRIPTS, configure, docker, port, save, wait
-from scripts.v11_replay import OWNERS, instant, reconcile
+from .replay import OWNERS, instant, reconcile
 
 PG_IMAGE = 'postgres:16-alpine'
 REDIS_IMAGE = 'redis:8.2.10-alpine'

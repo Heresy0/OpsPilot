@@ -1,13 +1,13 @@
 # OpsPilot 仓库协作指南
 
-本文件适用于仓库根目录及其子目录。先读 [README](README.md) 了解平台流程。基础部署、恢复和真实模型演练见 [V1.0 运行手册](OpsPilot-V1.0运行手册.md)。批写、派发池、Redis、限流与回退见 [V1.1 运行手册](OpsPilot-V1.1运行手册.md)，负载、测量口径和验收结果见 [V1.1 开发计划](OpsPilot-V1.1开发计划.md#6-交付记录)。
+本文件适用于仓库根目录及其子目录。先读 [README](README.md) 了解平台流程。基础部署、恢复和真实模型演练见 [V1.0 运行手册](docs/runbooks/OpsPilot-V1.0运行手册.md)。批写、派发池、Redis、限流与回退见 [V1.1 运行手册](docs/runbooks/OpsPilot-V1.1运行手册.md)，负载、测量口径和验收结果见 [V1.1 开发计划](docs/plans/OpsPilot-V1.1开发计划.md#6-交付记录)。
 
 ## 开始工作
 
 - 先看 `git status -sb`、`git diff` 和 `git diff --cached`。保留用户已有改动，按任务范围选择要提交的文件。
 - 从仓库根目录运行命令。Windows 使用 `.\.venv\Scripts\python.exe`，Linux 使用对应虚拟环境的 `python`。Python 3.12 的依赖见 `requirements.txt`，MCP 另用 `requirements-mcp.txt`。Go 1.26+ 模块在 `control/`，前端锁文件在 `front/agent_front/`。
 - 发现 `tmp/opspilot-v1/enabled` 时，先运行 `.\.venv\Scripts\python.exe scripts/opspilot_site.py status`。常驻站点使用工作台 5174、接收器 8091 和独立服务登记，观察用 Redis 绑定 `127.0.0.1:16379`。日常开发隔离目录、端口、数据库和 Redis。每个工单库只运行一个 Python 调度实例。
-- 通用启动器 `scripts/opspilot.py` 读取环境变量。[Windows 站点](OpsPilot-V1.1运行手册.md#8-windows-站点配置)通过 `scripts/opspilot_site.py` 读取本机配置，`v11.local.json` 绑定对应制品。核对运行版本时查看站点状态和 `release.json`，工作区和已部署制品可能不同。
+- 通用启动器 `scripts/opspilot.py` 读取环境变量。[Windows 站点](docs/runbooks/OpsPilot-V1.1运行手册.md#8-windows-站点配置)通过 `scripts/opspilot_site.py` 读取本机配置，`v11.local.json` 绑定对应制品。核对运行版本时查看站点状态和 `release.json`，工作区和已部署制品可能不同。
 - V1.1 沿用 `autonomous_v2` 诊断引擎。优先沿用现有 FastAPI、Go、PostgreSQL 和 Vue 3 实现。用户界面、操作提示和项目说明使用中文，接口字段、状态码和命令保留原名。
 
 ## 按改动定位
@@ -21,7 +21,7 @@
 | 修复、审批与执行 | `app/repairs/`、`app/api/repairs.py`、`app/api/rule_path.py` | `tests/workflow/test_symptom_verification.py`、`tests/workflow/test_worker_rule_path.py`、`tests/workflow/test_v2_manual_repair.py`、`tests/storage/test_v2_manual_repair.py` |
 | 工作台 | `front/agent_front/src/` 下的 `App.vue`、`IncidentPanel.vue`、`AlertPanel.vue`、`AlertHeat.vue`、`OperationsPanel.vue` | 类型检查、生产构建，涉及交互时验证实际页面 |
 | 常驻启停和东京同步 | `scripts/opspilot.py`、`scripts/opspilot_state.py`、`scripts/opspilot_site.py`、`scripts/sopilot_relay.py`、`docker-compose.observer.yml` | `tests/tools/test_opspilot_site.py`、`tests/tools/test_opspilot_supervisor.py`、`tests/tools/test_sopilot_relay.py` |
-| 隔离演练、重放与对账 | `scripts/rehearse_v1.py`、`scripts/rehearse_v11.py`、`scripts/v11_*.py` | `tests/tools/test_v11_replay.py`、[分场景验收](OpsPilot-V1.1运行手册.md#6-重放整套验收) |
+| 隔离演练、重放与对账 | `scripts/rehearse_v1.py`、`scripts/rehearse_v11.py`、`scripts/v11_report.py`、[演练内部模块](scripts/v11/) | `tests/tools/test_v11_replay.py`、[分场景验收](docs/runbooks/OpsPilot-V1.1运行手册.md#6-重放整套验收) |
 
 ## 变更时保持的行为
 
@@ -52,12 +52,12 @@ npm.cmd --prefix front/agent_front run build
 
 - 新检出时先安装依赖。`npm.cmd --prefix front/agent_front ci` 会重建该项目的 `node_modules`。修改 MCP 时追加 `python -m unittest tests.tools.test_mcp_server -v`。
 - 数据库集成测试涉及建表、并发和清理数据。`INCIDENT_TEST_POSTGRES_DSN`、`INCIDENT_TEST_RUNBOOK_DSN`、`OPSPILOT_CONTROL_TEST_DSN` 仅指向独立的 `*_test` 库。`OPSPILOT_REDIS_TEST_URL` 仅指向一次性 `redis://127.0.0.1:<测试端口>/15`。未提供时部分测试跳过，报告中列清跳过项。CI 在 Linux 上运行 `go -C control test -race ./...`。
-- V1.1 在前端构建完成且本地镜像就绪后，运行 `.\.venv\Scripts\python.exe scripts/rehearse_v11.py --scenario smoke --seed 42 --batch-write --workers 2 --mode observe`。核对 `summary.json` 的 `outcome`、10 张工单和对账差异。限流、断连、回退和页面交互各有独立场景，见[运行手册](OpsPilot-V1.1运行手册.md)。
+- V1.1 在前端构建完成且本地镜像就绪后，运行 `.\.venv\Scripts\python.exe scripts/rehearse_v11.py --scenario smoke --seed 42 --batch-write --workers 2 --mode observe`。核对 `summary.json` 的 `outcome`、10 张工单和对账差异。限流、断连、回退和页面交互各有独立场景，见[运行手册](docs/runbooks/OpsPilot-V1.1运行手册.md)。
 - Docker Desktop 和缓存镜像就绪后，`.\.venv\Scripts\python.exe scripts/rehearse_v1.py --queue-tests` 运行队列专项和双服务演练。`--checks` 增加检查点与 pgvector 等测试。默认使用免费适配器，`--live-once` 会触发真实付费诊断。
 - 修改工作台时检查加载、空数据、异常、权限和重复点击。核对告警、队列与工单使用同一关联 ID。可在隔离演练中使用 `--inspect`，详见运行手册。
 
 ## 交付
 
 - `tmp/opspilot-v1/` 存有常驻制品、备份、令牌、Redis 密码与 ACL、同步进度。保留该目录。`.env`、`*.local.json`、本机部署记录、数据库转储、原始日志以及 `output/` 留在本机。文档和看板使用占位符或脱敏汇总。
-- 新增文件先检查 `git status --short -uall` 和 `git check-ignore -v`。`docs/` 和 `examples/` 下部分新增文件默认被忽略，文档链接应指向能随仓库检出的文件。
+- 新增文件先检查 `git status --short -uall` 和 `git check-ignore -v`。版本计划与验收记录放在 `docs/plans/`，部署、演练和回退步骤放在 `docs/runbooks/`。公开文档在 `.gitignore` 中逐项放行，保留其他本机资料的忽略规则。`examples/` 下部分新文件也会被忽略，文档链接应指向能随仓库检出的文件。
 - 提交前检查 `git diff --check`、`git diff --cached --check` 和暂存文件清单。说明改动、验证范围、跳过项和运行风险。源码提交、部署切换和远端发布分别记录。

@@ -1,10 +1,10 @@
 # OpsPilot V1.1
 
-**面向单团队的 AIOps 故障诊断与受控修复平台。** OpsPilot 接收 Alertmanager 告警并自动建单，在授权范围内查询指标、日志和变更记录。值班员可以沿着报告里的引用检查证据，决定是否补查、审批修复或确认结案。
+**面向单团队的 AIOps 故障诊断与受控修复平台。** OpsPilot 接收 Alertmanager 告警并自动建单。值班员可以发起只读诊断，核对报告引用的指标、日志和变更，再决定是否补查、审批修复或结案。
 
-**V1.1 重点解决告警风暴。** Go 可以批量写入告警，多个服务共享派发池。工作台展示哪些服务在重复告警、产生了多少新任务、还有多少任务等待派发。Python 单独限制每个服务的自动诊断积压，让值班员能分别判断接收、建单和诊断进度。
+**V1.1 聚焦告警风暴。** Go 支持批量写入和跨服务派发，Redis 可选，Python 可限制每个服务的自动诊断积压。工作台分别展示通知量、新增派发和排队情况。
 
-[快速体验](#快速体验) · [工作流程](#工作流程) · [告警风暴演练](#告警风暴演练) · [隔离压测](#v11-隔离压测) · [本地完整运行](#本地完整运行) · [验证与评估](#验证与评估) · [开发协作](AGENTS.md)
+[快速体验](#快速体验) · [目录导览](#目录导览) · [工作流程](#工作流程) · [告警演练](#告警风暴演练) · [压测数据](#v11-隔离压测) · [本地运行](#本地完整运行) · [文档导航](#文档导航)
 
 ## 快速体验
 
@@ -22,15 +22,34 @@ $env:PYTHONUTF8 = '1'
 | 想做什么 | 入口 |
 | --- | --- |
 | 在浏览器浏览工单、报告和手册 | 安装 Node.js 20.19+（20.x）或 22.12+，运行下方两条命令后打开 `output/incident-demo.html` |
-| 验证告警触发、双服务建单、诊断和恢复 | [隔离演练](OpsPilot-V1.0运行手册.md#先跑隔离验证)，需要 Go、Docker Desktop 和本机镜像 |
-| 重放告警风暴、验证 Redis 降级和跨服务派发 | [V1.1 演练与运行手册](OpsPilot-V1.1运行手册.md) · [开发计划与验收记录](OpsPilot-V1.1开发计划.md) |
-| 部署带队列的完整工作台 | [单机运行手册](OpsPilot-V1.0运行手册.md)，需要独立的工单库、控制库和服务登记 |
+| 验证告警触发、双服务建单、诊断和恢复 | [隔离演练](docs/runbooks/OpsPilot-V1.0运行手册.md#先跑隔离验证)，需要 Go、Docker Desktop 和本机镜像 |
+| 重放告警风暴、验证 Redis 降级和跨服务派发 | [V1.1 演练与运行手册](docs/runbooks/OpsPilot-V1.1运行手册.md) · [开发计划与验收记录](docs/plans/OpsPilot-V1.1开发计划.md) |
+| 部署带队列的完整工作台 | [单机运行手册](docs/runbooks/OpsPilot-V1.0运行手册.md)，需要独立的工单库、控制库和服务登记 |
 | 维护已配置的 Windows 常驻实例 | [先检查实例状态](README_LOCAL.md#常驻实例)，避免重复启动后端 |
 
 ```powershell
 npm.cmd --prefix front/agent_front ci
 npm.cmd --prefix front/agent_front run build:demo
 ```
+
+## 目录导览
+
+第一次读代码，可以跟着一条告警走。先看 [Go 如何接收](control/server.go)，再看 [Python 如何建单](app/api/control_bridge.py)，最后看[工作台如何展示工单](front/agent_front/src/IncidentPanel.vue)。诊断从 [LangGraph 节点编排](app/workflow/v2/graph.py)读起。
+
+| 用途 | 目录与入口 |
+| --- | --- |
+| 接收与派发 | [control/](control/README.md) · Go 服务、控制库、Redis 热点统计 |
+| 工单与诊断 | [app/](app/) · FastAPI、队列、Agent、证据和受控修复 |
+| 工作台 | [front/agent_front/](front/agent_front/README.md#按页面查代码) · Vue 页面、报告、SSE 与后端接口 |
+| 启动与运维 | [scripts/](scripts/README.md) · 启停、服务登记、隔离演练与报告复核 |
+| 监控与接入 | [monitoring/](monitoring/) · Grafana 看板　[examples/](examples/README.md) · 配置模板和专题说明 |
+| 回归与评估 | [tests/](tests/) · Python 回归　[fixtures/](fixtures/) · 案例输入　[evals/](evals/README.md) · 评估方法与结果 |
+| 运行与版本 | [docs/runbooks/](docs/runbooks/) · 操作手册　[docs/plans/](docs/plans/) · 计划与验收 |
+| 历史资料 | [archive/](archive/) · 退役源码与实验记录，不参与当前运行 |
+
+根目录保留三个 Python 入口。[main.py](main.py) 运行单次诊断，[local_run.py](local_run.py) 启动分离开发环境，[mcp_server.py](mcp_server.py) 提供只读工具。常驻部署另见[本地完整运行](#本地完整运行)。
+
+Go 测试和源码放在一起，文件名以 `_test.go` 结尾。修改前可查[开发协作指南](AGENTS.md#按改动定位)，了解对应测试。
 
 ## 工作流程
 
@@ -82,7 +101,7 @@ V1.1 沿用 `autonomous_v2` 诊断引擎。单机部署使用一个 Python 后�
 
 ## 告警风暴演练
 
-完成上面的 Python 依赖安装后，准备 Go 1.26+、Node.js、Docker 和[手册列出的本地镜像](OpsPilot-V1.1运行手册.md#1-先跑一次小规模对账)。下面的命令使用随机回环端口、临时数据库和离线模型，不连接业务服务。
+完成上面的 Python 依赖安装后，准备 Go 1.26+、Node.js、Docker 和[手册列出的本地镜像](docs/runbooks/OpsPilot-V1.1运行手册.md#1-先跑一次小规模对账)。下面的命令使用随机回环端口、临时数据库和离线模型，不连接业务服务。
 
 ```powershell
 npm.cmd --prefix front/agent_front ci
@@ -102,7 +121,7 @@ npm.cmd --prefix front/agent_front run build
 | `observe` | 统计热点和预计限流次数，照常派发。已配置的 [Windows 常驻站点](README_LOCAL.md#v11-常驻观察模式)使用此模式。 |
 | `enforce` | 按服务配额延后派发。Redis 异常时使用进程内保守配额，待派发任务仍保存在 PostgreSQL。 |
 
-批写、共享派发池和单服务自动诊断积压上限可独立启用。详见[配置与默认值](OpsPilot-V1.1运行手册.md#2-分步启用)和 [Grafana 看板](monitoring/opspilot-v11.json)。
+批写、共享派发池和单服务自动诊断积压上限可独立启用。详见[配置与默认值](docs/runbooks/OpsPilot-V1.1运行手册.md#2-分步启用)和 [Grafana 看板](monitoring/opspilot-v11.json)。
 
 ## V1.1 隔离压测
 
@@ -114,7 +133,7 @@ npm.cmd --prefix front/agent_front run build
 | 每秒 1,000 条，单条请求，持续 10 秒 | 5.18 ms | 246 张/秒 | 31.05 秒 |
 | 每秒 1,000 条，每批 20 条，持续 10 秒 | 10.45 ms | 255 张/秒 | 29.97 秒 |
 
-以每秒 1,000 条、每批 20 条为例，接收 P95 为 10.45 ms，停止发送后还需约 30 秒才能完成建单。表中数字仅适用于上述隔离场景，不能推算付费诊断吞吐或东京实际流量。详见[完整数据与取舍](OpsPilot-V1.1开发计划.md#6-交付记录)和[复现步骤](OpsPilot-V1.1运行手册.md#6-重放整套验收)。
+以每秒 1,000 条、每批 20 条为例，接收 P95 为 10.45 ms，停止发送后还需约 30 秒才能完成建单。表中数字仅适用于上述隔离场景，不能推算付费诊断吞吐或东京实际流量。详见[完整数据与取舍](docs/plans/OpsPilot-V1.1开发计划.md#6-交付记录)和[复现步骤](docs/runbooks/OpsPilot-V1.1运行手册.md#6-重放整套验收)。
 
 ## 本地完整运行
 
@@ -126,7 +145,7 @@ npm.cmd --prefix front/agent_front run build
 | 已配置的 Windows 实例 | 同源 `5174` | `8091` | [scripts/opspilot_site.py](scripts/opspilot_site.py) 和登录任务 |
 | 前后端分离开发 | Vite `5174`，API 默认 `8003` | 另行配置 | [local_run.py](local_run.py) |
 
-从当前源码构建需要 Python 3.12、Go 1.26+、Node.js 和 PostgreSQL。先准备[运行手册](OpsPilot-V1.0运行手册.md#常驻实例准备)里的数据库、身份、路由和环境变量。Redis 默认关闭。并发、批量写入与热点统计的配置见 [V1.1 运行手册](OpsPilot-V1.1运行手册.md)。新建实例可使用以下命令，`OPSPILOT_HOME` 需指向独立目录。
+从当前源码构建需要 Python 3.12、Go 1.26+、Node.js 和 PostgreSQL。先准备[运行手册](docs/runbooks/OpsPilot-V1.0运行手册.md#常驻实例准备)里的数据库、身份、路由和环境变量。Redis 默认关闭。并发、批量写入与热点统计的配置见 [V1.1 运行手册](docs/runbooks/OpsPilot-V1.1运行手册.md)。新建实例可使用以下命令，`OPSPILOT_HOME` 需指向独立目录。
 
 ```powershell
 $env:OPSPILOT_HOME = Join-Path $PWD 'tmp/opspilot-dev'
@@ -141,18 +160,18 @@ npm.cmd --prefix front/agent_front ci
 ## 验证与评估
 
 - **日常开发**　[AGENTS.md](AGENTS.md) 列出按改动选择的验证命令。[CI](.github/workflows/checks.yml) 覆盖 Go 竞态检测、Python、MCP、前端和隔离 PostgreSQL、Redis 集成测试。
-- **版本验收**　[V1.1 记录](OpsPilot-V1.1开发计划.md#6-交付记录)包含重复投递、跨服务派发、Redis 降级和回退演练。[V1.0 记录](OpsPilot-V1.0开发计划.md)保留双服务演练、重启续派、备份恢复和一次真实模型人工复核。模型审阅通过仍需核对业务证据。
+- **版本验收**　[V1.1 记录](docs/plans/OpsPilot-V1.1开发计划.md#6-交付记录)包含重复投递、跨服务派发、Redis 降级和回退演练。[V1.0 记录](docs/plans/OpsPilot-V1.0开发计划.md)保留双服务演练、重启续派、备份恢复和一次真实模型人工复核。模型审阅通过仍需核对业务证据。
 - **诊断质量**　2026 年 10 月的[冻结配对实验](evals/frozen-version-validation-20261018.json)中，v2 在 22 次运行中未出现最终结构、引用或审阅契约中断。另一次[跨案例评测](evals/rca-cross-case-scorecard-20261018.json)覆盖 8 个合成案例，每例重复 3 次，24 次中有 21 次根因内容被判正确。该结果采用非盲 AI 裁决，不能据此推算生产准确率。详见[评分口径与复现](examples/evaluation-guide.md)。
 
 ## 文档导航
 
 | 主题 | 文档 |
 | --- | --- |
-| 开发与部署 | [Windows 本地启动](README_LOCAL.md) · [V1.0 运行手册](OpsPilot-V1.0运行手册.md) · [生产试点方案](AIOps生产试点实施方案.md) |
-| 告警风暴治理 | [V1.1 开发与验收记录](OpsPilot-V1.1开发计划.md) · [运行手册](OpsPilot-V1.1运行手册.md) · [Grafana 看板](monitoring/opspilot-v11.json) |
+| 部署与恢复 | [Windows 本地启动](README_LOCAL.md) · [基础部署与备份](docs/runbooks/OpsPilot-V1.0运行手册.md) · [热点、限流与回退](docs/runbooks/OpsPilot-V1.1运行手册.md) |
+| 计划与验收 | [生产试点方案](docs/plans/AIOps生产试点实施方案.md) · [V1.0 双服务验收](docs/plans/OpsPilot-V1.0开发计划.md) · [V1.1 告警风暴治理](docs/plans/OpsPilot-V1.1开发计划.md) |
 | 工程结构 | [架构与代码导览](examples/architecture.md) · [脚本导航](scripts/README.md) · [归档说明](archive/legacy/README.md) |
 | 业务接入 | [服务登记模板](examples/services.example.json) · [Grafana 与工单图表](front/agent_front/README.md#grafana-监控与工单观测图表) · [MCP 只读工具](examples/mcp-tools.md) |
 | 诊断与知识 | [补充信息与关联诊断](examples/followup-diagnosis.md) · [手册与 pgvector](examples/runbook-rag.md) · [LangGraph 迁移](examples/langgraph-migration.md) |
 | 结果复核 | [实验设计与复现](evals/rca-cross-case-validation-20261018.json) · [历史演示与验收记录](examples/current-v2.md) |
 
-仓库包含源码、示例和已提交的评估摘要。本机凭据、部署配置、数据库备份及 `output/` 原始报告留在各自运行环境。
+本机的 `tmp/opspilot-v1/` 存放常驻制品、配置和备份，`output/` 存放原始报告，`logs/` 存放日志。这些目录和本机凭据不随仓库分发。

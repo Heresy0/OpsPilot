@@ -6,8 +6,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from scripts.v11_lab import Lab, resources
-from scripts.v11_replay import alert, batches, expected, reconcile, occurrence, relay_replay
+from scripts.v11.lab import Lab, resources
+from scripts.v11.replay import alert, batches, expected, reconcile, occurrence, relay_replay
 from scripts.rehearse_v11 import compare_cold, distribution, summarize
 from scripts.v11_report import timings, verify
 
@@ -37,7 +37,7 @@ class V11ReplayTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '缺少轮次'):
             verify('20261219-181313-abcd')
 
-    @patch('scripts.v11_lab.docker')
+    @patch('scripts.v11.lab.docker')
     def test_profiles_separate_readiness_from_claims_and_discard_query_text(self, docker):
         queries = ('WITH next_job AS (SELECT 1)', 'WITH pending AS (SELECT 1), next_job AS (SELECT 1)',
                    'SELECT EXISTS (SELECT 1 FROM opspilot_control.incident_jobs)', 'SELECT unrelated')
@@ -49,8 +49,8 @@ class V11ReplayTests(unittest.TestCase):
             self.assertEqual(json.loads((out/'slow-plans.json').read_bytes()), [{'number':0},{'number':1}])
             self.assertEqual(json.loads((out/'slow-readiness-plans.json').read_bytes()), [{'number':2}])
 
-    @patch('scripts.v11_lab.start_container')
-    @patch('scripts.v11_lab.docker')
+    @patch('scripts.v11.lab.start_container')
+    @patch('scripts.v11.lab.docker')
     def test_external_context_cannot_start_a_container(self, docker, start):
         for address in ('ssh://example.invalid', 'tcp://192.0.2.8:2376', 'npipe:////server/pipe/other'):
             docker.return_value = address

@@ -1,12 +1,12 @@
 # Windows 本地运行
 
-[返回项目首页](README.md) · [单机部署手册](OpsPilot-V1.0运行手册.md) · [开发协作](AGENTS.md)
+[返回项目首页](README.md) · [单机部署](docs/runbooks/OpsPilot-V1.0运行手册.md) · [V1.1 站点配置](docs/runbooks/OpsPilot-V1.1运行手册.md#8-windows-站点配置) · [开发协作](AGENTS.md)
 
 所有命令均从仓库根目录运行。先确认本机是否已有常驻实例。如果只想看报告，用 [免费离线案例](README.md#快速体验) 即可。
 
 ## 常驻实例
 
-本节用于已经部署过 OpsPilot 的 Windows 主机。V1.1 原地升级沿用 `tmp/opspilot-v1/` 目录和登录任务。新检出的仓库不含站点密钥、登录任务或运行数据。首次搭建完整服务请按[常驻实例准备](OpsPilot-V1.0运行手册.md#常驻实例准备)配置。
+本节用于已经部署过 OpsPilot 的 Windows 主机。V1.1 原地升级沿用 `tmp/opspilot-v1/` 目录和登录任务。新检出的仓库不含站点密钥、登录任务或运行数据。首次搭建完整服务请按[常驻实例准备](docs/runbooks/OpsPilot-V1.0运行手册.md#常驻实例准备)配置。
 
 ```powershell
 Test-Path -LiteralPath 'tmp/opspilot-v1/enabled'
@@ -29,7 +29,7 @@ Get-ScheduledTask -TaskName 'OpsPilot Local Startup' -ErrorAction SilentlyContin
 
 ### V1.1 常驻观察模式
 
-当前安装通过 [Redis 独立容器](docker-compose.observer.yml) 观察热点，绑定 `127.0.0.1:16379`。批写已开启，派发池有 2 个 Worker。工作台只显示预计配额，接收器不按 Redis 结果延后交付。变更开关、重新绑定制品和故障回退见 [Windows 站点配置](OpsPilot-V1.1运行手册.md#8-windows-站点配置)。
+当前安装通过 [Redis 独立容器](docker-compose.observer.yml) 观察热点，绑定 `127.0.0.1:16379`。批写已开启，派发池有 2 个 Worker。工作台只显示预计配额，接收器不按 Redis 结果延后交付。变更开关、重新绑定制品和故障回退见 [Windows 站点配置](docs/runbooks/OpsPilot-V1.1运行手册.md#8-windows-站点配置)。
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/opspilot_site.py check
@@ -164,7 +164,7 @@ $env:PYTHONPATH = "app;."
 
 ## 免费回归
 
-日常验证命令、数据库隔离与 CI 范围见 [AGENTS.md](AGENTS.md#验证)。完整告警接入使用 [V1.0 隔离演练](OpsPilot-V1.0运行手册.md#先跑隔离验证)。
+日常验证命令、数据库隔离与 CI 范围见 [AGENTS.md](AGENTS.md#验证)。完整告警接入使用 [V1.0 隔离演练](docs/runbooks/OpsPilot-V1.0运行手册.md#先跑隔离验证)。
 
 ## 显式真实模型调用
 

@@ -1,11 +1,25 @@
 # 架构与代码导览
 
-这是一个故障辅助诊断项目：从工单出发，在授权范围与预算内查询日志、指标、变更和知识资料，形成带证据引用的有限判断，经过审阅后交付报告及人工核查项。完成诊断不自动表示工单已解决，也不自动取得修复执行资格。
+[项目首页](../README.md) · [Go 控制服务](../control/README.md) · [模型角色](#当前怎样编排) · [开发与测试](../AGENTS.md#按改动定位)
+
+## 从告警读到结案
+
+平台版本为 V1.1，`autonomous_v2` 是诊断引擎的名称。先跟踪一张工单，再按需要深入模型和存储实现。
+
+| 业务问题 | 建议阅读顺序 |
+| --- | --- |
+| 谁把告警交给平台？ | [本机同步](../scripts/sopilot_relay.py) → [Go 路由](../control/routes.go) → [Webhook](../control/server.go)。通用部署也能直接接收 Alertmanager 通知 |
+| 重投为什么不重复建单？ | [控制库](../control/store.go) → [派发器](../control/dispatch.go) → [建单接口](../app/api/control_bridge.py) → [工单持久化](../app/storage/incidents.py)。派发 ID 对应同一个工单 ID |
+| 工单已创建，为什么没有开始诊断？ | [工作流服务](../app/workflow/service.py) → [授权与调度](../app/workflow/queueing.py) → [队列](../app/storage/queue.py)。核对自动授权、排队状态和跳过原因 |
+| 如何核查报告？ | [诊断图](../app/workflow/v2/graph.py) → [证据引用](../app/evidence/) → [报告页面](../front/agent_front/src/ReportView.vue)。区分采集失败、业务故障和根因判断 |
+| 谁能执行修复？ | [修复接口](../app/api/repairs.py) → [审批和执行](../app/repairs/service.py) → [验证](../app/repairs/verification.py)。业务恢复由值班员核实后结案 |
 
 ## 目录职责
 
 | 路径 | 当前职责 |
 | --- | --- |
+| [control/](../control/README.md) | 告警与发布记录、批写、派发、热点和配额 |
+| [monitoring/](../monitoring/) | 告警接收、建单与队列的 Grafana 看板 |
 | [app/api/](../app/api/) | 身份、工单、运行、SSE、手册及修复接口 |
 | [app/workflow/](../app/workflow/) | 运行准入、配置冻结、任务执行与存储衔接 |
 | [app/workflow/v2/](../app/workflow/v2/) | 自主调查、诊断条目、逐项审阅、挑战、返工和发布 |
@@ -16,7 +30,7 @@
 | [app/knowledge/](../app/knowledge/) | 手册导入、切块、向量索引与检索 |
 | [app/agents/models.py](../app/agents/models.py) | 模型客户端及四个角色的构建；角色行为主要位于 v2 模块 |
 | [app/storage/](../app/storage/) | 工单、运行、事件和修复记录的持久化 |
-| [app/repairs/](../app/repairs/) | 独立的人工批准修复流程；当前演示没有连接真实修复执行器 |
+| [app/repairs/](../app/repairs/) | 修复提案、审批、执行前预检、执行器和恢复验证 |
 | [front/agent_front/](../front/agent_front/) | Vue 前端，通过 HTTP／SSE 创建、跟踪和回读运行 |
 | [scripts/](../scripts/README.md) | 诊断、接入、演示、实验与统计入口 |
 | [tests/](../tests/) | 控制逻辑、权限、工具、发布及存储等回归验证 |
@@ -52,9 +66,9 @@ flowchart TD
 | 审阅 `reviewer` | 判断命题的证据支持范围、建议是否适当 | 目标／证据版本绑定、响应校验和发布条件 |
 | 质疑 `challenger` | 按条件核对已支持命题是否遗漏来源限制 | 触发条件、总预算与保守降级 |
 
-四个角色可以使用同一个底层模型；不是四套独立常驻服务，也不是每次运行都会调用全部角色。模型判断不能由引用合法或审阅通过替代为因果事实。
+四个角色可以共用一个底层模型，按流程需要调用。引用合法、审阅通过后，仍需核对实际业务是否受影响。
 
-按运行开启的[检查点恢复](checkpoint-recovery.md)复用同一张七阶段图。PostgreSQL 保存调用准入、阶段快照与响应回执；恢复沿用原预算、证据与审阅版本、最多一轮返工，并原子交付报告。已有响应只重建本地状态，不重复请求；结果未知时保留扣减并停止重发。默认开关关闭，本机 8176 显式开启。
+[检查点恢复](checkpoint-recovery.md)复用同一张七阶段图。PostgreSQL 保存调用准入、阶段快照与响应回执。恢复沿用原预算、证据与审阅版本，最多返工一轮。已有响应只重建本地状态，结果未知时保留扣减并停止重发。[Windows 常驻站点](../scripts/opspilot_site.py)显式启用 PostgreSQL 检查点。
 
 ## 自主取证与 RAG
 
@@ -72,4 +86,4 @@ flowchart TD
 
 [人工修复提案](controlled-repair.md)是报告交付后的独立流程。新报告通过来源与版本准入后，用户才能创建登记动作的人工提案；operator 审批和执行分别确认。模型建议仍只读，检查点不会重放修复写操作。
 
-实际环境、预算及历史指纹见[当前 v2 导览](current-v2.md)，效果和限制见[评估阅读指南](evaluation-guide.md)。
+当前运行方式见 [Windows 站点说明](../README_LOCAL.md#常驻实例)。早期演示的预算和源码指纹见 [v2 演示记录](current-v2.md)，指标口径与限制见[评估阅读指南](evaluation-guide.md)。
