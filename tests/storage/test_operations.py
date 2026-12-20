@@ -45,7 +45,7 @@ class OperationsTests(unittest.TestCase):
 
     def tearDown(self):
         with self.store.pool.connection() as conn:
-            for table in ('incidents','research_runs','service_edits','automation_pauses'):
+            for table in ('event_ticket_links','incidents','research_runs','service_edits','automation_pauses'):
                 conn.execute('DELETE FROM '+table+' WHERE tenant_id=%s',(self.p.tenant_id,))
         self.svc.queue = None
         self.svc.close()
@@ -123,6 +123,28 @@ class OperationsTests(unittest.TestCase):
         with self.store.pool.connection() as conn:
             self.q.automatic(conn, iid, self.p, doc, 'Down')
         self.assertEqual(next(j['state'] for j in self.q.list(self.p) if j['incident_id'] == iid), 'waiting')
+
+    def test_linked_delivery_never_inherits_single_alert_permission(self):
+        self.svc.bridge_routes = (('LOCAL_BRIDGE', dict(tenant_id=self.p.tenant_id, owner='alice', source='test',
+            service=self.doc['service'], environment=self.doc['environment'], rules=['Down'])),)
+        iid = str(uuid4())
+        ref = dict(event_id=str(uuid4()), event_revision=2, ticket_reason='threshold')
+        document = dict(self.doc, reported_severity='high', demo_case_id=None)
+
+        def deliver(_):
+            return self.svc.put_alert_incident(iid, document, 'e'*64, self.p, 'Down', ref)
+
+        with patch('storage.queue.record_initial_skip', side_effect=RuntimeError('rollback')):
+            with self.assertRaisesRegex(RuntimeError, 'rollback'):
+                deliver(0)
+        self.assertIsNone(self.store.event_link(iid, self.p))
+        self.assertIsNone(self.store.get_incident(iid, self.p))
+        with ThreadPoolExecutor(4) as pool:
+            self.assertEqual(list(pool.map(deliver, range(8))), [iid]*8)
+        [job] = self.q.list(self.p)
+        self.assertEqual((job['state'], job['reason'], job['reserved']), ('skipped', 'NOT_AUTHORIZED', 0))
+        self.assertEqual(self.store.event_link(iid, self.p)['event_id'], ref['event_id'])
+        self.assertIsNone(self.claim())
 
     def test_initial_skip_is_atomic_idempotent_and_does_not_lock_budget(self):
         iid = str(uuid4())

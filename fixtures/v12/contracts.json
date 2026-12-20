@@ -327,6 +327,7 @@
       "ticket_requested",
       "ticket_delivered",
       "ticket_failed",
+      "ticket_retried",
       "sealed",
       "misgrouped"
     ]

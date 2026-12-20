@@ -33,6 +33,7 @@ type Deployment struct {
 }
 
 type Job struct {
+	eventReference
 	ID, LeaseToken string
 	Alert          Alert
 	Scope          Scope
@@ -66,6 +67,7 @@ func api(cfg config, store intakeStore) http.Handler {
 		mux.HandleFunc("POST /internal/v1/alerts/{id}/retry", bearer(cfg.retryToken, retryHandler(cfg, store)))
 	}
 	if db, ok := store.(*PostgresStore); ok {
+		eventEndpoints(mux, cfg, db)
 		heat = db.heat
 		mux.HandleFunc("GET /metrics", bearer(cfg.alertReadToken, controlMetrics(db)))
 	}

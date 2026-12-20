@@ -42,16 +42,11 @@ func TestDeliverySamples(t *testing.T) {
 	if err := json.Unmarshal(samples.Legacy.Request, &old); err != nil {
 		t.Fatal(err)
 	}
-	var event struct {
-		bridgeIncident
-		EventID  string `json:"event_id"`
-		Revision int    `json:"event_revision"`
-		Reason   string `json:"ticket_reason"`
-	}
+	var event bridgeIncident
 	if err := json.Unmarshal(samples.Event.Request, &event); err != nil {
 		t.Fatal(err)
 	}
-	if event.EventID == "" || event.Revision != 2 || event.Reason != "threshold" {
+	if event.EventID == "" || event.EventRevision != 2 || event.TicketReason != "threshold" {
 		t.Fatalf("bad event reference: %+v", event)
 	}
 	for _, pair := range []struct {
@@ -64,6 +59,8 @@ func TestDeliverySamples(t *testing.T) {
 			t.Fatalf("unexpected wire fields: %s != %s", raw, pair.sample.Request)
 		}
 	}
+	verifyDelivery(t, Job{ID: samples.Event.IncidentID, Scope: Scope{Service: event.Service, Environment: event.Environment, Version: event.ServiceVersion},
+		eventReference: event.eventReference, Alert: Alert{Name: event.AlertName, Fingerprint: event.Fingerprint, StartsAt: event.StartsAt, Severity: event.Severity}}, samples.Event)
 	verifyDelivery(t, Job{ID: samples.Legacy.IncidentID, Scope: Scope{Service: old.Service, Environment: old.Environment, Version: old.ServiceVersion},
 		Alert: Alert{Name: old.AlertName, Fingerprint: old.Fingerprint, StartsAt: old.StartsAt, Severity: old.Severity}}, samples.Legacy)
 }
@@ -159,10 +156,10 @@ func TestControlMigrations(t *testing.T) {
                         (source,service,environment,version,fingerprint,name,severity,status,starts_at,starts_at_ns)
                         VALUES ('qa-index','indexing','staging','v1',$1,'IndexingWorkerUnavailable','medium',
                             'firing','2026-12-20 10:05:00.123456Z',789) RETURNING id,name,severity)
-                        INSERT INTO opspilot_control.incident_jobs(id,alert_id,trigger_name,trigger_severity,state,attempt,lease_token,lease_expires_at)
+                        INSERT INTO opspilot_control.incident_jobs(id,alert_id,trigger_name,trigger_severity,state,attempt,lease_token,lease_expires_at,available_at)
                         SELECT $2,id,name,severity,$3,CASE WHEN $3='pending' THEN 0 ELSE 1 END,
                             CASE WHEN $3='running' THEN gen_random_uuid() END,
-                            CASE WHEN $3='running' THEN now()-interval '1 minute' END FROM a`, row.Fingerprint, row.ID, row.State)
+                            CASE WHEN $3='running' THEN now()-interval '1 minute' END, now()-interval '1 minute' FROM a`, row.Fingerprint, row.ID, row.State)
 				}
 				// Fail near the end of v3, including after v2 on a v1 database.
 				exec("CREATE TABLE opspilot_control.event_timeline (conflict int)")

@@ -13,7 +13,7 @@ from incidents.support import interrupted_result, now
 
 MIGRATIONS = (
     '001_incidents.sql', '002_repairs.sql', '003_workflow_recovery.sql',
-    '004_alert_delivery.sql', '005_operations.sql', '006_event_links.sql',
+    '004_alert_delivery.sql', '005_operations.sql', '006_event_links.sql', '007_linked_incident_scope.sql',
 )
 
 
@@ -173,6 +173,7 @@ class MemoryRunStore(MemoryIncidents, MemoryRepairs):
         self.lock, self.runs, self.history = RLock(), {}, {}
         self.incidents, self.cases = {}, {}
         self.alert_delivery_digests = {}
+        self.event_links = {}
         self.repair_plans = {}
 
     def create(self, run_id, request, config):

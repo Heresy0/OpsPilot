@@ -1,4 +1,5 @@
 """V1.1 工单、旧回执与 V1.2 关联表。仅在一次性测试库中执行 DDL。"""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -84,7 +85,7 @@ class EventMigrationTests(unittest.TestCase):
         self.db.execute('DROP TABLE event_ticket_links')
         self.open_store().close()
         store = self.open_store()
-        self.assertEqual(self.versions(), [1, 2, 3, 4, 5, 6])
+        self.assertEqual(self.versions(), [1, 2, 3, 4, 5, 6, 7])
         self.assertEqual(self.db.execute('SELECT * FROM incidents ORDER BY id').fetchall(), before)
         self.assertEqual(self.db.execute(indexes).fetchall(), before_indexes)
         for row in INPUTS['legacy']:
@@ -107,10 +108,64 @@ class EventMigrationTests(unittest.TestCase):
         digests = self.db.execute('SELECT id,alert_delivery_digest FROM incidents ORDER BY id').fetchall()
         self.assertEqual(digests, [(r['id'], r['delivery_digest']) for r in INPUTS['legacy']])
 
+    def test_event_retry_concurrency_and_atomic_link(self):
+        first, second = self.open_store(), self.open_store()
+        sample = CONTRACTS['event']
+        iid = sample['incident_id']
+        payload = AlertIncident.model_validate(sample['request'])
+        doc = payload.incident_document()
+        ref = dict(payload.reference(), source=INPUTS['route']['source'])
+
+        def deliver(n, target=iid, callback=None):
+            return (first, second)[n % 2].put_alert_incident(target, doc, payload.delivery_digest(), OWNER,
+                version_matches=True, event=ref, on_created=callback)
+
+        def fail(conn, revision):
+            self.assertEqual(revision, 1)
+            self.assertEqual(conn.execute('SELECT count(*) AS n FROM event_ticket_links').fetchone()['n'], 1)
+            raise RuntimeError('injected')
+
+        with self.assertRaisesRegex(RuntimeError, 'injected'):
+            deliver(0, callback=fail)
+        self.assertIsNone(first.get_incident(iid, OWNER))
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            self.assertEqual(list(pool.map(deliver, range(16))), [iid] * 16)
+        self.assertEqual(first.event_link(iid, OWNER)['event_id'], ref['event_id'])
+        self.assertIsNone(first.event_link(iid, Principal('other', OWNER.user_id)))
+        with self.assertRaisesRegex(IncidentError, 'ALERT_INCIDENT_DELIVERY_CONFLICT'):
+            deliver(0, target=str(uuid4()))
+        self.assertEqual(len(first.list_incidents(OWNER)), 1)
+        for change in (dict(service='other'), dict(service_version='v2'), dict(environment='production')):
+            with self.assertRaisesRegex(IncidentError, 'EVENT_SCOPE_IMMUTABLE'):
+                first.patch_incident(iid, dict(doc, **change), 1, OWNER)
+            with self.assertRaises(psycopg.errors.CheckViolation):
+                self.db.execute('UPDATE incidents SET document=document || %s::jsonb WHERE id=%s', (json.dumps(change), iid))
+        edited = first.patch_incident(iid, dict(doc, title='复核中'), 1, OWNER)
+        self.assertEqual(deliver(1), iid)
+        self.assertEqual(first.get_incident(iid, OWNER), edited)
+        self.assertEqual(first.list_incidents(OWNER), [edited])
+        self.assertEqual(edited['revision'], 2)
+
+    def test_v6_with_scope_drift_refuses_silent_upgrade(self):
+        with patch.object(runs, 'MIGRATIONS', runs.MIGRATIONS[:6]):
+            store = self.open_store()
+            payload = AlertIncident.model_validate(CONTRACTS['event']['request'])
+            iid = store.put_alert_incident(str(uuid4()), payload.incident_document(), payload.delivery_digest(), OWNER,
+                version_matches=True, event=dict(payload.reference(), source=INPUTS['route']['source']))
+            store.close()
+        sql_update = "UPDATE incidents SET document=jsonb_set(document,'{service_version}',to_jsonb(%s::text)) WHERE id=%s"
+        self.db.execute(sql_update, ('drift', iid))
+        with self.assertRaises(psycopg.errors.CheckViolation):
+            self.open_store()
+        self.assertEqual(self.versions(), list(range(1, 7)))
+        self.db.execute(sql_update, (payload.service_version, iid))
+        self.open_store()
+        self.assertEqual(self.versions(), list(range(1, 8)))
+
     def test_empty_restart_constraints_and_future_version(self):
         self.open_store().close()
         store = self.open_store()
-        self.assertEqual(self.versions(), [1, 2, 3, 4, 5, 6])
+        self.assertEqual(self.versions(), [1, 2, 3, 4, 5, 6, 7])
         event = CONTRACTS['event']['request']
         document = legacy_payload(INPUTS['legacy'][0]).incident_document()
         first, second = [store.create_incident(document, OWNER)['id'] for _ in range(2)]
@@ -136,9 +191,9 @@ class EventMigrationTests(unittest.TestCase):
                 link(iid, uuid4())
         link(third, owner=other)
         store.close()
-        self.db.execute('INSERT INTO incident_schema_versions(version) VALUES (7)')
+        self.db.execute('INSERT INTO incident_schema_versions(version) VALUES (8)')
         with self.assertRaisesRegex(RuntimeError, '不支持的工单库版本'):
             self.open_store()
-        self.db.execute('DELETE FROM incident_schema_versions WHERE version IN (5,7)')
+        self.db.execute('DELETE FROM incident_schema_versions WHERE version IN (5,8)')
         with self.assertRaisesRegex(RuntimeError, '不支持的工单库版本'):
             self.open_store()

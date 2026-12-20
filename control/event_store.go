@@ -228,7 +228,9 @@ func (b *eventBatch) ticket(e *eventState, alert, reason string) string {
         SELECT $1,a.id,m.trigger_name,a.severity,m.event_id,$4,$5
         FROM opspilot_control.alerts a JOIN opspilot_control.event_alerts m ON m.alert_id=a.id
         WHERE m.event_id=$2 AND a.id=$3`, job, e.id, alert, e.revision, reason)
-	b.log(e, "ticket_requested", reason, "", job, b.now)
+	if reason != "manual" {
+		b.log(e, "ticket_requested", reason, "", job, b.now)
+	}
 	e.ticketed = true
 	b.jobs++
 	if reason == "expiry" {
@@ -465,7 +467,7 @@ func (s *PostgresStore) sweep(ctx context.Context, scope Scope) (int, error) {
 	if err = tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&b.now); err != nil {
 		return 0, err
 	}
-	rows, err := tx.Query(ctx, `SELECT `+eventColumns+` FROM opspilot_control.events e
+	rows, err := tx.Query(ctx, `SELECT e.id::text FROM opspilot_control.events e
         WHERE source=$1 AND service=$2 AND environment=$3 AND accept_until <= $4
           AND (sealed_at IS NULL OR (active_count>0 AND policy_snapshot->>'ticket_mode'='threshold'
           AND NOT EXISTS(SELECT FROM opspilot_control.incident_jobs j WHERE j.event_id=e.id)))
@@ -473,23 +475,28 @@ func (s *PostgresStore) sweep(ctx context.Context, scope Scope) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	// Read the job after the event lock. A concurrent manual ticket may
+	// have committed between the initial statement snapshot and row locking.
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil || len(ids) == 0 {
+		return 0, err
+	}
+	rows, err = tx.Query(ctx, `SELECT `+eventColumns+` FROM opspilot_control.events e WHERE e.id=ANY($1::uuid[]) ORDER BY e.id`, ids)
+	if err != nil {
+		return 0, err
+	}
 	defer rows.Close()
-	n := 0
 	for rows.Next() {
 		e, err := readEvent(rows)
 		if err != nil {
 			return 0, err
 		}
 		b.expire(e)
-		n++
 	}
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
-	if n == 0 {
-		return 0, nil
-	}
-	return n, b.commit(ctx, s, tx, b.now)
+	return len(ids), b.commit(ctx, s, tx, b.now)
 }
 
 func (s *PostgresStore) sweepEvents(ctx context.Context) {

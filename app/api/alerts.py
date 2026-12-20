@@ -7,6 +7,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Res
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from api.auth import Principal, get_current_principal
+from providers.events import Count, Mode, TicketReason
 from providers.fixtures import ProviderError
 from providers.http import request_json
 from workflow.dependencies import WorkflowService, get_workflow_service
@@ -31,9 +32,19 @@ class AlertRecord(BaseModel):
     attempts: int = Field(strict=True, ge=0)
     last_error: str | None = Field(pattern=r'^BRIDGE_[A-Z_]{1,64}$')
     incident_id: UUID | None
+    event_id: UUID | None = None
+    ticket_reason: TicketReason | None = None
+    ticket_mode: Mode | None = None
+    active_count: Count | None = None
+    min_active_instances: int | None = Field(default=None, strict=True, ge=2, le=100)
 
     @model_validator(mode='after')
     def validate_links(self):
+        if ((self.event_id is None) != (self.ticket_mode is None)
+                or (self.event_id is None) != (self.active_count is None)
+                or (self.ticket_mode == 'threshold') != (self.min_active_instances is not None)
+                or bool(self.ticket_reason) != (bool(self.event_id) and self.dispatch != 'none')):
+            raise ValueError('Inconsistent event link')
         if (self.dispatch == 'completed') != (self.incident_id is not None):
             raise ValueError('Inconsistent dispatch receipt')
         if (self.status == 'resolved') != (self.ends_at is not None):
@@ -139,7 +150,7 @@ def alert_hotspots(request: Request, response: Response, service: str = Query(mi
     return snapshot
 
 
-@router.get('/alerts')
+@router.get('/alerts', response_model_exclude_unset=True)
 def list_alerts(response: Response, service: str = Query(min_length=1, max_length=80),
                 environment: Literal['production', 'staging'] = Query(),
                 status: AlertStatus | None = None, dispatch: DispatchStatus | None = None,

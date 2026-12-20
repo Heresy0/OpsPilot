@@ -72,10 +72,10 @@ class DiagnosisQueue:
         with self.pool.connection() as conn:
             return sql.enqueue(conn,self.service._store,iid,actor,execution,self.maximum)
 
-    def automatic(self, conn, iid, actor, document, rule, *, inserted_revision=None):
+    def automatic(self, conn, iid, actor, document, rule, *, inserted_revision=None, event=False):
         policy = self.policies.get((actor.tenant_id,actor.user_id,document['service'],document['environment'],rule))
         reason = None
-        if not policy or document['reported_severity'] not in policy.severities:
+        if event or not policy or document['reported_severity'] not in policy.severities:
             reason = 'NOT_AUTHORIZED'
         elif policy.expires_at <= datetime.now(timezone.utc):
             reason = 'AUTHORIZATION_EXPIRED'

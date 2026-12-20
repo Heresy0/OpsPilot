@@ -91,7 +91,7 @@ def replay(lab, current):
     for batch in data:
         submit(batch)
     check(lab.drain(75) == {'completed': 10}, '升级后未排空')
-    after, delivered = snapshot(lab, (3, 6))
+    after, delivered = snapshot(lab, (3, 7))
     check([(a, j) for a, j, *_ in before] == [(a, j) for a, j, *_ in after], '实例或派发 ID 改变')
     check(tickets.items() <= delivered.items(), '工单状态、修订、摘要或正文改变')
     check(lab.get('worker', path).raise_for_status().json() == history, '已结工单改变')

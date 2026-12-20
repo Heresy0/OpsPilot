@@ -175,11 +175,20 @@ func retryHandler(c config, store intakeStore) http.HandlerFunc {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 		tag, err := db.pool.Exec(ctx, `WITH retried AS (
-   UPDATE opspilot_control.incident_jobs j SET state='pending',available_at=now(),updated_at=now()
-   FROM opspilot_control.alerts a WHERE a.id=j.alert_id AND a.id::text=$1 AND a.source=$2 AND a.service=$3 AND a.environment=$4 AND j.state='failed'
-   RETURNING j.id,j.last_error,j.attempt)
-   INSERT INTO opspilot_control.retry_audit(job_id,actor,reason,previous_error,attempt)
-   SELECT id,$5,$6,last_error,attempt FROM retried`, r.PathValue("id"), c.scope.Source, c.scope.Service, c.scope.Environment, body.Actor, body.Reason)
+            UPDATE opspilot_control.incident_jobs j SET state='pending',available_at=now(),updated_at=now()
+            FROM opspilot_control.alerts a LEFT JOIN opspilot_control.event_alerts m ON m.alert_id=a.id
+            WHERE a.id::text=$1 AND a.source=$2 AND a.service=$3 AND a.environment=$4 AND j.state='failed'
+              AND (j.event_id=m.event_id OR (m.alert_id IS NULL AND j.alert_id=a.id))
+            RETURNING j.id,j.event_id,j.last_error,j.attempt
+        ), changed AS (
+            UPDATE opspilot_control.events e SET revision=e.revision+1,updated_at=clock_timestamp()
+            FROM retried r WHERE e.id=r.event_id RETURNING e.id,e.revision,e.updated_at,r.id AS job_id
+        ), logged AS (
+            INSERT INTO opspilot_control.event_timeline(event_id,revision,action,job_id,actor,reason,occurred_at,received_at)
+            SELECT id,revision,'ticket_retried',job_id,$5,$6,updated_at,updated_at FROM changed
+        )
+        INSERT INTO opspilot_control.retry_audit(job_id,actor,reason,previous_error,attempt)
+        SELECT id,$5,$6,last_error,attempt FROM retried`, r.PathValue("id"), c.scope.Source, c.scope.Service, c.scope.Environment, body.Actor, body.Reason)
 		if err != nil {
 			fail(w, 503, "STORAGE_UNAVAILABLE")
 			return
@@ -187,6 +196,9 @@ func retryHandler(c config, store intakeStore) http.HandlerFunc {
 		if tag.RowsAffected() != 1 {
 			fail(w, 409, "NOT_FAILED")
 			return
+		}
+		if db.wake != nil {
+			db.wake(c.scope)
 		}
 		reply(w, 202, map[string]bool{"queued": true})
 	}

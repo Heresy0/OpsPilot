@@ -339,7 +339,6 @@ WITH registered AS (
     SELECT job.id, job.available_at AS due
     FROM opspilot_control.incident_jobs AS job
     WHERE job.state = 'pending' AND job.available_at <= statement_timestamp()
-        AND job.event_id IS NULL
         AND (SELECT present FROM registered)
         AND (SELECT (source,service,environment)=($1,$2,$3) FROM opspilot_control.alerts WHERE id=job.alert_id)
     ORDER BY job.available_at, job.id
@@ -348,7 +347,6 @@ WITH registered AS (
     SELECT job.id, job.lease_expires_at AS due
     FROM opspilot_control.incident_jobs AS job
     WHERE job.state = 'running' AND job.lease_expires_at <= statement_timestamp()
-        AND job.event_id IS NULL
         AND (SELECT present FROM registered)
         AND (SELECT (source,service,environment)=($1,$2,$3) FROM opspilot_control.alerts WHERE id=job.alert_id)
     ORDER BY job.lease_expires_at, job.id
@@ -368,6 +366,7 @@ SELECT leased.id::text, leased.lease_token::text, leased.attempt,
        alert.source, alert.service, alert.environment, alert.version, alert.fingerprint,
        alert.starts_at, alert.starts_at_ns, leased.trigger_ends_at, leased.trigger_ends_at_ns,
        leased.trigger_name, leased.trigger_severity,
+       coalesce(leased.event_id::text,''),coalesce(leased.event_revision,0),coalesce(leased.ticket_reason,''),
        greatest(0, extract(epoch from statement_timestamp()-leased.created_at))::float8
 FROM leased JOIN opspilot_control.alerts AS alert ON alert.id = leased.alert_id
 `
@@ -385,7 +384,8 @@ func (s *PostgresStore) Claim(ctx context.Context, scope Scope, lease time.Durat
 	err := s.pool.QueryRow(ctx, claimJobSQL, scope.Source, scope.Service, scope.Environment, lease.Microseconds()).Scan(
 		&job.ID, &job.LeaseToken, &job.Attempt,
 		&job.Scope.Source, &job.Scope.Service, &job.Scope.Environment, &job.Scope.Version, &job.Alert.Fingerprint,
-		&job.Alert.StartsAt, &startsAtNS, &job.Alert.EndsAt, &endsAtNS, &job.Alert.Name, &job.Alert.Severity, &age,
+		&job.Alert.StartsAt, &startsAtNS, &job.Alert.EndsAt, &endsAtNS, &job.Alert.Name, &job.Alert.Severity,
+		&job.EventID, &job.EventRevision, &job.TicketReason, &age,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -414,17 +414,29 @@ func (s *PostgresStore) Fail(ctx context.Context, id, leaseToken, reason string,
 }
 
 func (s *PostgresStore) finishJob(ctx context.Context, id, leaseToken, state string, reason *string, retryAt *time.Time) error {
-	tag, err := s.pool.Exec(ctx, `
-		UPDATE opspilot_control.incident_jobs
+	var found bool
+	err := s.pool.QueryRow(ctx, `
+        WITH finished AS (
+        UPDATE opspilot_control.incident_jobs
 		SET state = $3, last_error = left($4, 240), available_at = COALESCE($5, available_at),
 		    lease_token = NULL, lease_expires_at = NULL, updated_at = clock_timestamp()
 		WHERE id = $1::text::uuid AND lease_token = $2::text::uuid
 		    AND state = 'running' AND lease_expires_at > clock_timestamp()
-	`, id, leaseToken, state, reason, retryAt)
+        RETURNING id,event_id,state,last_error
+        ), changed AS (
+            UPDATE opspilot_control.events e SET revision=e.revision+1,updated_at=clock_timestamp()
+            FROM finished f WHERE e.id=f.event_id AND f.state IN ('completed','failed')
+            RETURNING e.id,e.revision,e.updated_at,f.id AS job_id,f.state,f.last_error
+        ), logged AS (
+            INSERT INTO opspilot_control.event_timeline(event_id,revision,action,job_id,reason,occurred_at,received_at)
+            SELECT id,revision,CASE WHEN state='completed' THEN 'ticket_delivered' ELSE 'ticket_failed' END,
+                job_id,coalesce(last_error,'receipt_confirmed'),updated_at,updated_at FROM changed
+        ) SELECT EXISTS(SELECT FROM finished)
+    `, id, leaseToken, state, reason, retryAt).Scan(&found)
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
+	if !found {
 		return ErrLeaseLost
 	}
 	return nil
