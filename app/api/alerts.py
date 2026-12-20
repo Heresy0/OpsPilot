@@ -51,10 +51,14 @@ class Totals(BaseModel):
     firing: int = Field(strict=True, ge=0)
     resolved: int = Field(strict=True, ge=0)
     new_jobs: int = Field(strict=True, ge=0)
+    new_instances: int = Field(default=0, strict=True, ge=0)
+    new_members: int = Field(default=0, strict=True, ge=0)
+    new_events: int = Field(default=0, strict=True, ge=0)
 
     @model_validator(mode='after')
     def validate_jobs(self):
-        if self.new_jobs > self.firing:
+        if (self.new_jobs > self.firing or self.new_instances > self.firing + self.resolved
+                or self.new_events > self.new_members or self.new_members > min(self.firing, self.new_instances)):
             raise ValueError('Inconsistent dispatch count')
         return self
 
@@ -87,7 +91,7 @@ class HotspotSummary(BaseModel):
             raise ValueError('Invalid time window')
         if (len({r.rule for r in self.rules}) != len(self.rules)
                 or any(sum(getattr(r, key) for r in self.rules) != getattr(self.total, key)
-                       for key in ('firing', 'new_jobs', 'resolved'))):
+                       for key in ('firing', 'new_jobs', 'resolved', 'new_instances', 'new_members', 'new_events'))):
             raise ValueError('Invalid rule totals')
         if ((self.quality == 'complete') != (self.state != 'UNKNOWN')
                 or (self.quality == 'disabled') != (self.mode == 'off')
@@ -110,7 +114,7 @@ def _source(workflow, principal, service, environment):
     return endpoint, route
 
 
-@router.get('/alert-hotspots')
+@router.get('/alert-hotspots', response_model_exclude_unset=True)
 def alert_hotspots(request: Request, response: Response, service: str = Query(min_length=1, max_length=80),
                    environment: Literal['production', 'staging'] = Query(),
                    principal: Principal = Depends(get_current_principal),

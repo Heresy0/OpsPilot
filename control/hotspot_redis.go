@@ -100,7 +100,10 @@ const addCounts = `
 redis.call('HINCRBY',KEYS[1],'firing',ARGV[1])
 redis.call('HINCRBY',KEYS[1],'resolved',ARGV[2])
 redis.call('HINCRBY',KEYS[1],'new_jobs',ARGV[3])
-redis.call('EXPIRE',KEYS[1],ARGV[4])
+redis.call('HINCRBY',KEYS[1],'new_instances',ARGV[4])
+redis.call('HINCRBY',KEYS[1],'new_members',ARGV[5])
+redis.call('HINCRBY',KEYS[1],'new_events',ARGV[6])
+redis.call('EXPIRE',KEYS[1],ARGV[7])
 return 1`
 
 func bucketKey(prefix, rule string, at int64) string {
@@ -112,7 +115,7 @@ func (b redisBackend) write(ctx context.Context, group []increment) error {
 		n := min(len(group), pipelineSize)
 		_, err := b.client.Pipelined(ctx, func(p redis.Pipeliner) error {
 			for _, d := range group[:n] {
-				p.Eval(ctx, addCounts, []string{bucketKey(d.prefix, d.rule, d.bucket)}, d.Firing, d.Resolved, d.NewJobs, bucketTTL)
+				p.Eval(ctx, addCounts, []string{bucketKey(d.prefix, d.rule, d.bucket)}, d.Firing, d.Resolved, d.NewJobs, d.NewInstances, d.NewMembers, d.NewEvents, bucketTTL)
 			}
 			return nil
 		})
@@ -147,16 +150,19 @@ func (b redisBackend) heartbeat(ctx context.Context, prefixes []string, at int64
 	return err
 }
 
-// The three fields are updated together. Reject a partial or negative hash.
+// A V1.1 bucket has only three fields. Reject partially written extensions.
 func parseCounts(values []any) (counts, error) {
 	var c counts
-	if len(values) != 3 {
+	if len(values) == 6 && values[3] == nil && values[4] == nil && values[5] == nil {
+		values = values[:3]
+	}
+	if len(values) != 3 && len(values) != 6 {
 		return c, errors.New("invalid count fields")
 	}
-	if values[0] == nil && values[1] == nil && values[2] == nil {
+	if len(values) == 3 && values[0] == nil && values[1] == nil && values[2] == nil {
 		return c, nil
 	}
-	for i, target := range []*int64{&c.Firing, &c.Resolved, &c.NewJobs} {
+	for i, target := range []*int64{&c.Firing, &c.Resolved, &c.NewJobs, &c.NewInstances, &c.NewMembers, &c.NewEvents}[:len(values)] {
 		raw, _ := values[i].(string)
 		n, err := strconv.ParseInt(raw, 10, 48)
 		if err != nil || n < 0 {
@@ -164,7 +170,7 @@ func parseCounts(values []any) (counts, error) {
 		}
 		*target = n
 	}
-	if c.NewJobs > c.Firing {
+	if c.NewJobs > c.Firing || c.NewInstances > c.Firing+c.Resolved || c.NewMembers > min(c.NewInstances, c.Firing) || c.NewEvents > c.NewMembers {
 		return counts{}, errors.New("inconsistent count value")
 	}
 	return c, nil
@@ -191,7 +197,7 @@ func (b redisBackend) read(ctx context.Context, prefix string, rules []string, e
 		_, err = b.client.Pipelined(ctx, func(p redis.Pipeliner) error {
 			for _, name := range rules[:n] {
 				for at := end - windowSeconds; at < end; at += bucketSeconds {
-					commands = append(commands, p.HMGet(ctx, bucketKey(prefix, name, at), "firing", "resolved", "new_jobs"))
+					commands = append(commands, p.HMGet(ctx, bucketKey(prefix, name, at), "firing", "resolved", "new_jobs", "new_instances", "new_members", "new_events"))
 				}
 			}
 			return nil

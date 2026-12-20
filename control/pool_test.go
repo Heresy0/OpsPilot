@@ -103,10 +103,7 @@ func TestPostgresBatchCommitAndOverlap(t *testing.T) {
 		if got != scope || at.IsZero() {
 			t.Error("lost scope or time")
 		}
-		c := delta["Down"]
-		total.Firing += c.Firing
-		total.NewJobs += c.NewJobs
-		total.Resolved += c.Resolved
+		total = total.plus(delta["Down"])
 	}
 	bad := a
 	bad.Status = "invalid"
@@ -131,7 +128,7 @@ func TestPostgresBatchCommitAndOverlap(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if total != (counts{Firing: 18, Resolved: 2, NewJobs: 1}) {
+	if total != (counts{Firing: 18, Resolved: 2, NewJobs: 1, NewInstances: 2}) {
 		t.Fatalf("bad commit counts: %+v", total)
 	}
 	job, err := store.Claim(ctx, scope, time.Minute)
@@ -164,7 +161,7 @@ func TestPostgresSingleStatementOnlyReportsCommittedRows(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(changes) != 2 || changes[0] != (counts{Firing: 1, NewJobs: 1}) || changes[1] != (counts{Firing: 1}) {
+	if len(changes) != 2 || changes[0] != (counts{Firing: 1, NewJobs: 1, NewInstances: 1}) || changes[1] != (counts{Firing: 1}) {
 		t.Fatalf("invalid single-statement counts: %v", changes)
 	}
 }

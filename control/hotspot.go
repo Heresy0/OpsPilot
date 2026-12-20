@@ -22,7 +22,8 @@ var (
 )
 
 func (c counts) plus(d counts) counts {
-	return counts{Firing: c.Firing + d.Firing, Resolved: c.Resolved + d.Resolved, NewJobs: c.NewJobs + d.NewJobs}
+	return counts{Firing: c.Firing + d.Firing, Resolved: c.Resolved + d.Resolved, NewJobs: c.NewJobs + d.NewJobs,
+		NewInstances: c.NewInstances + d.NewInstances, NewMembers: c.NewMembers + d.NewMembers, NewEvents: c.NewEvents + d.NewEvents}
 }
 
 type counterKey struct {

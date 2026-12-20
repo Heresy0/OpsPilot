@@ -32,6 +32,7 @@ var (
 )
 
 type PostgresStore struct {
+	events      eventConfig
 	pool        *pgxpool.Pool
 	writers     chan struct{}
 	batchWrite  bool
@@ -41,9 +42,12 @@ type PostgresStore struct {
 }
 
 type counts struct {
-	Firing   int64 `json:"firing"`
-	Resolved int64 `json:"resolved"`
-	NewJobs  int64 `json:"new_jobs"`
+	NewInstances int64 `json:"new_instances"`
+	NewMembers   int64 `json:"new_members"`
+	NewEvents    int64 `json:"new_events"`
+	Firing       int64 `json:"firing"`
+	Resolved     int64 `json:"resolved"`
+	NewJobs      int64 `json:"new_jobs"`
 }
 
 type receivedAtKey struct{}
@@ -111,21 +115,37 @@ func timeParts(t time.Time) (time.Time, int16) {
 const saveAlertSQL = `
 WITH occurrence AS (
     INSERT INTO opspilot_control.alerts AS previous (
-        source, service, environment, version, fingerprint, name, severity, status,
+        id, source, service, environment, version, fingerprint, name, severity, status,
         starts_at, starts_at_ns, ends_at, ends_at_ns
     )
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+    VALUES ($13, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
     ON CONFLICT (source, service, environment, fingerprint, starts_at, starts_at_ns)
     DO UPDATE SET name = EXCLUDED.name, severity = EXCLUDED.severity, status = EXCLUDED.status,
         ends_at = EXCLUDED.ends_at, ends_at_ns = EXCLUDED.ends_at_ns, updated_at = clock_timestamp()
     WHERE previous.status = 'firing'
     RETURNING id, status, name, severity, ends_at, ends_at_ns
-)
+), dispatched AS (
 INSERT INTO opspilot_control.incident_jobs (alert_id, trigger_name, trigger_severity, trigger_ends_at, trigger_ends_at_ns)
 SELECT id, name, severity, ends_at, ends_at_ns FROM occurrence
-WHERE status = 'firing'
-ON CONFLICT (alert_id) DO NOTHING
+WHERE status = 'firing' AND id=$13
+ON CONFLICT (alert_id) DO NOTHING RETURNING id
+)
+SELECT EXISTS(SELECT FROM occurrence WHERE id=$13), EXISTS(SELECT FROM dispatched)
 `
+
+func alertArgs(scope Scope, alert Alert) []any {
+	startsAt, startsAtNS := timeParts(alert.StartsAt)
+	var endsAt *time.Time
+	var endsAtNS *int16
+	if alert.EndsAt != nil {
+		at, ns := timeParts(*alert.EndsAt)
+		endsAt, endsAtNS = &at, &ns
+	}
+	return []any{
+		scope.Source, scope.Service, scope.Environment, scope.Version,
+		alert.Fingerprint, alert.Name, alert.Severity, alert.Status,
+		startsAt, startsAtNS, endsAt, endsAtNS}
+}
 
 func (s *PostgresStore) SaveAlerts(ctx context.Context, scope Scope, alerts []Alert) error {
 	received, ok := ctx.Value(receivedAtKey{}).(time.Time)
@@ -153,10 +173,13 @@ func (s *PostgresStore) SaveAlerts(ctx context.Context, scope Scope, alerts []Al
 		return a.StartsAt.Compare(b.StartsAt)
 	})
 
+	if route := s.events[scope]; route != nil && len(ordered) > 0 {
+		return s.saveGrouped(ctx, scope, route, ordered, alerts, received)
+	}
 	// A singleton is already an atomic statement (including the job insert).
-	// Exec waits for its implicit commit, avoiding two extra round trips on
+	// Scan waits for its implicit commit, avoiding two extra round trips on
 	// relay traffic. Keep explicit batch transactions and the serial fallback.
-	exec := s.pool.Exec
+	query := s.pool.QueryRow
 	var tx pgx.Tx
 	if !s.batchWrite || len(ordered) != 1 {
 		var err error
@@ -165,39 +188,35 @@ func (s *PostgresStore) SaveAlerts(ctx context.Context, scope Scope, alerts []Al
 			return err
 		}
 		defer tx.Rollback(ctx)
-		exec = tx.Exec
+		query = tx.QueryRow
 	}
 	deltas := make(map[string]counts)
 	var created uint64
-	record := func(alert Alert, tag pgconn.CommandTag) {
+	record := func(alert Alert, fresh, job bool) {
 		c := deltas[alert.Name]
 		if alert.Status == "resolved" {
 			c.Resolved++
 		} else {
 			c.Firing++
 		}
-		c.NewJobs += tag.RowsAffected()
-		created += uint64(tag.RowsAffected())
+		if fresh {
+			c.NewInstances++
+		}
+		if job {
+			c.NewJobs++
+			created++
+		}
 		deltas[alert.Name] = c
 	}
 	var batch pgx.Batch
 	for _, alert := range ordered {
-		startsAt, startsAtNS := timeParts(alert.StartsAt)
-		var endsAt *time.Time
-		var endsAtNS *int16
-		if alert.EndsAt != nil {
-			at, ns := timeParts(*alert.EndsAt)
-			endsAt, endsAtNS = &at, &ns
-		}
-		args := []any{
-			scope.Source, scope.Service, scope.Environment, scope.Version,
-			alert.Fingerprint, alert.Name, alert.Severity, alert.Status,
-			startsAt, startsAtNS, endsAt, endsAtNS}
+		args := append(alertArgs(scope, alert), newID())
 		if s.batchWrite && len(ordered) > 1 {
 			batch.Queue(saveAlertSQL, args...)
 			continue
 		}
-		tag, err := exec(ctx, saveAlertSQL, args...)
+		var fresh, job bool
+		err := query(ctx, saveAlertSQL, args...).Scan(&fresh, &job)
 		if err != nil {
 			var dbErr *pgconn.PgError
 			if tx == nil && !pgconn.SafeToRetry(err) && !errors.As(err, &dbErr) {
@@ -205,16 +224,17 @@ func (s *PostgresStore) SaveAlerts(ctx context.Context, scope Scope, alerts []Al
 			}
 			return fmt.Errorf("persist alert batch: %w", err)
 		}
-		record(alert, tag)
+		record(alert, fresh, job)
 	}
 	if batch.Len() > 0 {
 		result := tx.SendBatch(ctx, &batch)
 		for _, alert := range ordered {
-			tag, err := result.Exec()
+			var fresh, job bool
+			err := result.QueryRow().Scan(&fresh, &job)
 			if err != nil {
 				return errors.Join(err, result.Close())
 			}
-			record(alert, tag)
+			record(alert, fresh, job)
 		}
 		if err := result.Close(); err != nil {
 			return err
@@ -228,6 +248,17 @@ func (s *PostgresStore) SaveAlerts(ctx context.Context, scope Scope, alerts []Al
 			return err
 		}
 	}
+	s.committed(scope, received, deltas, created)
+	return nil
+}
+
+func (s *PostgresStore) committed(scope Scope, received time.Time, deltas map[string]counts, created uint64) {
+	for _, c := range deltas {
+		newInstances.Add(uint64(c.NewInstances))
+		newMembers.Add(uint64(c.NewMembers))
+		newEvents.Add(uint64(c.NewEvents))
+		firingJobs.Add(uint64(c.NewJobs))
+	}
 	newJobs.Add(created)
 	if created != 0 && s.wake != nil {
 		s.wake(scope)
@@ -235,7 +266,6 @@ func (s *PostgresStore) SaveAlerts(ctx context.Context, scope Scope, alerts []Al
 	if s.afterCommit != nil && len(deltas) > 0 {
 		s.afterCommit(scope, received, deltas)
 	}
-	return nil
 }
 
 func (s *PostgresStore) PutDeployment(ctx context.Context, source string, deployment Deployment) error {
@@ -309,6 +339,7 @@ WITH registered AS (
     SELECT job.id, job.available_at AS due
     FROM opspilot_control.incident_jobs AS job
     WHERE job.state = 'pending' AND job.available_at <= statement_timestamp()
+        AND job.event_id IS NULL
         AND (SELECT present FROM registered)
         AND (SELECT (source,service,environment)=($1,$2,$3) FROM opspilot_control.alerts WHERE id=job.alert_id)
     ORDER BY job.available_at, job.id
@@ -317,6 +348,7 @@ WITH registered AS (
     SELECT job.id, job.lease_expires_at AS due
     FROM opspilot_control.incident_jobs AS job
     WHERE job.state = 'running' AND job.lease_expires_at <= statement_timestamp()
+        AND job.event_id IS NULL
         AND (SELECT present FROM registered)
         AND (SELECT (source,service,environment)=($1,$2,$3) FROM opspilot_control.alerts WHERE id=job.alert_id)
     ORDER BY job.lease_expires_at, job.id

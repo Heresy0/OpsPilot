@@ -321,6 +321,7 @@
     ],
     "action": [
       "member_added",
+      "member_excluded",
       "member_resolved",
       "severity_changed",
       "ticket_requested",
