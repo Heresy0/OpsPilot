@@ -76,6 +76,25 @@ func TestEventPolicy(t *testing.T) {
 	}
 }
 
+// The detail and snapshot consumers both accept up to 64 rules per policy,
+// including when Redis is disabled and the route has additional independent rules.
+func TestEventPolicyRuleLimit(t *testing.T) {
+	cfg := eventRegistration()
+	rules := make([]string, 0, maxRules+1)
+	for i := 0; i <= maxRules; i++ {
+		name := fmt.Sprintf("signal%d", i)
+		cfg.additionalAlertNames[name] = struct{}{}
+		rules = append(rules, fmt.Sprintf("%q", name))
+	}
+	for _, n := range []int{maxRules, maxRules + 1} {
+		file := strings.Replace(validRules, `"Backlog","Errors"`, strings.Join(rules[:n], ","), 1)
+		_, err := readPolicies(strings.NewReader(file), []config{cfg})
+		if (err == nil) != (n == maxRules) {
+			t.Fatalf("rule count %d: %v", n, err)
+		}
+	}
+}
+
 func eventFixture(t *testing.T) (*PostgresStore, config) {
 	t.Helper()
 	pool := migrationPool(t)
@@ -166,6 +185,25 @@ func TestEventConcurrency(t *testing.T) {
 	dbAssert(t, s, "count(*)=32 FROM opspilot_control.event_alerts")
 	dbAssert(t, s, "count(*)=33 FROM opspilot_control.event_timeline")
 	dbAssert(t, s, "count(*)=1 AND min(ticket_reason)='threshold' AND min(event_revision)=2 FROM opspilot_control.incident_jobs")
+}
+
+func TestEventExactOccurrenceLookup(t *testing.T) {
+	s, c := eventFixture(t)
+	middle := signalAlert("m")
+	earlier, next := middle, middle
+	earlier.StartsAt = middle.StartsAt.Add(-time.Nanosecond)
+	next.StartsAt = middle.StartsAt.Add(time.Nanosecond)
+	saveSignals(t, s, c, signalAlert("a"), next, middle, earlier, signalAlert("z"))
+	// Updates include both sides of the microsecond boundary, adjacent
+	// fingerprints at exactly the same time and replays in the same batch.
+	next.Severity = "high"
+	saveSignals(t, s, c, next, recovery(middle), earlier, recovery(middle), signalAlert("a"), signalAlert("z"))
+	dbAssert(t, s, "count(*)=1 AND min(total_count)=5 AND min(active_count)=4 AND min(revision)=7 FROM opspilot_control.events")
+	tick, ns := timeParts(middle.StartsAt)
+	dbAssert(t, s, `count(*)=5 AND bool_and((status='resolved')=(fingerprint='m' AND starts_at=$1 AND starts_at_ns=$2))
+        AND bool_and((severity='high')=(fingerprint='m' AND starts_at=$3 AND starts_at_ns=0)) FROM opspilot_control.alerts`,
+		tick, ns, next.StartsAt)
+	dbAssert(t, s, "count(*)=1 FROM opspilot_control.incident_jobs")
 }
 
 func TestEventLifecycle(t *testing.T) {

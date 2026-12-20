@@ -1,8 +1,8 @@
-# OpsPilot V1.1
+# OpsPilot V1.2 · 故障事件与联合诊断
 
-**面向单团队的 AIOps 故障诊断与受控修复平台。** OpsPilot 接收 Alertmanager 告警并自动建单。值班员可以发起只读诊断，核对报告引用的指标、日志和变更，再决定是否补查、审批修复或结案。
+**面向单团队的 AIOps 故障诊断与受控修复平台。** OpsPilot 接收 Alertmanager 告警，按服务端规则归组和建单。值班员可以发起只读诊断，核对报告引用的指标、日志和变更，再决定是否补查、审批修复或结案。
 
-**V1.1 聚焦告警风暴。** Go 支持批量写入和跨服务派发，Redis 可选，Python 可限制每个服务的自动诊断积压。工作台分别展示通知量、新增派发和排队情况。
+**聚合默认关闭。** 开启后，同一服务内明确登记的一组信号可以共享一张主工单。严重和未知等级立即派发，值班员可从任意成员核查建单依据、标记误合并或发起联合诊断。仓库为开发版本，已部署制品另行核对。
 
 [快速体验](#快速体验) · [目录导览](#目录导览) · [工作流程](#工作流程) · [告警演练](#告警风暴演练) · [压测数据](#v11-隔离压测) · [本地运行](#本地完整运行) · [文档导航](#文档导航)
 
@@ -23,6 +23,7 @@ $env:PYTHONUTF8 = '1'
 | --- | --- |
 | 在浏览器浏览工单、报告和手册 | 安装 Node.js 20.19+（20.x）或 22.12+，运行下方两条命令后打开 `output/incident-demo.html` |
 | 验证告警触发、双服务建单、诊断和恢复 | [隔离演练](docs/runbooks/OpsPilot-V1.0运行手册.md#先跑隔离验证)，需要 Go、Docker Desktop 和本机镜像 |
+| 核对同一事件的成员、主工单、证据和回退 | [V1.2 运行手册](docs/runbooks/OpsPilot-V1.2运行手册.md) · [开发分支实测](docs/plans/OpsPilot-V1.2实施记录.md) |
 | 重放告警风暴、验证 Redis 降级和跨服务派发 | [V1.1 演练与运行手册](docs/runbooks/OpsPilot-V1.1运行手册.md) · [开发计划与验收记录](docs/plans/OpsPilot-V1.1开发计划.md) |
 | 部署带队列的完整工作台 | [单机运行手册](docs/runbooks/OpsPilot-V1.0运行手册.md)，需要独立的工单库、控制库和服务登记 |
 | 维护已配置的 Windows 常驻实例 | [先检查实例状态](README_LOCAL.md#常驻实例)，避免重复启动后端 |
@@ -58,7 +59,7 @@ Go 测试和源码放在一起，文件名以 `_test.go` 结尾。修改前可�
 ```mermaid
 flowchart LR
     AM[Alertmanager] --> Go[Go 接收器]
-    Go -->|事务写入| DB[(PostgreSQL 控制库)]
+    Go -->|实例、可选事件和建单决策| DB[(PostgreSQL 控制库)]
     DB -->|领取任务| D[Go 派发器]
     D -->|幂等建单| T[Python 工单服务]
     Go -.->|提交后统计| Redis[(可选 Redis)]
@@ -67,7 +68,21 @@ flowchart LR
     UI -->|人工登记| T
 ```
 
-Webhook 返回 `202` 时，接收器已提交匹配的条目。看响应里的 `accepted`、`ignored` 和 `truncated`，再到告警中心核对派发状态及关联工单。来源、服务、环境、指纹和触发时间相同的 `firing` 重投会增加通知计数，但只产生一个派发任务。`resolved` 先到时不会建单，恢复通知也不会自动结案。
+Webhook 返回 `202` 时，接收器已提交匹配的条目。看响应里的 `accepted`、`ignored` 和 `truncated`，再到告警中心核对派发状态及关联工单。来源、服务、环境、指纹和触发时间相同的 `firing` 重投会增加通知计数，同一实例或事件至多创建一个派发任务。`resolved` 先到时不会建单，恢复通知也不会自动结案。
+
+### 从告警查到主工单
+
+1. 打开告警中心，选择登记的服务和环境。未命中策略的告警仍独立建单，事件成员共享同一派发 ID。
+2. 打开“故障事件”，核对策略版本、活动数、截止时间和时间线。阈值事件到期仍有活动信号时兜底建单。标记误合并会封窗，既有成员与历史报告保留。
+3. 收到回执后，从任一成员进入主工单。联合诊断冻结当时的修订与最多 20 条明细，报告列明省略项和新变化。关联工单固定服务、环境与版本，监控恢复和人工结案单独记录。
+
+用以下命令在新建的隔离库重放两条相关告警及重投。环境与镜像要求见 [V1.2 演练](docs/runbooks/OpsPilot-V1.2运行手册.md#1-重放一组告警)。
+
+```powershell
+$env:PYTHONPATH = (Resolve-Path -LiteralPath 'app').Path
+$env:PYTHONUTF8 = '1'
+.\.venv\Scripts\python.exe scripts/rehearse_v12.py --scenario smoke --seed 42
+```
 
 ### 诊断与处置
 
@@ -97,7 +112,7 @@ flowchart LR
 | 中断恢复 | [检查点与调用账本](examples/checkpoint-recovery.md) 记录运行进度和已消耗的预算。外部响应不明确时转人工核查，避免重复扣费。 |
 | 人工处置 | [Vue 3 工作台](front/agent_front/) 通过 SSE 展示进度，支持追加证据、关联诊断和回放。符合条件的报告可提交[受控修复提案](examples/controlled-repair.md)，审批、执行、验证和结案分开记录。 |
 
-V1.1 沿用 `autonomous_v2` 诊断引擎。单机部署使用一个 Python 后端进程，每个工单库只运行一个调度实例。自动诊断默认关闭，开启时按服务、规则、严重度、有效期、冷却时间和预算授权。真实模型和向量化请求可能计费。独立的[预发 Worker 规则](README_LOCAL.md#预发-worker-规则路径)可执行预授权动作，默认关闭。
+V1.2 沿用 `autonomous_v2` 诊断引擎。事件自动准入还要求 `allow_events` 和同一规则覆盖全部成员，事件来源工单禁止执行修复。单机部署使用一个 Python 后端进程，每个工单库只运行一个调度实例。自动诊断默认关闭，开启时按服务、规则、严重度、有效期、冷却时间和预算授权。真实模型和向量化请求可能计费。独立的[预发 Worker 规则](README_LOCAL.md#预发-worker-规则路径)可执行预授权动作，默认关闭。
 
 ## 告警风暴演练
 
@@ -169,7 +184,7 @@ npm.cmd --prefix front/agent_front ci
 | --- | --- |
 | 部署与恢复 | [Windows 本地启动](README_LOCAL.md) · [基础部署与备份](docs/runbooks/OpsPilot-V1.0运行手册.md) · [热点、限流与回退](docs/runbooks/OpsPilot-V1.1运行手册.md) |
 | 计划与验收 | [生产试点方案](docs/plans/AIOps生产试点实施方案.md) · [V1.0 双服务验收](docs/plans/OpsPilot-V1.0开发计划.md) · [V1.1 告警风暴治理](docs/plans/OpsPilot-V1.1开发计划.md) |
-| 下一版计划 | [V1.2 告警降噪与故障事件聚合](docs/plans/OpsPilot-V1.2开发计划.md) · [A 阶段任务书](docs/tasks/OpsPilot-V1.2-A.md) · [多会话协作](AGENTS.md#多会话协作) |
+| V1.2 开发与验证 | [运行手册](docs/runbooks/OpsPilot-V1.2运行手册.md) · [隔离验证记录](docs/plans/OpsPilot-V1.2实施记录.md) · [V1.2 告警降噪与故障事件聚合](docs/plans/OpsPilot-V1.2开发计划.md) · [A 阶段任务书](docs/tasks/OpsPilot-V1.2-A.md) · [多会话协作](AGENTS.md#多会话协作) |
 | 工程结构 | [架构与代码导览](examples/architecture.md) · [脚本导航](scripts/README.md) · [归档说明](archive/legacy/README.md) |
 | 业务接入 | [服务登记模板](examples/services.example.json) · [Grafana 与工单图表](front/agent_front/README.md#grafana-监控与工单观测图表) · [MCP 只读工具](examples/mcp-tools.md) |
 | 诊断与知识 | [补充信息与关联诊断](examples/followup-diagnosis.md) · [手册与 pgvector](examples/runbook-rag.md) · [LangGraph 迁移](examples/langgraph-migration.md) |

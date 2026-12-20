@@ -64,11 +64,26 @@ class RetirementTests(unittest.TestCase):
             # Checkpoint recovery intentionally wraps reservations and uses a
             # restored retrieval timestamp/elapsed clock. Compare the original
             # non-durable branches after removing only those explicit adapters;
-            # User-source adapters intentionally label unverified submissions.
-            # Strip only their exact source-type branches; retain the original
-            # non-user evidence view and exact protection for all other code.
+            # User submissions and event members have distinct provenance.
+            # Allow only these exact event adapters, including the field list
+            # and label. Compare every pre-existing observation branch below.
+            event_view = ast.parse("""
+if item.payload.get('source_type') == 'event_member':
+    view['payload'].update({key: item.payload[key] for key in ('source_type', 'event_id', 'event_revision',
+        'alert_id', 'alertname', 'severity', 'status', 'starts_at', 'primary', 'observed_at')})
+""").body[0]
+            event_label = ast.parse("""
+if payload.get('source_type') == 'event_member' and path == 'summary':
+    label = f"事件 r{payload['event_revision']} 监控信号 {payload['alert_id']}"
+""").body[0]
+
             class WithoutRecoveryAdapters(ast.NodeTransformer):
                 def visit_If(self, node):
+                    if relative == 'app/evidence/model_view.py' and ast.dump(node) == ast.dump(event_view):
+                        return None
+                    if (relative == 'app/evidence/observations.py' and len(node.orelse) == 1
+                            and ast.dump(ast.If(test=node.test, body=node.body, orelse=[])) == ast.dump(event_label)):
+                        return self.visit(node.orelse[0])
                     for expression in ("item.payload.get('source_type') == 'user_submission'",
                                        "payload.get('source_type') == 'user_submission'"):
                         if ast.dump(node.test, include_attributes=False) == ast.dump(ast.parse(expression, mode='eval').body, include_attributes=False):

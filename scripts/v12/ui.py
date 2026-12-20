@@ -8,6 +8,7 @@ from scripts.v11.checks import check, resolved
 from scripts.v11.lab import stop
 from scripts.v11.replay import alert
 from scripts.v11.ui import browser_executable
+from .replay import Replay
 
 SCOPE = '?service=worker&environment=staging'
 
@@ -51,8 +52,8 @@ def browser(lab):
     lab.start_web()
     lab.start_go()
 
-    def post(items):
-        lab.post('worker', items).raise_for_status()
+    trace = Replay(lab)
+    post = trace.send
 
     def read(path):
         return lab.get('worker', path).raise_for_status().json()
@@ -67,8 +68,10 @@ def browser(lab):
     # Two pages of events, one active group with two pages of members and timeline records.
     for i in range(1, 22):
         item = signal(i)
+        trace.label([item], f'closed-{i}')
         send([item, resolved(item)])
     current = [signal(i) for i in range(22, 47)]
+    trace.label(current+[signal(47), signal(48)], 'active', 'manual')
     post(current[:1])
     post(current[1:])
     active = event()
@@ -229,6 +232,8 @@ def browser(lab):
             actions.extend(['original_incident', 'locked_scope', 'historical_report', 'queue_reason'])
 
             page.set_viewport_size({'width': 390, 'height': 844})
+            expect(records.locator('li')).to_have_count(20)
+            expect(records).to_contain_text('主告警')
             view.locator('.overview').evaluate("node => node.scrollIntoView({block: 'start'})")
             capture('detail-mobile')
             click('标记误合并')
@@ -283,13 +288,16 @@ def browser(lab):
             connect('worker')
             page.goto(deep_link)
             expect(view).to_contain_text(iid)
+            ledger = trace.finish(allow_runs=True)
+            check(ledger['confirmed'] == ledger['runs'] == ledger['automatic_records'] == 1
+                  and not ledger['reserved'], 'UI action created a duplicate delivery or run')
             stop(lab.receiver)
             click('刷新详情')
             expect(view.get_by_role('alert')).to_contain_text('暂不可用')
             expect(view.locator('.overview')).to_have_count(0)
             actions.extend(['owner_isolation', 'reader_denied', 'upstream_unavailable'])
             check(not errors, 'browser errors: ' + str(errors))
-            result = dict(actions=actions, errors=errors, event_id=eid, incident_id=iid, run_id=rid,
+            result = dict(actions=actions, errors=errors, event_id=eid, incident_id=iid, run_id=rid, ledger=ledger,
                           viewports=['1440x1000', '390x844'], accepted_manual=1,
                           expected_ticket_responses=[409, 202, 200])
             save(lab.out/'browser.json', result)

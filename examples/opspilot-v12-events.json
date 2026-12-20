@@ -1,0 +1,23 @@
+{
+  "routes": [
+    {
+      "source": "qa-index",
+      "service": "indexing",
+      "environment": "staging",
+      "policies": [
+        {
+          "policy": "indexing",
+          "revision": 1,
+          "rules": [
+            "IndexingQueueBacklog",
+            "IndexingFailuresDetected"
+          ],
+          "window_seconds": 300,
+          "ticket_mode": "threshold",
+          "min_active_instances": 2,
+          "on_expiry": "ticket_if_active"
+        }
+      ]
+    }
+  ]
+}

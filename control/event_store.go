@@ -11,18 +11,17 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type eventState struct {
-	id, primary, status, severity, peak, seal string
-	policy                                    eventPolicy
-	revision                                  int64
-	active, total                             int
-	opened, deadline, first, last             time.Time
-	sealed, resolved                          *time.Time
-	levels                                    map[string]int
-	ticketed, dirty                           bool
+	id, primary, status, severity, peak, seal, version string
+	policy                                             eventPolicy
+	revision                                           int64
+	active, total                                      int
+	opened, deadline, first, last                      time.Time
+	sealed, resolved                                   *time.Time
+	levels                                             map[string]int
+	ticketed, dirty                                    bool
 }
 
 type occurrenceKey struct {
@@ -46,54 +45,75 @@ func newID() string {
 
 var levels = []string{"low", "medium", "unknown", "high", "critical"}
 
-// Insert and lock distinct occurrences in stable order, then replay notifications
-// in sender order. Each SELECT is a separate command so a concurrent first
-// insert is visible after ON CONFLICT waits for its transaction to finish.
+// Insert or lock each occurrence in stable order. ON CONFLICT locks the
+// existing row even when the false predicate prevents an update. RETURNING
+// therefore yields only newly inserted IDs, which cannot have members yet.
+// Read conflicts in a second command so it sees a concurrent first writer's
+// committed association even if the insert had to wait for that writer.
 func reserveOccurrences(ctx context.Context, tx pgx.Tx, scope Scope, ordered []Alert) (map[occurrenceKey]*occurrenceState, error) {
-	b := &pgx.Batch{}
+	var reserve, existing pgx.Batch
 	occurrences := map[occurrenceKey]*occurrenceState{}
 	for _, a := range ordered {
 		key := keyFor(a)
 		if occurrences[key] != nil {
 			continue
 		}
-		row := &occurrenceState{}
+		row := &occurrenceState{status: a.Status, severity: a.Severity}
 		occurrences[key] = row
 		args := alertArgs(scope, a)
-		b.Queue(`INSERT INTO opspilot_control.alerts
+		reserve.Queue(`INSERT INTO opspilot_control.alerts
             (source,service,environment,version,fingerprint,name,severity,status,starts_at,starts_at_ns,ends_at,ends_at_ns)
             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT
-            (source,service,environment,fingerprint,starts_at,starts_at_ns) DO NOTHING`, args...).Exec(func(tag pgconn.CommandTag) error {
-			row.fresh = tag.RowsAffected() == 1
+            (source,service,environment,fingerprint,starts_at,starts_at_ns)
+            DO UPDATE SET status=EXCLUDED.status WHERE false
+            RETURNING id::text`, args...).QueryRow(func(r pgx.Row) error {
+			err := r.Scan(&row.id)
+			if err == nil {
+				row.fresh = true
+				return nil
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			// The equal bounds describe exactly one non-null occurrence key.
+			// Keep fingerprint first in this index range. With separate equality
+			// predicates on a new database, PostgreSQL may scan alerts_scope_time
+			// and filter every other fingerprint at the same instant.
+			existing.Queue(`SELECT a.id::text,a.status,a.severity,
+                coalesce((SELECT m.event_id::text FROM opspilot_control.event_alerts m WHERE m.alert_id=a.id),'')
+                FROM opspilot_control.alerts a
+                WHERE a.source=$1 AND a.service=$2 AND a.environment=$3
+                AND (a.fingerprint,a.starts_at,a.starts_at_ns) BETWEEN ($4,$5,$6) AND ($4,$5,$6)`,
+				scope.Source, scope.Service, scope.Environment, a.Fingerprint, args[8], args[9]).QueryRow(func(r pgx.Row) error {
+				return r.Scan(&row.id, &row.status, &row.severity, &row.event)
+			})
 			return nil
 		})
-		b.Queue(`SELECT a.id::text,a.status,a.severity,coalesce(m.event_id::text,'')
-            FROM opspilot_control.alerts a LEFT JOIN opspilot_control.event_alerts m ON m.alert_id=a.id
-            WHERE a.source=$1 AND a.service=$2 AND a.environment=$3 AND a.fingerprint=$4
-            AND a.starts_at=$5 AND a.starts_at_ns=$6 FOR NO KEY UPDATE OF a`,
-			scope.Source, scope.Service, scope.Environment, a.Fingerprint, args[8], args[9]).QueryRow(func(r pgx.Row) error {
-			return r.Scan(&row.id, &row.status, &row.severity, &row.event)
-		})
 	}
-	if err := tx.SendBatch(ctx, b).Close(); err != nil {
+	if err := tx.SendBatch(ctx, &reserve).Close(); err != nil {
 		return nil, err
+	}
+	if existing.Len() > 0 {
+		if err := tx.SendBatch(ctx, &existing).Close(); err != nil {
+			return nil, err
+		}
 	}
 	return occurrences, nil
 }
 
-const eventColumns = `e.id::text,e.primary_alert_id::text,e.policy_snapshot,e.revision,e.status,e.severity,e.peak_severity,
+const eventColumns = `e.id::text,e.primary_alert_id::text,e.service_version,e.policy_snapshot,e.revision,e.status,e.severity,e.peak_severity,
     e.active_count,e.total_count,e.opened_at,e.accept_until,e.sealed_at,coalesce(e.seal_reason,''),e.resolved_at,
     EXISTS(SELECT FROM opspilot_control.incident_jobs j WHERE j.event_id=e.id)`
 
 func readEvent(r pgx.Row) (*eventState, error) {
 	e := &eventState{levels: map[string]int{}}
-	err := r.Scan(&e.id, &e.primary, &e.policy, &e.revision, &e.status, &e.severity, &e.peak, &e.active, &e.total, &e.opened, &e.deadline, &e.sealed, &e.seal, &e.resolved, &e.ticketed)
+	err := r.Scan(&e.id, &e.primary, &e.version, &e.policy, &e.revision, &e.status, &e.severity, &e.peak, &e.active, &e.total, &e.opened, &e.deadline, &e.sealed, &e.seal, &e.resolved, &e.ticketed)
 	return e, err
 }
 
 // Lock every affected event before sampling current member counts. A separate
 // read after the locks also sees jobs committed by racing operators or sweeps.
-func lockGroups(ctx context.Context, tx pgx.Tx, scope Scope, route *eventRoute, ordered []Alert, occurrences map[occurrenceKey]*occurrenceState) (map[string]*eventState, map[string]*eventState, error) {
+func (s *PostgresStore) lockGroups(ctx context.Context, tx pgx.Tx, scope Scope, route *eventRoute, ordered []Alert, occurrences map[occurrenceKey]*occurrenceState) (map[string]*eventState, map[string]*eventState, error) {
 	ids := []string{}
 	names := []string{}
 	for _, a := range ordered {
@@ -150,11 +170,19 @@ func lockGroups(ctx context.Context, tx pgx.Tx, scope Scope, route *eventRoute, 
 		return groups, events, nil
 	}
 	ids = ids[:0]
-	for id := range events {
-		ids = append(ids, id)
+	for id, e := range events {
+		if e.sealed == nil && e.version == scope.Version {
+			groups[e.policy.Name] = e
+		}
+		if !s.memberStats.load(e) {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return groups, events, nil
 	}
 	// Use exact source timestamps including the sub-microsecond remainder.
-	rows, err = tx.Query(ctx, `SELECT e.id::text,e.service_version,j.id IS NOT NULL,a.severity,a.status,
+	rows, err = tx.Query(ctx, `SELECT e.id::text,j.id IS NOT NULL,a.severity,a.status,
             min(a.starts_at),max(a.starts_at),count(*),
             (array_agg(a.starts_at_ns ORDER BY a.starts_at,a.starts_at_ns))[1],
             (array_agg(a.starts_at_ns ORDER BY a.starts_at DESC,a.starts_at_ns DESC))[1]
@@ -167,18 +195,15 @@ func lockGroups(ctx context.Context, tx pgx.Tx, scope Scope, route *eventRoute, 
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id, version, level, status string
+		var id, level, status string
 		var first, last time.Time
 		var n, ns, endNS int
 		var ticketed bool
-		if err := rows.Scan(&id, &version, &ticketed, &level, &status, &first, &last, &n, &ns, &endNS); err != nil {
+		if err := rows.Scan(&id, &ticketed, &level, &status, &first, &last, &n, &ns, &endNS); err != nil {
 			return nil, nil, err
 		}
 		e := events[id]
 		e.ticketed = ticketed
-		if e.sealed == nil && version == scope.Version {
-			groups[e.policy.Name] = e
-		}
 		first, last = first.Add(time.Duration(ns)), last.Add(time.Duration(endNS))
 		if e.first.IsZero() || first.Before(e.first) {
 			e.first = first
@@ -263,7 +288,7 @@ func (b *eventBatch) expire(e *eventState) {
 }
 
 func (b *eventBatch) open(p *eventPolicy, o *occurrenceState, a Alert) *eventState {
-	e := &eventState{id: newID(), primary: o.id, policy: *p, opened: b.now, deadline: b.now.Add(time.Duration(p.Window) * time.Second),
+	e := &eventState{id: newID(), version: b.scope.Version, primary: o.id, policy: *p, opened: b.now, deadline: b.now.Add(time.Duration(p.Window) * time.Second),
 		status: "firing", severity: a.Severity, peak: a.Severity, levels: map[string]int{}, first: a.StartsAt, last: a.StartsAt}
 	b.sql.Queue(`INSERT INTO opspilot_control.events
         (id,tenant_id,owner_id,source,service,environment,service_version,policy,policy_revision,policy_snapshot,
@@ -404,7 +429,8 @@ func hasNewOccurrence(items map[occurrenceKey]*occurrenceState) bool {
 	return false
 }
 
-func (s *PostgresStore) saveGrouped(ctx context.Context, scope Scope, route *eventRoute, ordered, inputs []Alert, received time.Time) error {
+func (s *PostgresStore) saveGrouped(ctx context.Context, scope Scope, route *eventRoute, ordered, inputs []Alert, receipts []time.Time) error {
+	received := receipts[0]
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -414,7 +440,7 @@ func (s *PostgresStore) saveGrouped(ctx context.Context, scope Scope, route *eve
 	if err != nil {
 		return err
 	}
-	groups, events, err := lockGroups(ctx, tx, scope, route, ordered, occurrences)
+	groups, events, err := s.lockGroups(ctx, tx, scope, route, ordered, occurrences)
 	if err != nil {
 		return err
 	}
@@ -426,7 +452,13 @@ func (s *PostgresStore) saveGrouped(ctx context.Context, scope Scope, route *eve
 	} else {
 		b.now = received
 	}
-	for _, a := range inputs {
+	// Keep the original HTTP reception time for each hotspot bucket.
+	var deltas []map[string]counts
+	for i, a := range inputs {
+		if i > 0 && len(receipts) > 1 {
+			deltas = append(deltas, b.delta)
+			b.delta = map[string]counts{}
+		}
 		if err = b.apply(a, occurrences[keyFor(a)], groups, events); err != nil {
 			return err
 		}
@@ -436,7 +468,14 @@ func (s *PostgresStore) saveGrouped(ctx context.Context, scope Scope, route *eve
 			b.persist(e)
 		}
 	}
-	return b.commit(ctx, s, tx, received)
+	if err := b.commit(ctx, s, tx, receipts[len(receipts)-1]); err != nil {
+		return err
+	}
+	s.memberStats.remember(events)
+	for i, delta := range deltas {
+		s.committed(scope, receipts[i], delta, 0)
+	}
+	return nil
 }
 
 func (b *eventBatch) commit(ctx context.Context, s *PostgresStore, tx pgx.Tx, received time.Time) error {

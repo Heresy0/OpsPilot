@@ -15,6 +15,12 @@
 
 手动重试和告警历史见 [routes.go](routes.go) 与 [alerts.go](alerts.go)。数据库结构见 [schema.sql](schema.sql)、[v2.sql](v2.sql) 和 [v3.sql](v3.sql)，升级逻辑在 [store.go](store.go)。
 
+## 故障事件
+
+`OPSPILOT_EVENT_MODE` 默认为 `off`。[规则解析](events.go) 绑定登记路由。[接收事务](event_store.go) 按稳定顺序加锁并在同一事务写成员、时间线和派发意图。派发仍使用原 ID、租约和原始触发载荷。[操作入口](event_api.go)、[分页查询](event_query.go) 和 [诊断快照](event_snapshot.go) 分别检查凭据及范围。关闭聚合后，旧成员的恢复仍更新原事件。
+
+[运行手册](../docs/runbooks/OpsPilot-V1.2运行手册.md)包含配置、重放与双库回退。排查未建单时先区分未达阈值、仅记录、待确认和派发失败。人工与到期任务只计入派发总量及对应独立指标。
+
 ## 按现象排查
 
 - **收到了 `202`，却没有工单**　先检查 `accepted`、`ignored`、`truncated`。若有匹配项，核对告警是触发还是恢复，再看派发状态与原工单 ID。

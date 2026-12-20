@@ -55,7 +55,7 @@ func readPolicies(r io.Reader, routes []config) (eventConfig, error) {
 		names := map[string]bool{}
 		for j := range row.Policies {
 			p := &row.Policies[j]
-			if !scopeName.MatchString(p.Name) || names[p.Name] || p.Revision < 1 || p.Revision > 2147483647 || len(p.Rules) == 0 ||
+			if !scopeName.MatchString(p.Name) || names[p.Name] || p.Revision < 1 || p.Revision > 2147483647 || len(p.Rules) == 0 || len(p.Rules) > maxRules ||
 				p.Window < 30 || p.Window > 900 || !p.validMode() {
 				return nil, fmt.Errorf("invalid policy %d for event route %d", j, i)
 			}

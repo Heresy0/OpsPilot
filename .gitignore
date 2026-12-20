@@ -69,8 +69,11 @@ volumes/
 !/docs/tasks/OpsPilot-V1.2-A.md
 !/docs/runbooks/OpsPilot-V1.0运行手册.md
 !/docs/runbooks/OpsPilot-V1.1运行手册.md
+!/docs/runbooks/OpsPilot-V1.2运行手册.md
 /examples/*
 !/examples/mcp-tools.md
+!/examples/opspilot-v12-events.json
+!/examples/opspilot-v12-automation.json
 /tmp/
 
 # Editor and operating system files

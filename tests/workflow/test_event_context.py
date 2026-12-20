@@ -9,6 +9,9 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from api.auth import Principal
+from evidence.contracts import Evidence, EvidenceRef
+from evidence.model_view import evidence_view
+from evidence.observations import source_statement
 from incidents.contracts import DiagnosisRequest
 from incidents.support import IncidentError
 from providers.bound import catalog
@@ -105,7 +108,19 @@ class EventContextTests(unittest.TestCase):
             self.assertEqual((p['source_type'], p['event_id'], p['event_revision'], p['observed_at']),
                              ('event_member', snapshot['event_id'], snapshot['revision'], snapshot['observed_at']))
         [hypothesis] = result['output']['hypotheses']
-        self.assertEqual(signals[hypothesis['counter_refs'][0]['evidence_id']]['status'], 'firing')
+        ref = EvidenceRef.model_validate_json(json.dumps(hypothesis['counter_refs'][0]))
+        self.assertEqual(signals[ref.evidence_id]['status'], 'firing')
+        stored = next(r for r in result['evidence'] if r['evidence_id'] == ref.evidence_id)
+        item = Evidence.model_validate_json(json.dumps(stored))
+        item.payload.update(tenant_id='hidden', owner_id='hidden', fingerprint='hidden')
+        view = evidence_view(item)
+        self.assertEqual(set(view['payload']), {
+            'id', 'summary', 'source_type', 'event_id', 'event_revision', 'alert_id', 'alertname',
+            'severity', 'status', 'starts_at', 'primary', 'observed_at'})
+        self.assertEqual([opt['field_path'] for opt in view['reference_options']], ['summary'])
+        statement = source_statement([ref], {ref.evidence_id: item})
+        self.assertIn(f"事件 r{snapshot['revision']} 监控信号 {item.payload['alert_id']}", statement)
+        self.assertIn(item.payload['summary'], statement)
         self.sample['revision'] += 1
         self.assertEqual(self.store.get(first[0])['result']['event_snapshot'], snapshot)
         with self.assertRaisesRegex(IncidentError, 'EVENT_REPAIR_BLOCKED'):

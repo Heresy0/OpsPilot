@@ -33,6 +33,8 @@ var (
 
 type PostgresStore struct {
 	events      eventConfig
+	memberStats memberStatsCache
+	intakes     intakeBatches
 	pool        *pgxpool.Pool
 	writers     chan struct{}
 	batchWrite  bool
@@ -147,6 +149,19 @@ func alertArgs(scope Scope, alert Alert) []any {
 		startsAt, startsAtNS, endsAt, endsAtNS}
 }
 
+func orderAlerts(alerts []Alert) []Alert {
+	// Lock occurrences in a consistent order across overlapping batches. Keep
+	// the sender's order when the batch contains updates for the same occurrence.
+	ordered := slices.Clone(alerts)
+	slices.SortStableFunc(ordered, func(a, b Alert) int {
+		if a.Fingerprint != b.Fingerprint {
+			return strings.Compare(a.Fingerprint, b.Fingerprint)
+		}
+		return a.StartsAt.Compare(b.StartsAt)
+	})
+	return ordered
+}
+
 func (s *PostgresStore) SaveAlerts(ctx context.Context, scope Scope, alerts []Alert) error {
 	received, ok := ctx.Value(receivedAtKey{}).(time.Time)
 	if !ok {
@@ -163,18 +178,15 @@ func (s *PostgresStore) SaveAlerts(ctx context.Context, scope Scope, alerts []Al
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	// Lock occurrences in a consistent order across overlapping batches. Keep
-	// the sender's order when the batch contains updates for the same occurrence.
-	ordered := slices.Clone(alerts)
-	slices.SortStableFunc(ordered, func(a, b Alert) int {
-		if a.Fingerprint != b.Fingerprint {
-			return strings.Compare(a.Fingerprint, b.Fingerprint)
+	route := s.events[scope]
+	if route != nil && s.batchWrite && len(alerts) == 1 && alerts[0].Status == "firing" {
+		if policy := route.policies[alerts[0].Name]; policy != nil {
+			return s.saveSingle(ctx, scope, route, policy, alerts[0], received)
 		}
-		return a.StartsAt.Compare(b.StartsAt)
-	})
-
-	if route := s.events[scope]; route != nil && len(ordered) > 0 {
-		return s.saveGrouped(ctx, scope, route, ordered, alerts, received)
+	}
+	ordered := orderAlerts(alerts)
+	if route != nil && len(ordered) > 0 {
+		return s.saveGrouped(ctx, scope, route, ordered, alerts, []time.Time{received})
 	}
 	// A singleton is already an atomic statement (including the job insert).
 	// Scan waits for its implicit commit, avoiding two extra round trips on
