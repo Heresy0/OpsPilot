@@ -20,7 +20,10 @@ var postgresSchema string
 //go:embed v2.sql
 var upgradeV2 string
 
-const controlSchemaVersion = 2
+//go:embed v3.sql
+var upgradeV3 string
+
+const controlSchemaVersion = 3
 
 var (
 	ErrDeploymentConflict = errors.New("deployment ID already exists with different data")
@@ -71,29 +74,22 @@ func bootstrapStore(ctx context.Context, pool *pgxpool.Pool) error {
 	if err := tx.QueryRow(ctx, "SELECT to_regclass('opspilot_control.schema_versions') IS NOT NULL").Scan(&hasVersions); err != nil {
 		return err
 	}
+	var installed int
 	if hasVersions {
-		var installed int
-		if err := tx.QueryRow(ctx, "SELECT COALESCE(MAX(version), 0) FROM opspilot_control.schema_versions").Scan(&installed); err != nil {
+		var count int
+		err := tx.QueryRow(ctx, "SELECT COALESCE(MAX(version), 0), count(*) FROM opspilot_control.schema_versions").Scan(&installed, &count)
+		if err != nil {
 			return err
 		}
-		if installed == controlSchemaVersion {
-			return tx.Commit(ctx)
-		}
-		if installed == 1 {
-			if _, err := tx.Exec(ctx, upgradeV2); err != nil {
-				return err
-			}
-			return tx.Commit(ctx)
-		}
-		if installed != 0 {
-			return fmt.Errorf("%w: installed %d, expected %d", ErrSchemaVersion, installed, controlSchemaVersion)
+		if installed != count || installed > controlSchemaVersion {
+			return fmt.Errorf("%w: installed %d (%d migrations), expected %d", ErrSchemaVersion, installed, count, controlSchemaVersion)
 		}
 	}
-	if _, err := tx.Exec(ctx, postgresSchema); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, upgradeV2); err != nil {
-		return err
+	migrations := [controlSchemaVersion]string{postgresSchema, upgradeV2, upgradeV3}
+	for _, migration := range migrations[installed:] {
+		if _, err := tx.Exec(ctx, migration); err != nil {
+			return err
+		}
 	}
 	return tx.Commit(ctx)
 }

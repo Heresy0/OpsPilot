@@ -178,6 +178,12 @@ class Bridge:
                     status = 200
                 else:
                     r = lab.client.put(lab.web+self.path, json=body, headers=lab.bearer(service, 'BRIDGE'))
+                    if r.is_success and mode == 'hold_receipt':
+                        # T01 stops the old receiver with a committed but unconfirmed ticket.
+                        state.blocked.set()
+                        state.resume.wait(60)
+                        self.close_connection = True
+                        return
                     if r.is_success and mode == 'drop':
                         self.close_connection = True
                         return

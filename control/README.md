@@ -13,7 +13,7 @@
 | 3. 领取 | [pool.go](pool.go) → [dispatch.go](dispatch.go) 的 `claimNext` | 配置共享池后按路由轮转。`claimJobSQL` 使用行锁和租约，过期任务可重新领取 |
 | 4. 交付 | [dispatch.go](dispatch.go) 的 `deliver` → [Python 建单接口](../app/api/control_bridge.py) | 派发 ID 同时作为工单 ID。收到一致的回执才标记交付成功 |
 
-手动重试和告警历史见 [routes.go](routes.go) 与 [alerts.go](alerts.go)。数据库结构见 [schema.sql](schema.sql) 和 [v2.sql](v2.sql)，升级逻辑在 [store.go](store.go)。
+手动重试和告警历史见 [routes.go](routes.go) 与 [alerts.go](alerts.go)。数据库结构见 [schema.sql](schema.sql)、[v2.sql](v2.sql) 和 [v3.sql](v3.sql)，升级逻辑在 [store.go](store.go)。
 
 ## 按现象排查
 

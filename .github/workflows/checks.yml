@@ -77,6 +77,7 @@ jobs:
           cache: npm
           cache-dependency-path: front/agent_front/package-lock.json
       - run: npm ci --no-audit --no-fund
+      - run: node --test scripts/check-v12-contracts.mjs
       - run: npm run build
   postgres-integration:
     runs-on: ubuntu-latest
@@ -103,4 +104,4 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt
       - run: python -m unittest tests.storage.test_v2_postgres tests.storage.test_runbook_pgvector tests.storage.test_checkpoint_recovery tests.storage.test_checkpoint_edges tests.storage.test_checkpoint_exceptions tests.storage.test_followups tests.storage.test_v2_manual_repair tests.api.test_control_bridge.PostgresControlBridgeTests -v
-      - run: python -m unittest tests.storage.test_operations -v
+      - run: python -m unittest tests.storage.test_operations tests.storage.test_event_migrations -v

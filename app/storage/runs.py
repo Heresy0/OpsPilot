@@ -11,12 +11,25 @@ from storage.repairs import PostgresRepairs, MemoryRepairs
 from incidents.support import interrupted_result, now
 
 
+MIGRATIONS = (
+    '001_incidents.sql', '002_repairs.sql', '003_workflow_recovery.sql',
+    '004_alert_delivery.sql', '005_operations.sql', '006_event_links.sql',
+)
+
+
 class PostgresRunStore(PostgresIncidents, PostgresRepairs):
     def __init__(self, dsn):
         self.dsn = dsn
-        self.pool = ConnectionPool(dsn, min_size=1, max_size=4, timeout=5,
+        self.pool = ConnectionPool(dsn, min_size=1, max_size=4, timeout=5, open=True,
                                    kwargs={"row_factory": dict_row, "connect_timeout": 5, "options": "-c statement_timeout=10000"})
-        self.pool.wait(timeout=8)
+        try:
+            self.pool.wait(timeout=8)
+            self._migrate()
+        except Exception:
+            self.pool.close()
+            raise
+
+    def _migrate(self):
         with self.pool.connection() as conn:
             # 串行执行首次迁移，已初始化的数据库结构直接跳过 DDL。
             # 诊断持有行锁时，重新执行 ALTER TABLE IF NOT EXISTS
@@ -24,7 +37,9 @@ class PostgresRunStore(PostgresIncidents, PostgresRepairs):
             conn.execute('SELECT pg_advisory_xact_lock(724196031)')
             installed = conn.execute("SELECT to_regclass('incident_schema_versions') AS name").fetchone()['name']
             versions = {row['version'] for row in conn.execute('SELECT version FROM incident_schema_versions')} if installed else set()
-            if 5 in versions:
+            if versions != set(range(1, len(versions) + 1)) or len(versions) > len(MIGRATIONS):
+                raise RuntimeError(f'不支持的工单库版本记录 {sorted(versions)}')
+            if len(versions) == len(MIGRATIONS):
                 return
             migrations = Path(__file__).parent / 'migrations'
             if 3 not in versions:
@@ -39,12 +54,8 @@ class PostgresRunStore(PostgresIncidents, PostgresRepairs):
                     run_id TEXT NOT NULL REFERENCES research_runs(run_id) ON DELETE CASCADE,
                     seq BIGINT NOT NULL, event JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                     PRIMARY KEY(run_id, seq))""")
-                conn.execute((migrations / '001_incidents.sql').read_text(encoding='utf-8'))
-                conn.execute((migrations / '002_repairs.sql').read_text(encoding='utf-8'))
-                conn.execute((migrations / '003_workflow_recovery.sql').read_text(encoding='utf-8'))
-            if 4 not in versions:
-                conn.execute((migrations / '004_alert_delivery.sql').read_text(encoding='utf-8'))
-            conn.execute((migrations / '005_operations.sql').read_text(encoding='utf-8'))
+            for migration in MIGRATIONS[len(versions):]:
+                conn.execute((migrations / migration).read_text(encoding='utf-8'))
 
     def setup_checkpoints(self):
         import psycopg

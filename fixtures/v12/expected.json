@@ -1,0 +1,110 @@
+{
+  "after_each_batch": [
+    {
+      "event": "E1",
+      "active": 1,
+      "total": 1,
+      "new_job": null
+    },
+    {
+      "event": "E1",
+      "active": 1,
+      "total": 1,
+      "new_job": null
+    },
+    {
+      "event": "E1",
+      "active": 2,
+      "total": 2,
+      "new_job": "J1"
+    },
+    {
+      "event": "E1",
+      "active": 1,
+      "total": 2,
+      "new_job": null
+    },
+    {
+      "event": "E1",
+      "active": 0,
+      "total": 2,
+      "new_job": null
+    },
+    {
+      "event": "E2",
+      "active": 1,
+      "total": 1,
+      "new_job": null
+    },
+    {
+      "event": null,
+      "active": null,
+      "total": null,
+      "new_job": "J2"
+    }
+  ],
+  "events": {
+    "E1": {
+      "members": [
+        "A",
+        "B"
+      ],
+      "status": "resolved",
+      "job": "J1",
+      "trigger": "B",
+      "ticket_status": "open"
+    },
+    "E2": {
+      "members": [
+        "C"
+      ],
+      "status": "firing",
+      "job": null
+    }
+  },
+  "standalone": {
+    "D": {
+      "event": null,
+      "job": "J2"
+    }
+  },
+  "legacy": [
+    {
+      "incident_id": "00000004-0000-4000-8000-000000000001",
+      "count": 1,
+      "business_status": "resolved",
+      "revision": 7,
+      "event_id": null
+    },
+    {
+      "incident_id": "00000004-0000-4000-8000-000000000002",
+      "count": 1,
+      "business_status": "open",
+      "revision": 1,
+      "event_id": null
+    },
+    {
+      "incident_id": "00000004-0000-4000-8000-000000000003",
+      "count": 1,
+      "business_status": "open",
+      "revision": 1,
+      "event_id": null
+    }
+  ],
+  "smoke": {
+    "source": "db0ca11",
+    "scenario": "smoke",
+    "seed": 42,
+    "entries": 100,
+    "batch": 10,
+    "instances": 10,
+    "new_jobs": 10,
+    "tickets": 10,
+    "skips": {
+      "NOT_AUTHORIZED": 10
+    },
+    "mismatch": {},
+    "input_sha256": "fa71475ff1db70c512f70d74f5885a7dd876d6f9a4be34312301d2209c7af163",
+    "expected_sha256": "d71dc1a17a7653afb64c037959b1065501e1c977e4088ee645b5898ade5b6799"
+  }
+}
