@@ -31,6 +31,8 @@ class PostgresRepairs:
     def repair_transaction(self, iid, principal, mutation):
         with self.pool.connection() as conn:
             row = self._incident_lock(conn, iid, principal, allow_repair=True)
+            if self._link(conn, iid, principal):
+                raise IncidentError('EVENT_REPAIR_BLOCKED', 403)
             record = conn.execute('SELECT document FROM incident_repairs WHERE incident_id=%s', (iid,)).fetchone()
             plans = record['document'] if record else []
             result = mutation(public_incident(row), plans)
@@ -71,6 +73,8 @@ class MemoryRepairs:
     def repair_transaction(self, iid, principal, mutation):
         with self.lock:
             row = self._incident(iid, principal, allow_repair=True)
+            if self.event_links.get(iid):
+                raise IncidentError('EVENT_REPAIR_BLOCKED', 403)
             plans = deepcopy(self.repair_plans.get(iid, []))
             result = mutation(deepcopy(row), plans)
             self.repair_plans[iid] = plans

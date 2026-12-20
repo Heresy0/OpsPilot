@@ -23,6 +23,8 @@ class Policy(BaseModel):
     environment: str
     rule: str
     severities: list[str] = Field(min_length=1)
+    # Omit the default so queued V1.1 authorizations compare byte-for-byte.
+    allow_events: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     expires_at: AwareDatetime
     cooldown_seconds: int = Field(ge=0)
     daily_calls: int = Field(ge=6, le=10000)
@@ -75,7 +77,7 @@ class DiagnosisQueue:
     def automatic(self, conn, iid, actor, document, rule, *, inserted_revision=None, event=False):
         policy = self.policies.get((actor.tenant_id,actor.user_id,document['service'],document['environment'],rule))
         reason = None
-        if event or not policy or document['reported_severity'] not in policy.severities:
+        if not policy or (event and not policy.allow_events) or document['reported_severity'] not in policy.severities:
             reason = 'NOT_AUTHORIZED'
         elif policy.expires_at <= datetime.now(timezone.utc):
             reason = 'AUTHORIZATION_EXPIRED'
@@ -100,6 +102,12 @@ class DiagnosisQueue:
         policy = self.policies.get((actor.tenant_id,actor.user_id,job['service'],job['environment'],job['rule']))
         if not policy or policy.model_dump(mode='json') != job['policy'] or policy.expires_at <= datetime.now(timezone.utc):
             raise IncidentError('AUTHORIZATION_CHANGED')
+        if self.service._store.event_link(job['incident_id'], actor):
+            if not policy.allow_events:
+                raise IncidentError('EVENT_NOT_AUTHORIZED')
+            # A single scoped read in start_diagnosis verifies every rule and
+            # severity, and freezes the exact snapshot admitted by this lease.
+            return
         source = self.service.services.alert_endpoint(job['service'], job['environment'], actor)
         if not source:
             raise IncidentError('SERVICE_DISABLED')
@@ -150,8 +158,11 @@ class DiagnosisQueue:
 
     def list(self, actor):
         with self.pool.connection() as conn:
-            return conn.execute(f"""SELECT {sql.FIELDS} FROM diagnosis_queue WHERE tenant_id=%s AND user_id=%s
-                ORDER BY state IN ('waiting','leased','running') DESC,created_at DESC LIMIT 100""",
+            return conn.execute(f"""SELECT q.*, l.event_id::text FROM (
+                SELECT {sql.FIELDS} FROM diagnosis_queue WHERE tenant_id=%s AND user_id=%s
+                ORDER BY state IN ('waiting','leased','running') DESC,created_at DESC LIMIT 100
+                ) q LEFT JOIN event_ticket_links l ON l.incident_id=q.incident_id
+                ORDER BY q.state IN ('waiting','leased','running') DESC,q.created_at DESC""",
                 (actor.tenant_id,actor.user_id)).fetchall()
 
     def cancel(self, job_id, actor):

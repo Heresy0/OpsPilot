@@ -136,6 +136,9 @@ def collect(model, executor, context, failures, repairs, *, review_feedback=None
                    'capabilities': executor.capabilities(generic=True), 'tools': tools,
                    'observations': state, 'collection': collection_view(executor),
                    'feedback': feedback, 'review_feedback': review_feedback, 'budget': remaining(context).__dict__}
+        if getattr(executor.provider, 'event_snapshot', None):
+            from workflow.event_context import model_context
+            payload['event_context'] = model_context(executor.provider.event_snapshot)
         if getattr(executor.provider, 'followup_context', None):
             payload['user_followup'] = executor.provider.followup_context
         if questions is not None:
@@ -242,6 +245,9 @@ def make_draft(model, executor, context, failures, repairs, stop, *, questions=N
     if can_finalize(context):
         payload = {'ticket': ticket.model_dump(mode='json', exclude={'scope': {'tenant_id', 'user_id'}}),
                    **draft_input(executor), 'collection': collection_view(executor), 'collection_stop': stop}
+        if getattr(executor.provider, 'event_snapshot', None):
+            from workflow.event_context import model_context
+            payload['event_context'] = model_context(executor.provider.event_snapshot)
         if getattr(executor.provider, 'followup_context', None):
             payload['user_followup'] = executor.provider.followup_context
         if questions is not None:
@@ -339,6 +345,9 @@ def execute_review_rework(model, draft, reviews, executor, context, *, repairs=N
         payload = {**draft_input(executor), 'draft': draft.model_dump(mode='json'),
                    'review_feedback': feedback, 'allowed_target_ids': feedback['allowed_target_ids'],
                    'investigation_questions': questions.context(executor)}
+        if getattr(executor.provider, 'event_snapshot', None):
+            from workflow.event_context import model_context
+            payload['event_context'] = model_context(executor.provider.event_snapshot)
         if getattr(executor.provider, 'followup_context', None):
             payload['user_followup'] = executor.provider.followup_context
         response = call_model(model_for(model, 'investigation'), context, 'revise', REVISION_PROMPT,
@@ -392,7 +401,7 @@ def investigate(model, provider, principal, *, context=None, limits=None, event_
 
 
 def publish(draft, reviews, executor, context, failures, stop, events, ticket, decisions, repairs):
-    from workflow.v2.outcome import SCRAPE_METRICS, only_scrape_failure
+    from workflow.v2.outcome import SCRAPE_METRICS, only_scrape_failure, only_event_signals
     from workflow.v2.review import review_matches, evidence_pack_version
     current_packs = {evidence_pack_version(executor),
                      evidence_pack_version(executor, collection=collection_view(executor))}
@@ -419,9 +428,11 @@ def publish(draft, reviews, executor, context, failures, stop, events, ticket, d
         review = by_id.get(claim.id)
         relation = review.relation if review and review.protocol_status == 'valid' else None
         limited = relation == 'supported' and only_scrape_failure(claim,executor.evidence)
-        if limited:
+        signal_only = relation == 'supported' and only_event_signals(claim, executor.evidence)
+        if limited or signal_only:
             relation = 'insufficient'
-        explanation = ('只能确认监控采集失败，业务可用性和原因尚未核实。' if limited else
+        explanation = ('告警关联可以作为调查线索，尚缺独立的根因证据。' if signal_only else
+                       '只能确认监控采集失败，业务可用性和原因尚未核实。' if limited else
                        review.issue if review else '尚未完成审阅')
         hypotheses.append({'hypothesis_id': claim.id, 'cause': claim.statement, 'level': claim.level,
             'support_refs': [r.model_dump(mode='json') for r in claim.refs],
@@ -455,6 +466,12 @@ def publish(draft, reviews, executor, context, failures, stop, events, ticket, d
     if failed_scrapes:
         gaps.append('监控抓取失败（' + ', '.join(failed_scrapes[:3]) +
                     '）。历史活跃数不能证明故障时进程仍在运行，需独立核对进程、网络与采集端。')
+    event = getattr(executor.provider, 'event_snapshot', None)
+    if event:
+        from workflow.event_context import event_gaps
+        gaps.extend(event_gaps(event, ticket.scope))
+        if 'EVENT_SIGNALS_ONLY' in outcome['run_outcome']['investigation']['blockers']:
+            gaps.append('未取得独立的服务观测，只能核对事件中的监控信号。')
     if not executor.evidence:
         gaps.append('未取得当前观测；不能确认故障机制或服务健康。')
     used_ids = {ref.evidence_id for target in [*draft.facts, *draft.claims, *draft.next_steps]
@@ -481,6 +498,8 @@ def publish(draft, reviews, executor, context, failures, stop, events, ticket, d
                           'model_calls': decisions, 'tool_calls': context.counts['tool_calls']}],
         'events': list(events), 'negotiation': [], 'rework_rounds': 0, 'repairs': repairs['repairs'],
         'memory_enabled': False, 'run_summary': context.summary()}
+    if event:
+        result['event_snapshot'] = deepcopy(event)
     result['final'] = render_report(result)
     return result
 
@@ -495,6 +514,13 @@ def render_report(result):
         lines.extend(f"  - {r['evidence_id']} / {r['field_path']}" for r in fact['refs'])
     lines.extend(['', '## 机制命题与审阅'])
     lines.extend(f"- {h['hypothesis_id']} [{h['status']}] {h['cause']}；{h['evidence_explanation']}" for h in out['hypotheses'])
+    if result.get('event_snapshot'):
+        from workflow.event_context import report_lines
+        lines.extend(report_lines(result['event_snapshot'], result['evidence']))
+        for claim in out['hypotheses']:
+            if claim['counter_refs']:
+                refs = '、'.join(r['evidence_id'] for r in claim['counter_refs'])
+                lines.append(f"- {claim['hypothesis_id']} 的反证引用为 {refs}")
     lines.extend(['', '## 下一步'])
     lines.extend('- ' + a['action'] + '；条件：' + a['condition'] for a in out['recommended_actions'])
     lines.extend('- [待确认] ' + a['action'] + '；' + a['review_reason'] for a in result['pending_actions'])

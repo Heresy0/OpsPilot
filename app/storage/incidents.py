@@ -16,6 +16,15 @@ def check_link(link, document):
         raise IncidentError('EVENT_SCOPE_IMMUTABLE')
 
 
+def check_event_run(link, metadata, revision):
+    snapshot = metadata.get('event_snapshot')
+    if not link and not snapshot:
+        return
+    if (not link or not snapshot or revision != metadata.pop('event_ticket_revision', None)
+            or any(link[k] != snapshot.get(k) for k in (*SCOPE, *REFERENCE, 'source', 'incident_id'))):
+        raise IncidentError('EVENT_LINK_OR_REVISION_CHANGED')
+
+
 def public_incident(row):
     return {**row["document"], **({k: row[k] for k in REFERENCE} if row.get("event_id") else {}),
             **{k: row[k] for k in ("id", "tenant_id", "user_id", "business_status", "revision", "latest_run_id")},
@@ -143,7 +152,9 @@ class PostgresIncidents:
                   metadata.pop('service_limit', None))
             if row["business_status"] in {"investigating", "resolved"}:
                 raise IncidentError("INCIDENT_LOCKED")
-            snapshot = public_incident(row)
+            link = self._link(conn, iid, principal)
+            check_event_run(link, metadata, row['revision'])
+            snapshot = public_incident({**row, **(link or {})})
             followup = execution.get('followup')
             parent = conn.execute('SELECT * FROM research_runs WHERE run_id=%s AND tenant_id=%s AND user_id=%s',
                 (followup['parent_run_id'], principal.tenant_id, principal.user_id)).fetchone() if followup else None
@@ -302,6 +313,7 @@ class MemoryIncidents:
             if row["business_status"] in {"investigating", "resolved"}:
                 raise IncidentError("INCIDENT_LOCKED")
             followup = execution.get('followup')
+            check_event_run(self.event_links.get(iid), metadata, row['revision'])
             parent = self.get(followup['parent_run_id'], principal) if followup else None
             from incidents.followups import prepare_followup
             snapshot, context = prepare_followup(row, parent, execution, principal,

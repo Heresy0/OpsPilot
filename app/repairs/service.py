@@ -94,7 +94,7 @@ class RepairService:
 
     def incident_capabilities(self, iid, principal):
         incident = self.workflow.get_incident(iid, principal)
-        if incident.get('demo_case_id'):
+        if incident.get('demo_case_id') or incident.get('event_id'):
             return []
         binding = self.workflow.services.resolve(incident, principal)
         return self.capabilities(binding)
@@ -186,6 +186,8 @@ class RepairService:
         self.workflow.start()
         store = self.workflow._store
         existing = store.get_incident(iid, principal)
+        if existing and existing.get('event_id'):
+            raise IncidentError('EVENT_REPAIR_BLOCKED', 403)
         prior = next((plan for plan in store.get_repairs(iid, principal) if 'rule_source' in plan), None) if existing else None
         response = {'fingerprint': alert.fingerprint}
         if prior and 'execution_key' in prior:
@@ -237,6 +239,8 @@ class RepairService:
 
     @staticmethod
     def _eligible_engine(run, *, manual=False):
+        if run and run.get('config', {}).get('event_snapshot'):
+            raise IncidentError('EVENT_REPAIR_BLOCKED', 403)
         if run and (run.get('config', {}).get('run_spec', {}).get('engine_id') == 'autonomous_v2'
                     or (run.get('result') or {}).get('engine_id') == 'autonomous_v2'
                     or (run.get('result') or {}).get('repair_eligible') is False):

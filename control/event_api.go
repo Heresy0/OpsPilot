@@ -14,10 +14,10 @@ import (
 )
 
 type eventQuery struct {
-	status, severity string
-	start, end       *time.Time
-	after            pgtype.UUID
-	seq              int64
+	status, severity, incident string
+	start, end                 *time.Time
+	after                      pgtype.UUID
+	seq                        int64
 }
 
 func parseEventQuery(q url.Values, op string) (eventQuery, bool) {
@@ -29,6 +29,12 @@ func parseEventQuery(q url.Values, op string) (eventQuery, bool) {
 		x := v[0]
 		switch {
 		case key == "source" || key == "service" || key == "environment":
+		case op == "snapshot" && key == "incident_id":
+			var job pgtype.UUID
+			if job.Scan(x) != nil {
+				return f, false
+			}
+			f.incident = job.String()
 		case key == "after" && op == "timeline":
 			n, err := strconv.ParseInt(x, 10, 64)
 			if err != nil || n < 1 {
@@ -57,7 +63,7 @@ func parseEventQuery(q url.Values, op string) (eventQuery, bool) {
 			return f, false
 		}
 	}
-	return f, f.start == nil || f.end == nil || f.end.After(*f.start)
+	return f, (op != "snapshot" || f.incident != "") && (f.start == nil || f.end == nil || f.end.After(*f.start))
 }
 
 func (s *PostgresStore) readEvents(ctx context.Context, c config, id, op string, q eventQuery) (any, error) {
@@ -74,6 +80,8 @@ func (s *PostgresStore) readEvents(ctx context.Context, c config, id, op string,
 		return nil, err
 	}
 	switch op {
+	case "snapshot":
+		return snapshotFor(ctx, tx, c, d, q)
 	case "alerts":
 		return listMembers(ctx, tx, d, q)
 	case "timeline":
@@ -87,7 +95,10 @@ func eventEndpoints(mux *http.ServeMux, c config, s *PostgresStore) {
 	if c.tenant == "" || c.owner == "" {
 		return
 	}
-	for op, path := range map[string]string{"list": "", "detail": "/{id}", "alerts": "/{id}/alerts", "timeline": "/{id}/timeline", "ticket": "/{id}/ticket", "seal": "/{id}/seal"} {
+	for op, path := range map[string]string{
+		"list": "", "detail": "/{id}", "alerts": "/{id}/alerts", "timeline": "/{id}/timeline",
+		"ticket": "/{id}/ticket", "seal": "/{id}/seal", "snapshot": "/{id}/snapshot",
+	} {
 		method, token := "GET", c.alertReadToken
 		if op == "ticket" || op == "seal" {
 			method, token = "POST", c.retryToken
@@ -137,6 +148,8 @@ func eventEndpoints(mux *http.ServeMux, c config, s *PostgresStore) {
 			switch {
 			case errors.Is(err, pgx.ErrNoRows):
 				fail(w, 404, "EVENT_NOT_FOUND")
+			case errors.Is(err, errUnconfirmed):
+				fail(w, 409, "DELIVERY_NOT_CONFIRMED")
 			case errors.Is(err, errEventConflict):
 				fail(w, 409, "EVENT_REVISION_CONFLICT")
 			case err != nil:

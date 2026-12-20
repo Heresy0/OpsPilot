@@ -39,7 +39,21 @@ class ScriptedModel:
             options, sources = payload.get('reference_options', []), payload.get('evidence', [])
             choice = next((r for r in options if r['field_path'] == 'message'), None)
             choice = choice or next((r for r in options if r['field_path'] == 'value'), None)
-            if choice:
+            if payload.get('event_context') and not choice:
+                by_id = {row['evidence_id']: row for row in sources}
+                members = [(o['reference_id'], by_id[o['evidence_id']]['payload']) for o in options
+                           if o['field_path'] == 'summary' and by_id[o['evidence_id']]['payload'].get('source_type') == 'event_member']
+                if members:
+                    first, item = members[0]
+                    opposite = [ref for ref, row in members if row['status'] != item['status']]
+                    value = {'claims': [{'statement': '主告警所示监控状态为' + item['summary'],
+                                         'refs': [first], 'counter_refs': opposite[:1], 'level': 'trigger'}],
+                             'next_steps': [{'action': '人工核对监控状态与服务实际可用性。',
+                                             'refs': [ref for ref, _ in members[:3]]}],
+                             'gaps': ['脚本只验证成员引用和反证路径，尚无独立根因结论。']}
+                else:
+                    value = {'claims': [], 'next_steps': [], 'gaps': ['缺少可核查的事件成员。']}
+            elif choice:
                 source = next(s for s in sources if s['evidence_id'] == choice['evidence_id'])
                 source_value = source['payload'].get(choice['field_path'])
                 value = {'claims': [{'statement': '当前来源记录：' + str(source_value)[:220],

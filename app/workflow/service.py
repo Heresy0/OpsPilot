@@ -240,18 +240,34 @@ class WorkflowService:
 
     def start_diagnosis(self, iid, execution, principal, *, queue_claim=None):
         from incidents.support import IncidentError
+
+        def replay():
+            old = self._store.find_diagnosis(iid, execution["request_key"], principal)
+            if old and old["config"]["execution"] != execution:
+                raise IncidentError("REQUEST_KEY_REUSED")
+            return (old["run_id"], True) if old else None
+
         with self._admission_lock:
             if self._closed:
                 raise CapacityExceeded("诊断服务正在关闭。")
             incident = self.get_incident(iid, principal)
-            old = self._store.find_diagnosis(iid, execution["request_key"], principal)
-            if old:
-                if old["config"]["execution"] != execution:
-                    raise IncidentError("REQUEST_KEY_REUSED")
-                return old["run_id"], True
+            if existing := replay():
+                return existing
             if incident["business_status"] in {"investigating", "resolved"}:
                 raise IncidentError("INCIDENT_LOCKED")
+        # Control-plane I/O must not hold the process-wide admission lock or
+        # a ticket transaction. The store rechecks the incident revision.
+        event_snapshot = None
+        if incident.get('event_id'):
+            from workflow.event_context import freeze_event
+            event_snapshot = freeze_event(self, principal, incident, queue_claim)
+        with self._admission_lock:
+            if self._closed:
+                raise CapacityExceeded("诊断服务正在关闭。")
             if not self._capacity.acquire(blocking=False):
+                # Another caller may have admitted the same key during the snapshot read.
+                if existing := replay():
+                    return existing
                 raise CapacityExceeded("执行池已满，请稍后重试。")
             run_id, created, active = str(uuid4()), False, False
             try:
@@ -265,6 +281,10 @@ class WorkflowService:
                         raise IncidentError('SERVICE_DISABLED_OR_CHANGED') from None
                 metadata = self._incident.metadata(execution, incident=incident, principal=principal,
                                                    registry=provider_registry, config=model_config)
+                if event_snapshot:
+                    from storage.recovery import digest
+                    metadata.update(event_snapshot=event_snapshot, event_ticket_revision=incident['revision'])
+                    metadata['run_spec']['event_snapshot_sha256'] = digest(event_snapshot)
                 if execution.get('followup'):
                     scope = self._incident.scope({'incident_snapshot': incident,
                         'tenant_id': principal.tenant_id, 'user_id': principal.user_id,
@@ -282,6 +302,7 @@ class WorkflowService:
                     "query": config["incident_snapshot"]["symptoms"], "thread_id": iid,
                     "tenant_id": principal.tenant_id, "user_id": principal.user_id,
                     "run_spec": config.get('run_spec', {}),
+                    **({'event_snapshot': config['event_snapshot']} if 'event_snapshot' in config else {}),
                     **({'followup_context': config['followup_context']} if 'followup_context' in config else {}),
                     # 凭据仅保存在进程内存中，持久化和公开的运行配置均不包含凭据。
                     "_model_config": model_config, "_provider_registry": provider_registry}

@@ -1,4 +1,5 @@
 """在统一的准入与持久化流程中执行 IT 故障诊断。"""
+from copy import deepcopy
 from api.auth import Principal
 from runtime.context import Limits
 from providers.bound import ticket_for, BoundIncidentProvider
@@ -137,7 +138,14 @@ class IncidentAdapter:
         if not snapshot.get('demo_case_id'):
             from providers.history import ProviderWithHistory
             provider = ProviderWithHistory(provider, self.service._store, self.principal(request))
-            provider.repair_capabilities = self.service.repairs.capabilities(provider.binding)
+            provider.repair_capabilities = [] if snapshot.get('event_id') else self.service.repairs.capabilities(provider.binding)
+        if snapshot.get('event_id'):
+            from storage.recovery import digest
+            frozen = request.get('event_snapshot')
+            if (not frozen or frozen['event_id'] != snapshot['event_id']
+                    or digest(frozen) != request['run_spec'].get('event_snapshot_sha256')):
+                return self.failure(request, context, 'EVENT_SNAPSHOT_MISMATCH')
+            provider.event_snapshot = frozen
         if request.get('followup_context'):
             provider.followup_context = request['followup_context']
         if mode == "scripted_control_only":
@@ -171,7 +179,6 @@ class IncidentAdapter:
         followup = request.get('followup_context')
         if not followup or result.get('followup') == followup:
             return result
-        from copy import deepcopy
         result = {**result, 'followup': deepcopy(followup)}
         if any(submission['observations'] for submission in followup['submissions']):
             result['repair_eligible'] = False
@@ -191,6 +198,10 @@ class IncidentAdapter:
         from providers.fixtures import ProviderError
         from importlib.metadata import version as distribution_version
         spec = request['run_spec']
+        if request['incident_snapshot'].get('event_id'):
+            from storage.recovery import digest
+            if not request.get('event_snapshot') or digest(request['event_snapshot']) != spec.get('event_snapshot_sha256'):
+                return 'EVENT_SNAPSHOT_MISMATCH'
         if spec.get('source_version_full') != implementation_version():
             return 'ENGINE_SOURCE_CHANGED'
         if spec.get('review_policy_version') != REVIEW_POLICY_VERSION or spec['recovery']['schema_version'] != SCHEMA_VERSION:
@@ -230,4 +241,6 @@ class IncidentAdapter:
             'run_spec': request.get('run_spec', {}),
             "final": final or "诊断未完成，请查看运行记录并补充信息或重新诊断。", "memory_enabled": False,
             "run_summary": {**context.summary(), "termination_reason": code}, "evidence": [], "sources": []}
+        if request.get('event_snapshot') and code != 'EVENT_SNAPSHOT_MISMATCH':
+            result['event_snapshot'] = deepcopy(request['event_snapshot'])
         return self.followup_result(request, result)
