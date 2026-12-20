@@ -2,6 +2,8 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import GrafanaDashboard from './GrafanaDashboard.vue'
 import AlertPanel from './AlertPanel.vue'
+import EventPanel from './EventPanel.vue'
+import { eventPath } from './events'
 import OperationsPanel from './OperationsPanel.vue'
 import IncidentPanel from './IncidentPanel.vue'
 import RunbookPanel from './RunbookPanel.vue'
@@ -47,25 +49,27 @@ const workbenchLink: NavigationLink = {
 const runbookLink: NavigationLink = { href: '#/runbooks', label: 'Runbooks', icon: 'book' }
 const monitoringLink: NavigationLink = { href: '#/monitoring', label: 'Grafana 监控', icon: 'gauge' }
 const alertLink: NavigationLink = { href: '#/alerts', label: '告警中心', icon: 'bell' }
+const eventLink: NavigationLink = { href: eventPath, label: '故障事件', icon: 'events' }
 const opsLink: NavigationLink = { href: '#/operations', label: '服务与诊断队列', icon: 'server' }
 const connectionLink: NavigationLink = { href: '#access-token', label: '连接工作台', icon: 'lock' }
 const isOperator = computed(() => identity.value?.role === 'operator')
 const navigation = computed(() => {
   if (!identity.value) return [connectionLink]
   const links = [workbenchLink]
-  if (!props.demo && isOperator.value) links.push(alertLink, opsLink)
+  if (!props.demo && isOperator.value) links.push(alertLink, eventLink, opsLink)
   if (!props.demo) links.push(monitoringLink)
   if (isOperator.value) links.push(runbookLink)
   return links
 })
-const currentLink = computed(() => navigation.value.find(link => link.href === routeHash.value) ?? navigation.value[0]!)
+const pagePath = (hash: string) => hash.startsWith(eventPath + '?') ? eventPath : hash
+const currentLink = computed(() => navigation.value.find(link => link.href === pagePath(routeHash.value)) ?? navigation.value[0]!)
 const showingIncidents = computed(() => currentLink.value === workbenchLink)
 const showingRunbooks = computed(() => currentLink.value === runbookLink)
 const pageIcon = computed(() => currentLink.value === connectionLink ? workbenchLink.icon : currentLink.value.icon)
 const syncNavigation = () => {
   const requested = window.location.hash
   const hash = requested === '#runbook-library' ? runbookLink.href : requested
-  const restricted = hash === runbookLink.href || hash === alertLink.href || hash === opsLink.href
+  const restricted = hash === runbookLink.href || hash === alertLink.href || hash === opsLink.href || pagePath(hash) === eventPath
   const destination = restricted && identity.value && !isOperator.value ? workbenchLink.href : hash
   if (destination !== requested) window.history.replaceState(null, '', destination)
   routeHash.value = destination
@@ -222,6 +226,8 @@ onUnmounted(() => {
           <IncidentPanel ref="incidentPanel" v-show="showingIncidents" :key="identityVersion" :ready="true" :workbench-active="showingIncidents" :tenant-id="identity.tenant_id" :user-id="identity.user_id" :role="identity.role" :demo-incident-id="demo?.incidentId" :fetcher="authenticatedFetch"
             @service-catalog="identity && (serviceCatalog = $event)" />
           <AlertPanel v-if="currentLink === alertLink" :key="identityVersion" :catalog="serviceCatalog"
+            :fetcher="authenticatedFetch" :can-open="!!incidentPanel?.canOpen" @open-incident="openAlertIncident" />
+          <EventPanel v-if="currentLink === eventLink" :key="identityVersion" :catalog="serviceCatalog" :route="routeHash"
             :fetcher="authenticatedFetch" :can-open="!!incidentPanel?.canOpen" @open-incident="openAlertIncident" />
           <OperationsPanel v-if="currentLink === opsLink" :key="identityVersion" :fetcher="authenticatedFetch"
             :can-open="!!incidentPanel?.canOpen" @open-incident="openAlertIncident" @changed="incidentPanel?.reloadServices()" />

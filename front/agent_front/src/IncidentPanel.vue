@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { readEvents } from './sse'
 import ReportView from './ReportView.vue'
+import { at, eventHref, explain, reasons, requestEvent, visibleRefresh, type EventDetail, type Snapshot, type TicketReason } from './events'
 import RepairPanel from './RepairPanel.vue'
 import FollowupPanel from './FollowupPanel.vue'
 import GrafanaEvidence from './GrafanaEvidence.vue'
@@ -10,11 +11,11 @@ import type { RepairRecommendation } from './repairs'
 type Fields = { title: string; symptoms: string; service: string; environment: string; service_version: string;
   purpose: 'diagnosis' | 'status_check';
   start: string; end: string; occurred_at: string; impact: string; reported_severity: string; demo_case_id: string | null }
-type Incident = Fields & { id: string; revision: number; latest_run_id: string | null; business_status: string }
+type Incident = Fields & { id: string; event_id?: string; event_revision?: number; ticket_reason?: TicketReason; updated_at: string; revision: number; latest_run_id: string | null; business_status: string }
 type Demo = { case_id: string; synthetic: boolean; fields: Fields }
 type Service = { service: string; environment: string; service_version: string; metrics: { name: string; unit: string }[]; alerts_enabled?: boolean }
 type Result = { run_id: string; status: string; business_result: string; review_status: string; final: string; execution_mode?: string;
-  engine_id?: string; repair_eligible?: boolean;
+  event_snapshot?: Snapshot; engine_id?: string; repair_eligible?: boolean;
   followup?: { parent_run_id: string; submissions: { submitted_by: string; submitted_at: string; note: string; observations: { source_name: string; service: string; observed_at: string; content: string }[] }[] };
   run_summary: { model_calls?: number; tool_calls?: number; termination_reason?: string; duration_ms?: number };
   purpose?: 'diagnosis' | 'status_check';
@@ -33,6 +34,32 @@ const props = defineProps<{ ready: boolean; workbenchActive: boolean; tenantId: 
   fetcher: (url: string, options?: RequestInit) => Promise<Response> }>()
 const emit = defineEmits<{ 'service-catalog': [catalog: Service[] | null] }>()
 const items = ref<Incident[]>([]), demos = ref<Demo[]>([]), services = ref<Service[]>([]), selected = ref<Incident | null>(null)
+const currentEvent = ref<EventDetail>(), eventProblem = ref('')
+let eventReader: AbortController | undefined
+async function checkEvent() {
+  const ticket = selected.value
+  eventReader?.abort()
+  if (!ticket?.event_id || props.role !== 'operator' || !props.workbenchActive) return
+  const request = eventReader = new AbortController()
+  try {
+    const latest = await requestEvent<EventDetail>(props.fetcher, ticket, '/' + ticket.event_id, request.signal)
+    if (request.signal.aborted) return
+    if (latest.event_id !== ticket.event_id || latest.incident_id !== ticket.id) throw new Error('事件回执待核查。')
+    currentEvent.value = latest
+    eventProblem.value = ''
+  } catch (e) {
+    if (request.signal.aborted) return
+    currentEvent.value = undefined
+    eventProblem.value = e instanceof Error ? e.message : '暂时无法核对事件。'
+  }
+}
+watch([selected, () => props.workbenchActive], () => {
+  currentEvent.value = undefined
+  eventProblem.value = ''
+  void checkEvent()
+})
+visibleRefresh(() => void checkEvent())
+onUnmounted(() => eventReader?.abort())
 const activeTab = ref<TicketTab>('info')
 const creating = ref(false), mobileDetailOpen = ref(false)
 const listHeading = ref<HTMLHeadingElement | null>(null)
@@ -145,7 +172,7 @@ const api = async (url: string, options: RequestInit = {}) => {
   const response = await props.fetcher('/api/v1/' + url, { ...options, signal: options.signal || pageController.signal })
   if (!response.ok) {
     const body = await response.json().catch(() => ({}))
-    throw new Error(typeof body.detail === 'string' ? body.detail : `请求失败 ${response.status}，请检查表单字段`)
+    throw new Error(typeof body.detail === 'string' ? explain(body.detail) : `请求失败 ${response.status}，请检查表单字段`)
   }
   return response
 }
@@ -297,7 +324,7 @@ const start = (queue = false) => guarded(async () => {
     if (!res.ok) {
       if (res.status < 500) { saved.value.pending=undefined; saved.value.queued=false; save() }
       const body = await res.json().catch(()=>({}))
-      throw new Error(typeof body.detail === 'string' ? body.detail : '提交未确认，请重试原请求。')
+      throw new Error(typeof body.detail === 'string' ? explain(body.detail) : '提交未确认，请重试原请求。')
     }
     saved.value.pending = undefined; saved.value.queued=false; save()
     paidAuthorized.value = false
@@ -389,7 +416,7 @@ onUnmounted(() => { alive = false; stopStream(); pageController.abort() })
                 @click="openTicket(row, $event.currentTarget)">
                 <strong>{{ row.title }}</strong>
                 <span class="ticket-meta">
-                  <span>{{ row.service }} · v{{ row.revision }}</span>
+                  <span>{{ row.service }} · v{{ row.revision }}<template v-if="row.event_id"> · 事件主单</template></span>
                   <span class="ticket-status" :data-status="row.business_status">{{ businessLabel(row) }}</span>
                 </span>
               </button>
@@ -417,6 +444,16 @@ onUnmounted(() => { alive = false; stopStream(); pageController.abort() })
               <span v-if="showDiagnosisMeta && runId" role="status">{{ runSummary }}</span>
               <span v-if="showDiagnosisMeta && result">{{ resultSummary }}</span>
             </p>
+            <div v-if="selected?.event_id" class="event-link">
+              <a v-if="role === 'operator'" :href="eventHref(selected, selected.event_id)">故障事件 {{ selected.event_id.slice(0, 8) }} ↗</a>
+              <span v-else>事件主单</span>
+              <span v-if="selected.ticket_reason">{{ reasons[selected.ticket_reason] }} · 建单修订 {{ selected.event_revision }}</span>
+              <span v-if="currentEvent">{{ currentEvent.resolved_at ? '监控恢复于 ' + at(currentEvent.resolved_at)
+                : '监控触发中 ' + currentEvent.active_count + '/' + currentEvent.total_count }}</span>
+              <span v-if="selected.business_status === 'resolved'">人工结案于 {{ at(selected.updated_at) }}</span>
+              <span v-if="eventProblem" role="alert">{{ eventProblem }}</span>
+              <button v-if="role === 'operator'" class="secondary" type="button" @click="checkEvent">核对事件</button>
+            </div>
             <div v-if="selected" ref="tabList" class="ticket-tabs" role="tablist" aria-label="工单详情">
               <button v-for="(tab, index) in tabs" :id="`ticket-${tab.id}-tab`" :key="tab.id" type="button"
                 role="tab" :aria-controls="`ticket-${tab.id}-panel`" :aria-selected="activeTab === tab.id"
@@ -439,25 +476,26 @@ onUnmounted(() => { alive = false; stopStream(); pageController.abort() })
                     </select>
                   </label>
                   <label>已登记服务
-                    <select v-model="chosenService" @change="fillService">
+                    <select v-model="chosenService" :disabled="!!selected?.event_id" @change="fillService">
                       <option value="">请选择真实服务</option>
                       <option v-for="service in services" :key="bindingKey(service)" :value="bindingKey(service)">{{ service.service }} · {{ service.environment }} · {{ service.service_version }}</option>
                     </select>
                   </label>
                   <label>开发案例
-                    <select v-model="chosenDemo" @change="fillDemo">
+                    <select v-model="chosenDemo" :disabled="!!selected?.event_id" @change="fillDemo">
                       <option value="">真实服务 / 自由工单</option>
                       <option v-for="demo in demos" :key="demo.case_id" :value="demo.case_id">{{ demo.case_id }} · {{ demo.fields.title }}（合成）</option>
                     </select>
                   </label>
                 </div>
+                <p v-if="selected?.event_id" class="hint">服务、环境与版本由故障事件绑定。仍可按工单状态修订症状与观测时间。</p>
                 <p v-if="!services.length" class="hint">当前身份没有可见服务。请核对服务登记、用户名大小写，并重启后端加载配置。</p>
                 <p v-if="selectedBinding" class="hint">可用指标：{{ selectedBinding.metrics.map(metric => `${metric.name} (${metric.unit})`).join('、') || '暂无登记指标' }}</p>
               </div>
               <div class="grid">
                 <label>标题<input v-model="form.title" maxlength="160" required /></label>
                 <label>服务<input v-model="form.service" maxlength="80" required readonly /></label>
-                <label>环境<select v-model="form.environment"><option>staging</option><option>production</option></select></label>
+                <label>环境<select v-model="form.environment" :disabled="!!selected?.event_id"><option>staging</option><option>production</option></select></label>
                 <label>服务版本<input v-model="form.service_version" maxlength="40" required readonly /></label>
                 <label>观测开始（本地时间）<input type="datetime-local" step="1" :value="localTime(form.start)" @input="setTime('start', $event)" required /></label>
                 <label>观测结束（最长24小时）<input type="datetime-local" step="1" :value="localTime(form.end)" @input="setTime('end', $event)" required /></label>
@@ -483,7 +521,7 @@ onUnmounted(() => { alive = false; stopStream(); pageController.abort() })
               <p v-if="result.incident_snapshot && result.incident_snapshot.revision !== selected.revision" class="notice">
                 此报告对应工单修订 {{ result.incident_snapshot.revision }}，当前为修订 {{ selected.revision }}。
               </p>
-              <ReportView :text="result.final" :evidence-ids="result.evidence?.map(item => item.evidence_id)" tinted />
+              <ReportView :text="result.final" :snapshot="result.event_snapshot" :current-event="currentEvent" :evidence-ids="result.evidence?.map(item => item.evidence_id)" tinted />
               <p class="hint">诊断完成不等于工单解决。人工确认前请核对原始引用。</p>
               <p v-for="gap in result.output?.missing_information || []" :key="gap">缺口：{{ gap }}</p>
               <p v-if="result.output?.escalation_team">建议升级至：{{ result.output.escalation_team }}</p>
@@ -510,6 +548,7 @@ onUnmounted(() => { alive = false; stopStream(); pageController.abort() })
             <section class="diagnosis-controls" aria-labelledby="diagnosis-heading">
               <h3 id="diagnosis-heading">自主诊断</h3>
               <p class="hint">已保存目的：{{ selected.purpose === 'status_check' ? '状态核查；完成仅表示所列观测已复核，不证明服务全面正常。' : '故障诊断；分析证据支持的原因及处理建议。' }}</p>
+              <p v-if="selected.event_id" class="hint">启动联合诊断时会读取当时的事件快照，最多引用 20 个成员。后续变化不会自动重跑。</p>
               <p v-if="!purposeSaved" class="notice">核查目的已修改，请先保存修订再启动。</p>
               <div class="diagnosis-action-row" :class="{ 'paid-diagnosis': showPaidOptions }">
                 <div class="actions diagnosis-mode"><label>执行模式<select v-model="mode" :disabled="busy || locked || !!saved?.pending" @change="paidAuthorized = false"><option value="scripted_control_only" :disabled="!selected.demo_case_id">免费流程演示（开发案例）</option><option value="live" :disabled="!!demoIncidentId">真实模型（付费）</option></select></label>
@@ -526,10 +565,11 @@ onUnmounted(() => { alive = false; stopStream(); pageController.abort() })
             </section>
 
             <div class="ticket-follow-through">
-              <FollowupPanel v-show="!!result" :key="selected.id + '.followup'" view="submission" :incident="selected" :result="result"
+              <FollowupPanel :current-event="currentEvent" v-show="!!result" :key="selected.id + '.followup'" view="submission" :incident="selected" :result="result"
                 :disabled="busy || repairBusy" :read-only="!!demoIncidentId" :storage-key="key + '.followup.' + selected.id" :fetcher="fetcher"
                 @busy="followupBusy = $event" @started="followupStarted" />
-              <RepairPanel :key="selected.id" :incident="selected" :result="result" :role="role"
+              <p v-if="selected.event_id" class="hint">事件联合诊断只读。监控恢复后仍需人工确认业务结果，结案会停止继续聚合。</p>
+              <RepairPanel v-else :key="selected.id" :incident="selected" :result="result" :role="role"
                 :tenant-id="tenantId" :user-id="userId" :parent-busy="busy || followupBusy" :fetcher="fetcher" @busy="repairBusy = $event" />
               <section v-if="confirmable" class="incident-card">
                 <header class="paper-heading">
@@ -554,7 +594,7 @@ onUnmounted(() => { alive = false; stopStream(); pageController.abort() })
 
           <div v-if="selected" v-show="activeTab === 'history'" id="ticket-history-panel" class="paper-body history-body"
             role="tabpanel" aria-labelledby="ticket-history-tab" tabindex="0">
-            <FollowupPanel :key="selected.id + '.history'" view="history" :incident="selected" :result="result"
+            <FollowupPanel :current-event="currentEvent" :key="selected.id + '.history'" view="history" :incident="selected" :result="result"
               :disabled="busy || repairBusy" :read-only="!!demoIncidentId" :storage-key="key + '.followup.' + selected.id" :fetcher="fetcher" />
           </div>
         </section>
@@ -564,6 +604,10 @@ onUnmounted(() => { alive = false; stopStream(); pageController.abort() })
 </template>
 
 <style scoped>
+.event-link { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-top: 12px; }
+.event-link a { color: var(--lavender-ink); font-weight: 600; text-underline-offset: 3px; }
+.event-link [role=alert] { color: var(--danger); }
+.event-link button { min-height: 32px; padding-block: 4px; }
 .incident-panel { min-width: 0; font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
 .incident-card, .ticket-editor {
   min-width: 0;

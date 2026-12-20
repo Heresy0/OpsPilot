@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
 import ReportView from './ReportView.vue'
+import type { EventDetail, Snapshot } from './events'
 
 type Observation = { source_name: string; service: string; observed_at: string; content: string }
 type Supplement = { parent_run_id: string; revision: number; note: string; observations: Observation[] }
@@ -8,9 +9,9 @@ type Request = { request_key: string; execution_mode: string; model_budget?: num
 type Summary = { model_calls?: number; tool_calls?: number; token_usage?: { input_tokens?: number; output_tokens?: number } }
 type History = { run_id: string; status: string; revision: number; parent_run_id?: string; round?: number; summary: Summary }
 type Result = { run_id: string; status: string; final: string; execution_mode?: string;
-  incident_snapshot?: { revision: number };
+  event_snapshot?: Snapshot; incident_snapshot?: { revision: number };
   followup?: { parent_run_id: string; submissions: { submitted_by: string; submitted_at: string; note: string; observations: Observation[] }[] } }
-const props = defineProps<{ incident: { id: string; revision: number; latest_run_id: string | null; business_status: string;
+const props = defineProps<{ currentEvent?: EventDetail; incident: { id: string; revision: number; latest_run_id: string | null; business_status: string;
   service: string; start: string; end: string; demo_case_id: string | null }; result: Result | null;
   disabled: boolean; readOnly?: boolean; storageKey: string; view?: 'submission' | 'history';
   fetcher: (url: string, options?: RequestInit) => Promise<Response> }>()
@@ -173,7 +174,7 @@ onUnmounted(() => { alive = false; generation++; if (busy.value) emit('busy', fa
     </template>
     <article v-if="historicalReport" aria-label="历史诊断报告">
       <header class="report-heading"><h3>历史报告（只读） · {{ historicalReport.run_id }}</h3><button class="secondary" @click="historicalReport = null">关闭历史报告</button></header>
-      <ReportView :text="historicalReport.final" />
+      <ReportView :text="historicalReport.final" :snapshot="historicalReport.event_snapshot" :current-event="currentEvent" />
     </article>
   </section>
 </template>
