@@ -61,6 +61,7 @@ volumes/
 !/docs/plans/AIOps生产试点实施方案.md
 !/docs/plans/OpsPilot-V1.0开发计划.md
 !/docs/plans/OpsPilot-V1.1开发计划.md
+!/docs/plans/OpsPilot-V1.2开发计划.md
 !/docs/runbooks/OpsPilot-V1.0运行手册.md
 !/docs/runbooks/OpsPilot-V1.1运行手册.md
 /examples/*

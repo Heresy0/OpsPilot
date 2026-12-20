@@ -169,6 +169,7 @@ npm.cmd --prefix front/agent_front ci
 | --- | --- |
 | 部署与恢复 | [Windows 本地启动](README_LOCAL.md) · [基础部署与备份](docs/runbooks/OpsPilot-V1.0运行手册.md) · [热点、限流与回退](docs/runbooks/OpsPilot-V1.1运行手册.md) |
 | 计划与验收 | [生产试点方案](docs/plans/AIOps生产试点实施方案.md) · [V1.0 双服务验收](docs/plans/OpsPilot-V1.0开发计划.md) · [V1.1 告警风暴治理](docs/plans/OpsPilot-V1.1开发计划.md) |
+| 下一版计划 | [V1.2 告警降噪与故障事件聚合](docs/plans/OpsPilot-V1.2开发计划.md) · 待实施 |
 | 工程结构 | [架构与代码导览](examples/architecture.md) · [脚本导航](scripts/README.md) · [归档说明](archive/legacy/README.md) |
 | 业务接入 | [服务登记模板](examples/services.example.json) · [Grafana 与工单图表](front/agent_front/README.md#grafana-监控与工单观测图表) · [MCP 只读工具](examples/mcp-tools.md) |
 | 诊断与知识 | [补充信息与关联诊断](examples/followup-diagnosis.md) · [手册与 pgvector](examples/runbook-rag.md) · [LangGraph 迁移](examples/langgraph-migration.md) |
