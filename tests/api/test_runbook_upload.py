@@ -17,7 +17,7 @@ from api.runbooks import router
 from knowledge.configuration import RunbookRAGConfig
 from knowledge.database import RunbookStore
 from knowledge.retrieval import embed
-from providers.fixtures import ProviderError
+from providers.errors import ProviderError
 from providers.registry import ServiceBinding, ServiceRegistry
 from workflow.dependencies import get_workflow_service
 

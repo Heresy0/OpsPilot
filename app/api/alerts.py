@@ -8,8 +8,8 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationErro
 
 from api.auth import Principal, get_current_principal
 from providers.events import Count, Mode, TicketReason
-from providers.fixtures import ProviderError
-from providers.http import request_json
+from providers.errors import ProviderError
+from providers.http_client import request_json
 from workflow.dependencies import WorkflowService, get_workflow_service
 
 

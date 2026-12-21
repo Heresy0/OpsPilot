@@ -18,13 +18,13 @@ from evals.closed_loop_cases import (PRINCIPAL, SourceWorldProvider, acquired_ke
                                      build_cases, reference_targets)
 from runtime.context import Limits, RunContext
 from tools.executor import ToolExecutor
-from workflow.v2.contracts import Draft, source_facts
-from workflow.v2.outcome import classify_outcome
-from workflow.v2.review import ReviewBatch, evidence_pack_version
+from agents.schemas import Draft, source_facts
+from agents.outcome import classify_outcome
+from agents.review import ReviewBatch, evidence_pack_version
 
 STAGES = ('e2e', 'fixed_rework', 'review')
-SOURCE_FILES = {'review_source_sha256': 'app/workflow/v2/review.py',
-                'challenge_source_sha256': 'app/workflow/v2/challenge.py'}
+SOURCE_FILES = {'review_source_sha256': 'app/agents/review.py',
+                'challenge_source_sha256': 'app/agents/challenge.py'}
 APPLICATION_VARIANTS = {'source_version', 'engine_version', 'engine_source_sha256'}
 
 
@@ -52,7 +52,13 @@ def _normalized(path):
 def _same_source(a, b, relative, baseline_source, candidate_source, notes):
     if a == b:
         return
-    left, right = Path(baseline_source) / relative, Path(candidate_source) / relative
+    def source_path(root):
+        path = Path(root) / relative
+        if relative in SOURCE_FILES.values() and not path.is_file():
+            return Path(root) / 'app/workflow/v2' / path.name
+        return path
+
+    left, right = source_path(baseline_source), source_path(candidate_source)
     _require(left.is_file() and right.is_file(), 'SOURCE_HASH_DIFFERENCE_WITHOUT_SOURCE:' + relative)
     _require(_sha(left) == a and _sha(right) == b, 'SOURCE_FILE_HASH_MISMATCH:' + relative)
     _require(_normalized(left) == _normalized(right), 'CONTROL_SOURCE_CHANGED:' + relative)

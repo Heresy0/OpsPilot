@@ -6,7 +6,7 @@ import unittest
 import httpx
 
 from api.auth import Principal
-from providers.http import HTTPObservationProvider
+from providers.observations import HTTPObservationProvider
 from providers.registry import ServiceBinding, ServiceRegistry
 from scripts.probe_registered_service import probe
 

@@ -347,7 +347,7 @@ def capture_e2e(case, arm, world, model, limits):
     try:
         if arm != 'v2':
             raise ValueError('Legacy execution is archived; restore rollback/pre-legacy-retirement-20261018.')
-        from workflow.v2.engine import investigate
+        from agents.engine import investigate
         result = investigate(model, provider, PRINCIPAL, context=context, limits=limits, event_log=events)
     except Exception as exc:
         result = {'status': 'failed', 'review_status': 'not_performed', 'execution_error': safe_exception(exc),
@@ -375,8 +375,8 @@ def review_inputs(executor):
 
 def capture_review(case, world, model, limits):
     from tools.executor import ToolExecutor
-    from workflow.v2.contracts import parse_draft
-    from workflow.v2.review import review_draft
+    from agents.schemas import parse_draft
+    from agents.review import review_draft
     provider = world.provider(case)
     rows = []
     # Each control is evaluated independently against exactly the same source world.
@@ -513,7 +513,7 @@ def main(argv=None):
                 bundle['stopped'] = 'GLOBAL_PAID_BUDGET_EXHAUSTED'
                 break
             if args.scripted:
-                from workflow.v2.scripted import scripted_model
+                from agents.simulation import scripted_model
                 model = scripted_model(world.provider(case))
             reports = (capture_review(case, world, model, run_limits(args)) if args.stage == 'review'
                        else [capture_e2e(case, arm, world, model, run_limits(args))])

@@ -7,7 +7,7 @@
 """
 from collections import Counter
 
-from workflow.v2.review import evidence_pack_version, review_matches
+from agents.review import evidence_pack_version, review_matches
 
 
 _HARD_STOPS = {

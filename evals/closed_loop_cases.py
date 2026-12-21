@@ -10,7 +10,8 @@ import hashlib
 import json
 
 from api.auth import Principal
-from providers.fixtures import FixtureProvider, ProviderError
+from providers.errors import ProviderError
+from providers.fixtures import FixtureProvider
 from providers.registry import ServiceBinding
 
 VERSION = 'closed-loop-source-controls-v1'

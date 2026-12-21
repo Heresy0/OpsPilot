@@ -2,8 +2,8 @@
 from datetime import datetime, timezone
 import math
 import time
-from providers.fixtures import ProviderError
-from providers.http import request_json
+from providers.errors import ProviderError
+from providers.http_client import request_json
 
 
 def validate_checks(binding, target):

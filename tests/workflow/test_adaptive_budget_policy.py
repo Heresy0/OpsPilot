@@ -3,7 +3,7 @@ import time
 import unittest
 
 from runtime.context import ExecutionError, Limits, RunContext
-from workflow.v2.policy import (can_collect, collection_reservation,
+from agents.policy import (can_collect, collection_reservation,
                                 collect_stop_reason, remaining, stage_quote)
 
 

@@ -8,9 +8,9 @@ from langchain_core.messages import AIMessage
 from runtime.context import ExecutionError, Limits
 from tests.workflow.test_review_closed_loop import prepared
 from tests.tools.test_incident_tools import window
-from workflow.v2.challenge import CHALLENGE_POLICY_VERSION, challenge_supported
-from workflow.v2.rework import rework_feedback
-from workflow.v2.review import review_matches
+from agents.challenge import CHALLENGE_POLICY_VERSION, challenge_supported
+from agents.rework import rework_feedback
+from agents.review import review_matches
 
 
 class Responses:

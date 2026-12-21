@@ -18,7 +18,8 @@ from workflow.dependencies import get_workflow_service
 from providers.bound import catalog, BoundIncidentProvider
 from incidents.support import IncidentError
 from storage.runs import MemoryRunStore
-from workflow.service import WorkflowService, CapacityExceeded
+from workflow.admission import CapacityExceeded
+from workflow.service import WorkflowService
 from evidence.contracts import IncidentsArgs
 from tests.support import TestConfig
 
@@ -218,7 +219,7 @@ class IncidentAPITests(unittest.TestCase):
         self.result(self.start(incident, 'retry'))
 
     def test_live_adapter_injected_free_model_uses_requested_global_budget(self):
-        from workflow.v2.scripted import scripted_model
+        from agents.simulation import scripted_model
         self.service._base_config = TestConfig(api_key='injected-free')
         calls = []
         def factory(*args):

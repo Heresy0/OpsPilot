@@ -236,7 +236,7 @@ class RecoveryStore:
 
 def serializable_error(exc, *, kind='model'):
     from runtime.context import ExecutionError
-    from providers.fixtures import ProviderError
+    from providers.errors import ProviderError
     error_type = ('execution' if isinstance(exc, ExecutionError) else
                   'provider' if isinstance(exc, ProviderError) else 'unexpected')
     if error_type == 'unexpected':
@@ -254,7 +254,7 @@ def raise_saved_error(error):
         from runtime.context import ExecutionError
         raise ExecutionError(error['code'], error['provider'], error['retryable'])
     if error.get('error_type') == 'provider':
-        from providers.fixtures import ProviderError
+        from providers.errors import ProviderError
         raise ProviderError(error['code'], error['retryable'])
     if error.get('error_type') == 'unexpected':
         raise RuntimeError('Previously committed external call failed')

@@ -14,7 +14,7 @@ from api.auth import Principal, get_current_principal
 from knowledge.database import RunbookStore
 from knowledge.ingest import prepare, upload_document
 from knowledge.retrieval import configuration
-from providers.fixtures import ProviderError
+from providers.errors import ProviderError
 from runtime.context import ExecutionError, Limits, MESSAGES, RunContext, activate
 from workflow.dependencies import get_workflow_service
 

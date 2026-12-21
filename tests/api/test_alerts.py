@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from api.auth import Principal, get_current_principal
 from app_main import create_app
 from providers.configuration import validate_configuration
-from providers.fixtures import ProviderError
+from providers.errors import ProviderError
 from providers.registry import ServiceBinding, ServiceRegistry
 from workflow.dependencies import get_workflow_service
 

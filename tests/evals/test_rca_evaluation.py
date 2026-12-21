@@ -221,7 +221,7 @@ class RcaEvaluationTests(unittest.TestCase):
             self.assertEqual([row['repeat'] for row in bundle['scheduled_pending']], [2, 3])
 
     def smoke(self, stage):
-        from workflow.v2.scripted import scripted_model
+        from agents.simulation import scripted_model
         case = public_case()
         spec = worker_case(case, stage, 'diagnostic-one' if stage == 'fixed_review' else None)
         broker = RcaBroker(scripted_model(None), None, 'scripted-free')

@@ -14,7 +14,8 @@ from api.auth import Principal, get_current_principal
 from config.incident import load_environment
 from evidence.contracts import ToolResult
 from providers.configuration import ServiceConfigurationError
-from providers.fixtures import FixtureProvider, ProviderError
+from providers.errors import ProviderError
+from providers.fixtures import FixtureProvider
 from providers.registry import ServiceRegistry
 from runtime.context import Limits, RunContext
 from tools.executor import ToolExecutor

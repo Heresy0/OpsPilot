@@ -6,9 +6,9 @@ from tests.workflow.test_autonomous_closed_engine import ClosedModel, P
 from tests.tools.test_incident_tools import executor, window
 from providers.fixtures import FixtureProvider
 from runtime.context import Limits
-from workflow.v2.contracts import parse_draft
-from workflow.v2.engine import investigate, publish
-from workflow.v2.review import review_draft
+from agents.schemas import parse_draft
+from agents.engine import investigate, publish
+from agents.review import review_draft
 
 
 class NoProgressModel(ClosedModel):

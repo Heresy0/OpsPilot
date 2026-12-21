@@ -12,7 +12,7 @@ from unittest.mock import patch
 import httpx
 from api.auth import Principal
 from providers.configuration import read_configuration, validate_configuration
-from providers.http import HTTPObservationProvider
+from providers.observations import HTTPObservationProvider
 from providers.registry import ServiceRegistry
 from runtime.context import RunContext
 from scripts.register_service import main, ROOT
@@ -54,7 +54,7 @@ class EnterpriseServiceTests(unittest.TestCase):
         for profile in ('enterprise-api', 'postgres', 'redis'):
             with self.subTest(profile=profile), tempfile.TemporaryDirectory() as folder:
                 path = Path(folder) / 'services.json'
-                with redirect_stdout(io.StringIO()), patch('providers.http.httpx.Client', side_effect=AssertionError('no network')):
+                with redirect_stdout(io.StringIO()), patch('providers.http_client.httpx.Client', side_effect=AssertionError('no network')):
                     code = main(['template', '--profile', profile, '--service', 'registered-' + profile,
                         '--tenant', 'team', '--user', 'alice', '--version', 'v2', '--owner-team', 'alice',
                         '--output', str(path)])

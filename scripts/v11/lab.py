@@ -28,6 +28,21 @@ PG_POOL = 16
 FLAGS = getattr(sp, 'CREATE_NO_WINDOW', 0)
 
 
+def claim_sql(base: Path) -> str:
+    # Read the SQL sent by pgx after sqlc expands named parameters. Older
+    # baselines embed the statement directly in the store.
+    postgres = base / 'control/internal/postgres'
+    for source, name in (
+        (postgres / 'db/claim.sql.go', 'claimJob'),
+        (postgres / 'dispatch.go', 'claimJobSQL'),
+        (base / 'control/store.go', 'claimJobSQL'),
+    ):
+        if source.is_file():
+            text = source.read_text(encoding='utf-8')
+            return text.split(f'const {name} = `', 1)[1].split('`', 1)[0]
+    raise FileNotFoundError('找不到派发领取语句')
+
+
 def clean_env():
     # No inherited DSNs, provider credentials, local site paths, Redis or model overrides.
     keep = {'SYSTEMROOT', 'WINDIR', 'PATH', 'PATHEXT', 'TEMP', 'TMP', 'HOME', 'LANG',
@@ -320,7 +335,8 @@ class Lab:
                     for row in conn.execute("""SELECT datname,wait_event_type,wait_event,
                            round(extract(epoch FROM clock_timestamp()-query_start)::numeric,3),
                            CASE WHEN query LIKE '%next_job AS (%' OR query LIKE '%pending AS (%' THEN 'claim'
-                                WHEN query LIKE '%SELECT EXISTS%opspilot_control.incident_jobs%' THEN 'ready'
+                                WHEN query LIKE '-- name: Dispatchable %'
+                                  OR query LIKE '%SELECT EXISTS%opspilot_control.incident_jobs%' THEN 'ready'
                                 WHEN query LIKE '%UPDATE opspilot_control.incident_jobs%' THEN 'finish'
                                 WHEN query LIKE '%INSERT INTO opspilot_control.alerts%' THEN 'ingest'
                                 ELSE 'other' END
@@ -330,12 +346,7 @@ class Lab:
                     if slow and not (self.out/'claim-plan.json').exists():
                         # EXPLAIN only, never execute or claim from the sampler.
                         base = self.exe.parent if (self.exe.parent/'control').is_dir() else ROOT
-                        # The V1.1 baseline still embeds the claim in the root package.
-                        source = base/'control/internal/postgres/dispatch.go'
-                        if not source.is_file():
-                            source = base/'control/store.go'
-                        sql_text = source.read_text(encoding='utf-8')
-                        claim = sql_text.split('const claimJobSQL = `',1)[1].split('`',1)[0]
+                        claim = claim_sql(base)
                         with conn.transaction():
                             conn.execute('SET LOCAL plan_cache_mode=force_generic_plan')
                             conn.execute('PREPARE qa_claim AS '+claim)
@@ -398,7 +409,8 @@ class Lab:
                 continue
             if 'next_job AS (' in query:
                 plans.append(result['Plan'])
-            elif 'SELECT EXISTS' in query and 'opspilot_control.incident_jobs' in query:
+            elif query.startswith('-- name: Dispatchable ') or (
+                    'SELECT EXISTS' in query and 'opspilot_control.incident_jobs' in query):
                 probes.append(result['Plan'])
         save(self.out/'slow-plans.json',plans[:20])
         save(self.out/'slow-readiness-plans.json',probes[:20])

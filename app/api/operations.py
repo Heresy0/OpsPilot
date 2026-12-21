@@ -5,10 +5,10 @@ from storage import queue as queue_sql
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from api.auth import Principal, get_current_principal
-from api.incidents import call
+from api.common import call
 from providers.operations import directory, edit
-from providers.http import request_json
-from providers.fixtures import ProviderError
+from providers.http_client import request_json
+from providers.errors import ProviderError
 from workflow.dependencies import WorkflowService, get_workflow_service
 
 router = APIRouter(prefix='/api/v1', tags=['operations'])

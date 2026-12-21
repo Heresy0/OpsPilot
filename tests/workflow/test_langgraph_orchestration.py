@@ -9,8 +9,8 @@ from langchain_core.callbacks import BaseCallbackHandler
 from api.auth import Principal
 from providers.fixtures import FixtureProvider
 from runtime.context import Limits, RunContext
-from workflow.v2 import engine, graph
-from workflow.v2.scripted import scripted_model
+from agents import engine, graph
+from agents.simulation import scripted_model
 
 
 class StageObserver(BaseCallbackHandler):

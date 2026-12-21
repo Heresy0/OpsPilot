@@ -21,7 +21,7 @@ from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.evaluate_frozen_versions import (LIMITS, SETTINGS, ModelBroker, ProxyModel,
+from scripts.evaluate_frozen_versions import (LIMITS, SETTINGS, frozen_modules, ModelBroker, ProxyModel,
     WorkerTransport, RPC_PREFIX, application_freeze, fingerprint, normalize_report,
     safe_error, write_json, _loaded_application_paths, _worker_provider, _refs)
 
@@ -31,7 +31,7 @@ ARM_CONFIGS = {name: {'limits': {**LIMITS, 'model_calls': calls}, 'max_new_reads
                for name, calls, reads in (('m12_r2', 12, 2), ('m12_r4', 12, 4),
                                          ('m16_r2', 16, 2), ('m16_r4', 16, 4))}
 ADAPTER_POLICY = {'version': 'budget-matrix-rework-reads-v1',
-    'target': 'workflow.v2.engine.collect', 'condition': "phase == 'review_rework'",
+    'target': 'agents.engine.collect', 'condition': "phase == 'review_rework'",
     'overrides': ['max_new_reads'], 'applied_to_every_arm': True,
     'source_files_modified': False, 'all_other_arguments_preserved': True}
 EVALUATION_FILES = ('scripts/evaluate_budget_matrix.py', 'evals/budget_matrix_cases.py',
@@ -233,6 +233,9 @@ def install_budget_adapter(engine, arm, events):
     audit = {'policy': deepcopy(ADAPTER_POLICY), 'arm': arm,
              'max_new_reads': ARM_CONFIGS[arm]['max_new_reads'], 'calls': []}
 
+    if getattr(engine, '__name__', None) == 'workflow.v2.engine':
+        audit['policy']['target'] = 'workflow.v2.engine.collect'
+
     def adapted(*args, **kwargs):
         phase = kwargs.get('phase', 'collect')
         if phase == 'review_rework':
@@ -286,15 +289,13 @@ def normalize_controls(batch, controls):
 
 def fixed_rework(spec, provider, principal, models, context, events):
     from tools.executor import ToolExecutor
-    from workflow.v2.contracts import parse_draft
-    from workflow.v2.review import review_draft
-    from workflow.v2.engine import execute_review_rework, run_challenge, publish, collection_view
+    engine, review_module, schemas = frozen_modules()
     executor = ToolExecutor(provider, principal, context.scope, context, role='single')
     provider._evaluation_executor = executor
     for check in spec['initial_checks']:
         executor.execute(check['tool'], check['args'])
     raw = resolve_fixed_draft(spec['fixed_draft'], executor)
-    draft, errors = parse_draft(raw, executor)
+    draft, errors = schemas.parse_draft(raw, executor)
     if errors:
         raise ValueError('Fixed draft does not validate')
     repairs = {'repairs': 0, 'reviewer_repairs': 0}
@@ -302,26 +303,26 @@ def fixed_rework(spec, provider, principal, models, context, events):
     prefix = {'fixed_prefix': {'draft': raw, 'source_checks': deepcopy(spec['initial_checks']),
                               'is_fully_autonomous_e2e': False}, 'drafts': drafts}
     provider._evaluation_native = prefix
-    review = review_draft(models['reviewer'], draft, executor, context, repairs=repairs,
-                          collection=collection_view(executor))
+    review = review_module.review_draft(models['reviewer'], draft, executor, context, repairs=repairs,
+                          collection=engine.collection_view(executor))
     primary = review.model_dump(mode='json')
-    review, challenge = run_challenge(models, draft, review, executor, context)
+    review, challenge = engine.run_challenge(models, draft, review, executor, context)
     first = {'draft': draft.model_dump(mode='json'), 'review': review.model_dump(mode='json'),
-             'primary_review': primary, 'collection': deepcopy(collection_view(executor)),
+             'primary_review': primary, 'collection': deepcopy(engine.collection_view(executor)),
              'evidence': [row.model_dump(mode='json') for row in executor.evidence.values()],
              'run_summary': context.summary()}
     prefix.update(first_pass=first, primary_review=primary, challenges=[challenge])
-    draft, review, audit = execute_review_rework(models, draft, review, executor, context,
+    draft, review, audit = engine.execute_review_rework(models, draft, review, executor, context,
                                                 repairs=repairs, enable_challenge=True)
     if audit.get('performed'):
         drafts.append({'revision': 2, 'draft': draft.model_dump(mode='json')})
-    report = publish(draft, review, executor, context, audit.get('failures', []), 'FINISHED',
+    report = engine.publish(draft, review, executor, context, audit.get('failures', []), 'FINISHED',
                      events, provider.ticket(), audit.get('decisions', 0), repairs)
     report.update(prefix, reworks=[audit], rework_rounds=int(bool(audit.get('performed'))),
         final_draft=draft.model_dump(mode='json'), final_review=review.model_dump(mode='json'),
         reviews=[{'revision': len(drafts), 'review': review.model_dump(mode='json')}],
         challenges=[challenge, *audit.get('challenges', [])],
-        collection=collection_view(executor),
+        collection=engine.collection_view(executor),
         revised_claim_accuracy='pending_independent_audit; initial_target_labels_not_reused')
     return report
 
@@ -336,7 +337,7 @@ def worker_main(source_root):
     if application_freeze(source_root) != initial['application']:
         raise ValueError('Frozen application differs')
     from runtime.context import Limits, RunContext
-    from workflow.v2 import engine
+    engine, _, _ = frozen_modules()
     provider, principal = _worker_provider(initial['case'])
     events = []
     context = RunContext(scope=provider.ticket().scope, limits=Limits(**initial['limits']),
@@ -470,6 +471,8 @@ def make_plan(args, config, specs):
         'reference_kind': 'source_constructed_provisional_not_human_gold',
         'human_semantic_gate': 'pending', 'read_only': True,
         'completion_warning': 'Completion is not diagnosis accuracy.'}
+    if 'app/agents/engine.py' not in plan['application']['app_source_sha256']:
+        plan['adapter_policy']['target'] = 'workflow.v2.engine.collect'
     if declaration:
         for key in ('model', 'model_settings', 'provider_configuration_sha256', 'arm_configs',
                     'application', 'jobs', 'adapter_policy'):

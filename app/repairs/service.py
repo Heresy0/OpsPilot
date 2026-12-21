@@ -6,9 +6,9 @@ import json
 import time
 from uuid import uuid4
 from threading import BoundedSemaphore, Lock
-from api.auth import Principal
+from identity import Principal
 from incidents.support import IncidentError, now
-from providers.fixtures import ProviderError
+from providers.errors import ProviderError
 from pydantic import ValidationError
 from repairs import repairs_enabled
 from repairs.contracts import ACTIONS, RepairProposal, RepairApprovalDetails

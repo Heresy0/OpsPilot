@@ -4,7 +4,7 @@
 
 ## 本次实际改变
 
-[engine.investigate](../app/workflow/v2/engine.py)保留原调用签名，转交 [graph.run_graph](../app/workflow/v2/graph.py)。实际阶段由已编译的 LangGraph `StateGraph` 调度，包含以下七个节点：
+[engine.investigate](../app/agents/engine.py)保留原调用签名，转交 [graph.run_graph](../app/agents/graph.py)。实际阶段由已编译的 LangGraph `StateGraph` 调度，包含以下七个节点：
 
 ```mermaid
 flowchart LR

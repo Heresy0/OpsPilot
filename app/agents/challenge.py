@@ -5,7 +5,6 @@
 已有命题，不能批准新命题或新行动。
 """
 import json
-import time
 from typing import Literal
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -15,8 +14,8 @@ from runtime.schema import compact_schema
 from evidence.contracts import Contract
 from evidence.references import ProtocolError
 from runtime.context import ExecutionError, activate, invoke_chat_model
-from workflow.v2.contracts import ReferenceInput, draft_input, resolve_refs, _error, _validation_errors
-from workflow.v2.review import ReviewBatch, evidence_pack_version, review_matches
+from agents.schemas import ReferenceInput, draft_input, resolve_refs, _error, _validation_errors
+from agents.review import evidence_pack_version, review_matches
 
 CHALLENGE_POLICY_VERSION = 'blind_scope_challenge_v1'
 CHALLENGE_PROMPT = """独立核对原命题的来源覆盖范围。只看原句和全部来源，不控制流程、不调用工具。

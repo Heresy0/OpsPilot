@@ -5,12 +5,13 @@ from pathlib import Path
 from threading import Event, Thread
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
 
-from api.auth import Principal
+from identity import Principal
 from incidents.contracts import DiagnosisRequest
 from incidents.support import IncidentError
-from providers.http import request_json
-from providers.fixtures import ProviderError
+from providers.errors import ProviderError
+from providers.http_client import request_json
 from storage import queue as sql
+from workflow.admission import CapacityExceeded
 
 logger = logging.getLogger('incident.queue')
 
@@ -94,7 +95,7 @@ class DiagnosisQueue:
 
     def cancelled(self, rid):
         with self.pool.connection() as conn:
-            return bool(conn.execute('SELECT 1 FROM diagnosis_queue WHERE run_id=%s AND cancel_requested',(rid,)).fetchone())
+            return sql.cancel_requested(conn, rid)
 
     def verify(self, job, actor):
         if not job['rule']:
@@ -127,7 +128,6 @@ class DiagnosisQueue:
             raise ProviderError('DELIVERY_NOT_CONFIRMED')
 
     def tick(self):
-        from workflow.service import CapacityExceeded
         with self.pool.connection() as conn:
             job = sql.claim(conn, self.limit, self.capacity)
         if not job:
@@ -142,9 +142,7 @@ class DiagnosisQueue:
             retry = code in ('CAPACITY','SERVICE_BUSY') or (isinstance(exc,ProviderError) and job['attempts']<6)
             state = 'waiting' if retry else ('skipped' if job['rule'] else 'failed')
             with self.pool.connection() as conn:
-                conn.execute("""UPDATE diagnosis_queue SET state=%s,reason=%s,lease=NULL,expires_at=NULL,
-                    reserved=CASE WHEN %s THEN reserved ELSE 0 END,updated_at=now()
-                    WHERE id=%s AND lease=%s AND state='leased'""",(state,code,retry,job['id'],job['lease']))
+                sql.release_claim(conn, job, state=state, reason=code, retry=retry)
             return False
 
     def loop(self):
@@ -158,38 +156,22 @@ class DiagnosisQueue:
 
     def list(self, actor):
         with self.pool.connection() as conn:
-            return conn.execute(f"""SELECT q.*, l.event_id::text FROM (
-                SELECT {sql.FIELDS} FROM diagnosis_queue WHERE tenant_id=%s AND user_id=%s
-                ORDER BY state IN ('waiting','leased','running') DESC,created_at DESC LIMIT 100
-                ) q LEFT JOIN event_ticket_links l ON l.incident_id=q.incident_id
-                ORDER BY q.state IN ('waiting','leased','running') DESC,q.created_at DESC""",
-                (actor.tenant_id,actor.user_id)).fetchall()
+            return sql.list_jobs(conn, actor)
 
     def cancel(self, job_id, actor):
         with self.pool.connection() as conn:
-            sql.lock(conn)
-            sql.reconcile(conn)
-            return sql.cancel(conn,job_id,actor)
+            return sql.cancel(conn, job_id, actor)
 
     def pause(self, actor, service, environment, value):
         if not self.service.services.alert_endpoint(service,environment,actor):
             raise IncidentError('OWNER_REQUIRED',403)
         with self.pool.connection() as conn:
-            sql.lock(conn)
-            conn.execute("""INSERT INTO automation_pauses(tenant_id,service,environment,actor,paused)
-                VALUES (%s,%s,%s,%s,%s) ON CONFLICT(tenant_id,service,environment)
-                DO UPDATE SET paused=excluded.paused,actor=excluded.actor,updated_at=now()""",
-                (actor.tenant_id,service,environment,actor.user_id,value))
+            sql.set_paused(conn, actor, service, environment, value)
         return {'paused':value}
 
     def metrics(self):
         with self.pool.connection() as conn:
-            r = conn.execute("""SELECT count(*) FILTER (WHERE state IN ('waiting','leased')) AS depth,
-                count(*) FILTER (WHERE reason='DAILY_BUDGET') AS rejected,
-                greatest(extract(epoch FROM now()-min(created_at) FILTER
-                    (WHERE state IN ('waiting','leased'))),0) AS oldest,
-                count(*) FILTER (WHERE reason='SERVICE_AUTO_QUEUE_FULL') AS capped
-                FROM diagnosis_queue""").fetchone()
+            r = sql.queue_stats(conn)
         seconds, count = sql.lock_stats()
         return (f"opspilot_queue_depth {r['depth']}\n"
                 f"opspilot_queue_oldest_seconds {r['oldest']}\n"

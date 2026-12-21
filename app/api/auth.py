@@ -4,29 +4,17 @@ import hmac
 import json
 import os
 import re
-from dataclasses import dataclass
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+from identity import Principal
 from repairs import repairs_enabled
 
 ROOT = Path(__file__).resolve().parents[2]
 IDENTIFIER = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 bearer = HTTPBearer(auto_error=False)
-
-
-@dataclass(frozen=True)
-class Principal:
-    tenant_id: str
-    user_id: str
-    role: str = "user"
-
-    def bind(self, request):
-        for key in ("tenant_id", "user_id"):
-            if request.get(key) is not None and request[key] != getattr(self, key):
-                raise HTTPException(403, "请求身份与访问令牌不一致。")
-        return {**request, "tenant_id": self.tenant_id, "user_id": self.user_id}
 
 
 def get_current_principal(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)) -> Principal:

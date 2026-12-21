@@ -8,7 +8,7 @@
 
 首次阅读可先看[项目阅读导航](README.md)、[架构导览](architecture.md)和[评估口径](evaluation-guide.md)；按用途找命令见[脚本导航](../scripts/README.md)。本页保留本机环境和历史验收的具体状态。
 
-当前主分支由 [LangGraph 图](../app/workflow/v2/graph.py)管理 v2 阶段。此前图迁移合入提交为 `865329d`；检查点接入前回滚点为 `rollback/pre-checkpoint-recovery-20261019`。[检查点恢复](checkpoint-recovery.md)及后续修复均保留原始根因评估和既有调用记录，提示词和默认预算保持不变。首次接入记录见[检查点验收](../evals/checkpoint-recovery-validation-20261019.json)，后续异常恢复修复与源码指纹见[补充验收](../evals/checkpoint-exception-recovery-validation-20261019.json)，当时的实际前端执行见[真实 Flash 闭环验收](../evals/checkpoint-exception-postfix-live-validation-20261019.json)；此前图迁移边界见[迁移说明](langgraph-migration.md)。
+当前主分支由 [LangGraph 图](../app/agents/graph.py)管理 v2 阶段。此前图迁移合入提交为 `865329d`；检查点接入前回滚点为 `rollback/pre-checkpoint-recovery-20261019`。[检查点恢复](checkpoint-recovery.md)及后续修复均保留原始根因评估和既有调用记录，提示词和默认预算保持不变。首次接入记录见[检查点验收](../evals/checkpoint-recovery-validation-20261019.json)，后续异常恢复修复与源码指纹见[补充验收](../evals/checkpoint-exception-recovery-validation-20261019.json)，当时的实际前端执行见[真实 Flash 闭环验收](../evals/checkpoint-exception-postfix-live-validation-20261019.json)；此前图迁移边界见[迁移说明](langgraph-migration.md)。
 
 ## 运行入口与默认值
 
@@ -31,10 +31,10 @@
 
 | 环节 | 职责与源码 |
 | --- | --- |
-| 自主调查 | [图编排](../app/workflow/v2/graph.py)调用 [engine.py](../app/workflow/v2/engine.py) 的自主循环选择查询或结束；程序验证权限、参数、去重和剩余预算 |
-| 证据与诊断 | [v2 模块](../app/workflow/v2/)生成可追溯的源事实和有限命题；局部契约失败只纠正失败条目 |
-| 逐项审阅 | [review.py](../app/workflow/v2/review.py)分别审阅事实性命题与人工核查建议，绑定条目及证据版本 |
-| 质疑与有界返工 | [engine.py](../app/workflow/v2/engine.py)按条件质疑已支持结论，必要时调查或修订后重新审阅；共用总预算，语义返工最多一次 |
+| 自主调查 | [图编排](../app/agents/graph.py)调用 [collection.py](../app/agents/collection.py) 的自主循环选择查询或结束；程序验证权限、参数、去重和剩余预算 |
+| 证据与诊断 | [v2 模块](../app/agents/)生成可追溯的源事实和有限命题；局部契约失败只纠正失败条目 |
+| 逐项审阅 | [review.py](../app/agents/review.py)分别审阅事实性命题与人工核查建议，绑定条目及证据版本 |
+| 质疑与有界返工 | [engine.py](../app/agents/engine.py)按条件质疑已支持结论，必要时调查或修订后重新审阅；共用总预算，语义返工最多一次 |
 | 保存与交付 | [WorkflowService](../app/workflow/service.py)、[API](../app/api/)和[前端](../front/agent_front/)保存运行，通过 HTTP／SSE 交付报告 |
 
 模型承担调查、诊断、审阅和条件触发的质疑职责；取证执行、查询台账、权限、预算、发布与终止条件由程序负责。服务登记提供可查询能力和数据语义，具体取证路径由模型选择，不为每个服务预写故障决策树。

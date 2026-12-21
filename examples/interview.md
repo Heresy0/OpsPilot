@@ -20,11 +20,11 @@
 
 | 问题 | 回答要点与实现 |
 | --- | --- |
-| 现在使用 LangGraph 吗？ | 当前 [v2 图编排](../app/workflow/v2/graph.py)复用原有阶段函数，调查和返工内部保留有界循环；旧版链路已归档 |
+| 现在使用 LangGraph 吗？ | 当前 [v2 图编排](../app/agents/graph.py)复用原有阶段函数，调查和返工内部保留有界循环；旧版链路已归档 |
 | 是自主取证还是固定规则？ | 模型选择查询；[执行器](../app/tools/executor.py)只落实登记能力、权限、参数和预算 |
 | 是 Tools 还是 MCP？ | 当前是本地 Tools；手册 RAG 作为可选检索工具接入 |
-| 怎样避免返工失控？ | [语义返工](../app/workflow/v2/rework.py)最多一轮、共用总预算、旧批准不继承；结构纠正另行计数 |
-| completed 就是正确吗？ | 不是；[结果分类](../app/workflow/v2/outcome.py)管理完成边界，根因内容由单独评估判断 |
+| 怎样避免返工失控？ | [语义返工](../app/agents/rework.py)最多一轮、共用总预算、旧批准不继承；结构纠正另行计数 |
+| completed 就是正确吗？ | 不是；[结果分类](../app/agents/outcome.py)管理完成边界，根因内容由单独评估判断 |
 | 能展示真实前端吗？ | 已有真实 Flash 与合成观测的[前端验收记录](../evals/frontend-post-retirement-validation-20261018.json)；新机器需单独准备数据库、配置和预算 |
 
 本机更详细的复盘保留在被 Git 忽略的 `docs/`，本页不依赖那些文件。当前环境和每次验收的源码边界以[当前 v2 导览](current-v2.md)及其链接记录为准。

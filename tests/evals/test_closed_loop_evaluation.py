@@ -84,7 +84,7 @@ class ClosedLoopEvaluationTests(unittest.TestCase):
         self.assertEqual({row['value'] for row in case.observations['metrics'] if row['metric'] == 'observed_2'}, {20})
 
     def test_all_fixed_drafts_resolve_only_actually_acquired_source_refs(self):
-        from workflow.v2.contracts import parse_draft
+        from agents.schemas import parse_draft
         for case in self.cases.values():
             with self.subTest(case=case.case_id):
                 executor = self.executor(case)
@@ -156,7 +156,7 @@ class ClosedLoopEvaluationTests(unittest.TestCase):
             return draft, reviews, {'performed': True, 'changed_ids': ['C1'], 'withdrawn_ids': [],
                 'revision_audit': [{'target_id': 'C1', 'operation': 'replace'}], 'failures': []}
 
-        with patch('workflow.v2.engine.execute_review_rework', new=fake):
+        with patch('agents.engine.execute_review_rework', new=fake):
             report = run_fixed_rework(case, 'closed_loop', ReviewControlModel({'C1': 'insufficient'}), self.limits)
         self.assertNotIn('execution_error', report)
         self.assertEqual(len(calls), 1)
@@ -224,7 +224,7 @@ class ClosedLoopEvaluationTests(unittest.TestCase):
             calls.append((enable_rework, context.limits, provider.ticket().scope))
             return {'run_summary': context.summary(), 'evidence': []}
 
-        with patch('workflow.v2.engine.investigate', new=fake):
+        with patch('agents.engine.investigate', new=fake):
             for arm in ('no_rework', 'closed_loop'):
                 run_e2e(self.cases['followup_available'], arm, object(), self.limits)
         self.assertEqual([row[0] for row in calls], [False, True])

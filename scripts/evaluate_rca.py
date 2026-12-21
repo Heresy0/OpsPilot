@@ -23,7 +23,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from evals.rca_contracts import (DEFAULT_MANIFEST, canonical_sha, load_dataset,
     read_json, sha_file, validate_public, validate_public_diagnostics)
-from scripts.evaluate_frozen_versions import (LIMITS, SETTINGS, ProxyModel,
+from scripts.evaluate_frozen_versions import (LIMITS, SETTINGS, frozen_modules, ProxyModel,
     WorkerTransport, RPC_PREFIX, application_freeze, normalize_report, safe_error,
     write_json, _loaded_application_paths, _worker_provider, fixed_review)
 from scripts.evaluate_budget_matrix import MatrixBroker, MemoryPaidBudget
@@ -179,20 +179,19 @@ class RcaBroker(MatrixBroker):
 def sufficient_evidence(spec, provider, principal, models, context, events):
     """Actual tool reads followed by the native diagnostic path; no answer injection."""
     from tools.executor import ToolExecutor
-    from workflow.v2.engine import (make_draft, collection_view, model_for, publish, run_challenge)
-    from workflow.v2.review import review_draft
+    engine, review, _ = frozen_modules()
     executor = ToolExecutor(provider, principal, context.scope, context, role='single')
     provider._evaluation_executor = executor
     for check in spec['initial_checks']:
         executor.execute(check['tool'], check['args'])
     prefix_ids = [row.evidence_id for row in executor.evidence.values()]
     failures, repairs = [], {'repairs': 0, 'reviewer_repairs': 0}
-    draft = make_draft(models, executor, context, failures, repairs,
+    draft = engine.make_draft(models, executor, context, failures, repairs,
                        'FIXED_PUBLIC_PREFIX_COMPLETE', reserve_after=2)
-    primary = review_draft(model_for(models, 'reviewer'), draft, executor, context,
-        repairs=repairs, collection=collection_view(executor))
-    final, challenge = run_challenge(models, draft, primary, executor, context)
-    report = publish(draft, final, executor, context, failures,
+    primary = review.review_draft(engine.model_for(models, 'reviewer'), draft, executor, context,
+        repairs=repairs, collection=engine.collection_view(executor))
+    final, challenge = engine.run_challenge(models, draft, primary, executor, context)
+    report = engine.publish(draft, final, executor, context, failures,
         'FIXED_PUBLIC_PREFIX_COMPLETE', events, provider.ticket(), 0, repairs)
     report.update(drafts=[{'revision': 1, 'draft': draft.model_dump(mode='json')}],
         primary_review=primary.model_dump(mode='json'), final_review=final.model_dump(mode='json'),
@@ -212,7 +211,7 @@ def worker_main(source_root):
     if application_freeze(source_root) != initial['application']:
         raise ValueError('Worker application differs from plan')
     from runtime.context import Limits, RunContext
-    from workflow.v2 import engine
+    engine, _, _ = frozen_modules()
     provider, principal = _worker_provider(initial['case'])
     events = []
     context = RunContext(scope=provider.ticket().scope, limits=Limits(**initial['limits']),
@@ -382,7 +381,7 @@ def run_collection(args, plan, dataset, model=None, budget=None):
     def execute(entry):
         chat = model
         if not args.live:
-            from workflow.v2.scripted import scripted_model
+            from agents.simulation import scripted_model
             chat = scripted_model(None)
         broker = RcaBroker(chat, budget, args.model if args.live else 'scripted-wiring', run_identity=entry)
         case = cases[entry['case_id']]

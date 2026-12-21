@@ -6,16 +6,15 @@
 
 """
 import json
-import time
 from typing import Literal
 
 from pydantic import Field, ValidationError
 
 from runtime.schema import compact_schema
 from evidence.contracts import Contract
-from workflow.v2.contracts import (ClaimInput, Draft, NextStep, NextStepInput,
+from agents.schemas import (ClaimInput, Draft, NextStep, NextStepInput,
                                    parse_draft, source_facts, _error, _validation_errors)
-from workflow.v2.review import evidence_pack_version, review_matches
+from agents.review import evidence_pack_version, review_matches
 
 REWORK_POLICY_VERSION = 'one_semantic_revision_v1'
 

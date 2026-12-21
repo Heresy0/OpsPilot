@@ -25,10 +25,23 @@
 | --- | --- | --- |
 | 1. 接收 | [令牌路由](internal/httpapi/routes.go) → [Webhook](internal/httpapi/server.go) → [标签匹配](internal/routing/config.go) | `POST /api/v1/webhooks/alertmanager` 按令牌、服务和环境筛选条目 |
 | 2. 持久化 | [SaveAlerts](internal/postgres/alerts.go) → [归组与建单](internal/postgres/event_store.go) | 告警实例、事件变更与新增派发同事务写入。重投复用原任务，恢复先到不建单 |
-| 3. 领取 | [工作池](internal/dispatch/pool.go) → [claimNext](internal/dispatch/dispatch.go) → [Claim](internal/postgres/dispatch.go) | 共享池按路由轮转。先核对配额，再取租约。过期任务可重新领取 |
+| 3. 领取 | [工作池](internal/dispatch/pool.go) → [claimNext](internal/dispatch/dispatch.go) → [Claim](internal/postgres/dispatch.go) → [领取 SQL](internal/postgres/queries/claim.sql) | 共享池按路由轮转。先核对配额，再取租约。过期任务可重新领取 |
 | 4. 交付 | [Deliver](internal/dispatch/bridge.go) → [Python 建单接口](../app/api/control_bridge.py) | 派发 ID 同时作为工单 ID。收到一致的回执才标记交付成功 |
 
 手动重试和告警历史见 [重试入口](internal/httpapi/routes.go) 与 [告警查询](internal/httpapi/alerts.go)。[store.go](internal/postgres/store.go) 按顺序嵌入并执行 [schema.sql](internal/postgres/schema.sql)、[v2.sql](internal/postgres/v2.sql) 和 [v3.sql](internal/postgres/v3.sql)。
+
+## 修改数据库查询
+
+日常构建和运行无需安装 sqlc。告警列表、发布记录、路由绑定、派发、积压指标和事件时间线的 SQL 集中在 [queries/](internal/postgres/queries/)。[sqlc 配置](sqlc.yaml)直接读取上面的三份迁移，生成的 Go 代码放在 [db/](internal/postgres/db/)，随查询一起提交。
+
+从 [postgres/](internal/postgres/) 的业务方法看起。`db.New(s.pool)` 复用连接池，事务内用 `db.New(tx)`。批量写入和事件聚合继续由原有的 pgx 事务处理。
+
+改动查询或迁移后，使用 [sqlc 1.31.1](https://downloads.sqlc.dev/1.31.1) 在仓库根目录运行以下命令。CI 也会执行 `sqlc diff`。
+
+```powershell
+sqlc generate -f control/sqlc.yaml
+sqlc diff -f control/sqlc.yaml
+```
 
 ## 故障事件
 

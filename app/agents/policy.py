@@ -4,7 +4,6 @@
 计算。
 """
 from dataclasses import dataclass
-import time
 
 
 @dataclass(frozen=True)

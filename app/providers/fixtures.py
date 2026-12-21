@@ -4,20 +4,11 @@ import json
 import re
 from datetime import datetime
 from pathlib import Path
-from api.auth import Principal
+from identity import Principal, observation_visible
+from providers.errors import ProviderError
 from evidence.contracts import IncidentScope, Ticket
 
 ROOT = Path(__file__).resolve().parents[2] / "fixtures" / "incident"
-
-
-class ProviderError(Exception):
-    def __init__(self, code, retryable=False):
-        self.code, self.retryable = code, retryable
-
-
-def visible(row, principal):
-    return row.get("visibility") == "public_synthetic" or (
-        row.get("tenant_id") == principal.tenant_id and row.get("user_id") == principal.user_id)
 
 
 class FixtureProvider:
@@ -26,7 +17,7 @@ class FixtureProvider:
     def __init__(self, case_id, principal: Principal):
         # 从服务端维护的目录选择样例，避免将模型输入当作文件路径。
         catalog = json.loads((ROOT / "catalog.json").read_text(encoding="utf-8"))
-        entry = next((r for r in catalog if r["case_id"] == case_id and visible(r, principal)), None)
+        entry = next((r for r in catalog if r["case_id"] == case_id and observation_visible(r, principal)), None)
         if entry is None:
             raise ProviderError("CASE_NOT_VISIBLE")
         self._data = json.loads((ROOT / entry["file"]).read_text(encoding="utf-8"))
@@ -65,7 +56,7 @@ class FixtureProvider:
             query = args.query if key == "runbooks" else args.symptoms
             terms = set(re.findall(r"[\w]+", query.casefold()))
             rows = [r for r in data[key] if terms.intersection(set(re.findall(r"[\w]+", r["search_text"].casefold())))
-                    and visible(r, self.principal) and scope.service_version in r["versions"]]
+                    and observation_visible(r, self.principal) and scope.service_version in r["versions"]]
             if key == "runbooks":
                 rows = [r for r in rows if args.category is None or r["category"] == args.category]
             else:
@@ -77,7 +68,7 @@ class FixtureProvider:
         if name == "get_service_owner":
             services.update(scope.allowed_dependencies)
         rows = [r for r in rows if r["service"] in services and r["environment"] == scope.environment
-                and visible(r, self.principal)]
+                and observation_visible(r, self.principal)]
         if hasattr(args, "start"):
             rows = [r for r in rows if args.start <= datetime.fromisoformat(r["timestamp"]) <= args.end]
         # 每个指标的样本数上限和消息大小上限都应优先保留近期观测。

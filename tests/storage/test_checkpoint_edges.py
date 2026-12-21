@@ -13,7 +13,7 @@ from runtime.journal import Journal
 from storage.recovery import RecoveryStore
 from tools.executor import ToolExecutor
 from workflow.recovery import execution_request
-from workflow.v2.questions import InvestigationQuestions
+from agents.questions import InvestigationQuestions
 from tests.checkpoint_support import RecoveryModel, audit
 from tests.storage import test_checkpoint_recovery as controls
 
@@ -94,7 +94,7 @@ class CheckpointEdgeTests(unittest.TestCase):
             return {'read_status': result.status}
         response = {'output': {'embeddings': [{'text_index': 0, 'embedding': [1.0, .5]}]}, 'usage': {'total_tokens': 7}}
         with patch.dict(os.environ, {'CHECKPOINT_FAKE_EMBEDDING_KEY': 'offline-only'}), \
-                patch('providers.http.request_json', return_value=response) as http, \
+                patch('providers.http_client.request_json', return_value=response) as http, \
                 patch.object(BoundIncidentProvider, 'query', query):
             self.store._recovery_fault = fault
             with RecoveryStore.own(self.store, run_id) as backend:

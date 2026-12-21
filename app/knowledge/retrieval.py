@@ -5,7 +5,7 @@ import math
 import os
 
 from knowledge.configuration import RunbookRAGConfig
-from providers.fixtures import ProviderError
+from providers.errors import ProviderError
 from runtime.context import current, ExecutionError
 
 from knowledge.database import SCHEMA, RunbookStore, scope_fields, scope_id
@@ -22,7 +22,7 @@ def valid_vector(vector, dimension):
 
 def embed(texts, config, *, query=False, transport=None, _durable=False):
     """发起一次 HTTP 请求，计入模型调用预算，并记录返回的 Token 用量。"""
-    from providers.http import request_json
+    from providers.http_client import request_json
     if not os.getenv(config.embedding_api_key_env):
         raise ProviderError('PROVIDER_AUTH_MISSING')
     context = current()
@@ -65,7 +65,7 @@ def embed(texts, config, *, query=False, transport=None, _durable=False):
 
 
 def search_runbooks(binding, scope, args, *, transport=None):
-    from providers.http import safe_text
+    from providers.redaction import safe_text
     if (scope.tenant_id, scope.service, scope.environment, scope.service_version) != (
             binding.tenant_id, binding.service, binding.environment, binding.version) or scope.user_id not in binding.users:
         raise ProviderError('SCOPE_DENIED')

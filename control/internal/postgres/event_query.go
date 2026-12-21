@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"opspilot/control/internal/event"
+	"opspilot/control/internal/postgres/db"
 	"opspilot/control/internal/routing"
 )
 
@@ -194,18 +195,17 @@ func listMembers(ctx context.Context, tx pgx.Tx, d eventDetail, q event.Query) (
 }
 
 func listTimeline(ctx context.Context, tx pgx.Tx, d eventDetail, q event.Query) (any, error) {
-	rows, err := tx.Query(ctx, `SELECT seq,event_id::text,revision,action,alert_id::text,job_id::text,
-        actor,reason,occurred_at,occurred_at_ns,received_at FROM opspilot_control.event_timeline
-        WHERE event_id=$1 AND seq>$2 ORDER BY seq LIMIT $3`, d.ID, q.Seq, alertPageSize+1)
+	rows, err := db.New(tx).ListTimeline(ctx, d.ID, q.Seq, alertPageSize+1)
 	if err != nil {
 		return nil, err
 	}
-	items, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (eventEntry, error) {
-		var a eventEntry
-		var ns int16
-		err := r.Scan(&a.Seq, &a.EventID, &a.Revision, &a.Action, &a.Alert, &a.Job, &a.Actor, &a.Reason, &a.Occurred, &ns, &a.Received)
-		a.Occurred = a.Occurred.UTC().Add(time.Duration(ns))
-		return a, err
-	})
-	return pageOf(items, func(a eventEntry) int64 { return a.Seq }), err
+	items := make([]eventEntry, len(rows))
+	for i, row := range rows {
+		items[i] = eventEntry{
+			Seq: row.Seq, EventID: row.EventID, Revision: row.Revision, Action: row.Action,
+			Alert: uuidText(row.AlertID), Job: uuidText(row.JobID), Actor: row.Actor, Reason: row.Reason,
+			Occurred: timestamp(row.OccurredAt, row.OccurredAtNS), Received: row.ReceivedAt,
+		}
+	}
+	return pageOf(items, func(a eventEntry) int64 { return a.Seq }), nil
 }

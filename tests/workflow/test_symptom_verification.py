@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 import httpx
 from providers.registry import ServiceBinding
-from providers.fixtures import ProviderError
+from providers.errors import ProviderError
 from repairs.verification import SymptomVerifier, validate_checks
 
 

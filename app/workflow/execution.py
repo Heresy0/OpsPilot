@@ -1,11 +1,13 @@
 """在统一的准入与持久化流程中执行 IT 故障诊断。"""
 from copy import deepcopy
-from api.auth import Principal
-from runtime.context import Limits
-from providers.bound import ticket_for, BoundIncidentProvider
 from dataclasses import replace
 import hashlib
 import json
+
+from identity import Principal
+from providers.bound import BoundIncidentProvider, ticket_for
+from providers.errors import ProviderError
+from runtime.context import Limits
 
 
 class IncidentAdapter:
@@ -36,7 +38,7 @@ class IncidentAdapter:
                     'extra_body': getattr(config, 'extra_body', {}), 'temperature': 0, 'max_tokens': 2200}
         model_settings_sha256 = hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
         limits = self.limits({'execution': execution}).__dict__
-        from workflow.v2.review import REVIEW_POLICY_VERSION
+        from agents.review import REVIEW_POLICY_VERSION
         from workflow.rollout import configuration_fingerprint
         rollout = getattr(self.service, 'incident_rollout', None)
         variant = rollout.variant if rollout else 'closed_loop'
@@ -58,7 +60,7 @@ class IncidentAdapter:
                                     'shadow': {'requested': False, 'mode': 'offline_snapshot_only',
                                                'production_executed': False, 'production_dual_reads': False,
                                                'can_authorize_repair': False}}}
-        from workflow.v2.engine import ENGINE_VERSION, PROMPT_VERSION
+        from agents.engine import ENGINE_VERSION, PROMPT_VERSION
         engine_version, prompt_version = ENGINE_VERSION, PROMPT_VERSION
         run_spec = {'engine_id': engine, 'engine_version': engine_version,
                     'contract_version': 'atomic_draft_v1',
@@ -84,7 +86,6 @@ class IncidentAdapter:
                 from storage.recovery import digest
                 run_spec['recovery']['fixture_sha256'] = digest(FixtureProvider(incident['demo_case_id'], principal)._data)
         if incident and not incident.get('demo_case_id'):
-            from providers.fixtures import ProviderError
             try:
                 binding = (registry or self.service.services).resolve(incident, principal)
                 run_spec['provider_binding_sha256'] = binding.fingerprint
@@ -99,7 +100,6 @@ class IncidentAdapter:
         snapshot, principal = request['incident_snapshot'], self.principal(request)
         registry = request.get('_provider_registry', self.service.services)
         if not snapshot.get('demo_case_id'):
-            from providers.fixtures import ProviderError
             try:
                 return registry.ticket(snapshot, principal).scope
             except ProviderError:
@@ -117,7 +117,6 @@ class IncidentAdapter:
             if implementation_version() != expected_source:
                 return self.failure(request, context, 'ENGINE_SOURCE_CHANGED')
         registry = request.get('_provider_registry', self.service.services)
-        from providers.fixtures import ProviderError
         expected_binding = request.get('run_spec', {}).get('provider_binding_sha256')
         if expected_binding and not snapshot.get('demo_case_id'):
             try:
@@ -152,7 +151,7 @@ class IncidentAdapter:
             if not snapshot.get('demo_case_id'):
                 return self.failure(request, context, 'LIVE_DIAGNOSIS_REQUIRED', status='partial',
                     final='真实数据源不能使用固定案例脚本诊断；请显式选择live并提供模型和工具预算。')
-            from workflow.v2.scripted import scripted_model
+            from agents.simulation import scripted_model
             models = scripted_model(provider)
         else:
             from agents.models import build_roles
@@ -161,7 +160,7 @@ class IncidentAdapter:
                 return self.failure(request, context, "AUTH_ERROR")
             models = (self.model_factory(config.api_key, config.model) if self.model_factory else
                       build_roles(config.api_key, config.model, base_url=config.base_url, extra_body=config.extra_body))
-        from workflow.v2.engine import investigate
+        from agents.engine import investigate
         result = investigate(models, provider, self.principal(request), context=context, event_log=events,
                              enable_rework=bool(request.get('run_spec', {}).get('enable_rework', False)),
                              enable_challenge=bool(request.get('run_spec', {}).get('enable_challenge', False)))
@@ -185,7 +184,7 @@ class IncidentAdapter:
         if any(submission['observations'] for submission in followup['submissions']):
             result['repair_eligible'] = False
         if 'output' in result:
-            from workflow.v2.engine import render_report
+            from agents.engine import render_report
             result['final'] = render_report(result)
         else:
             from incidents.followups import report_lines
@@ -195,9 +194,8 @@ class IncidentAdapter:
     def resume_error(self, request):
         """校验已持久化的运行记录，无需重建客户端或调用模型。"""
         from runtime.version import implementation_version
-        from workflow.v2.review import REVIEW_POLICY_VERSION
+        from agents.review import REVIEW_POLICY_VERSION
         from storage.recovery import SCHEMA_VERSION
-        from providers.fixtures import ProviderError
         from importlib.metadata import version as distribution_version
         spec = request['run_spec']
         if request['incident_snapshot'].get('event_id'):

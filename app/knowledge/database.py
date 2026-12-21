@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import psycopg
 from psycopg.rows import dict_row
-from providers.fixtures import ProviderError
+from providers.errors import ProviderError
 
 SCHEMA = 'incident_runbook_pgvector_v1'
 

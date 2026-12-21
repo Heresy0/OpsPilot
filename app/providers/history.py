@@ -1,7 +1,7 @@
 """为样例数据源和已登记数据源提供经确认的历史记录，记录仅对其所有者可见。"""
 import re
-from providers.fixtures import ProviderError
-from providers.http import safe_text
+from providers.errors import ProviderError
+from providers.redaction import safe_text
 
 
 def private_history(store, principal, scope, args):

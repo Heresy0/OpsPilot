@@ -10,8 +10,8 @@
 | --- | --- |
 | 谁把告警交给平台？ | [本机同步](../scripts/sopilot_relay.py) → [Go 路由](../control/internal/httpapi/routes.go) → [Webhook](../control/internal/httpapi/server.go)。通用部署也能直接接收 Alertmanager 通知 |
 | 重投为什么不重复建单？ | [控制库](../control/internal/postgres/alerts.go) → [派发器](../control/internal/dispatch/dispatch.go) → [建单接口](../app/api/control_bridge.py) → [工单持久化](../app/storage/incidents.py)。派发 ID 对应同一个工单 ID |
-| 工单已创建，为什么没有开始诊断？ | [工作流服务](../app/workflow/service.py) → [授权与调度](../app/workflow/queueing.py) → [队列](../app/storage/queue.py)。核对自动授权、排队状态和跳过原因 |
-| 如何核查报告？ | [诊断图](../app/workflow/v2/graph.py) → [证据引用](../app/evidence/) → [报告页面](../front/agent_front/src/ReportView.vue)。区分采集失败、业务故障和根因判断 |
+| 工单已创建，为什么没有开始诊断？ | [授权与调度](../app/workflow/queueing.py) → [队列](../app/storage/queue.py) → [准入检查](../app/workflow/admission.py)。核对自动授权、排队状态和跳过原因 |
+| 如何核查报告？ | [诊断图](../app/agents/graph.py) → [证据引用](../app/evidence/) → [报告页面](../front/agent_front/src/ReportView.vue)。区分采集失败、业务故障和根因判断 |
 | 谁能执行修复？ | [服务端开关](../app/repairs/__init__.py)默认关闭。启用后仍需通过[修复接口](../app/api/repairs.py)、[审批和执行](../app/repairs/service.py)及[验证](../app/repairs/verification.py)。业务恢复由值班员核实后结案 |
 
 ## 目录职责
@@ -20,15 +20,16 @@
 | --- | --- |
 | [control/](../control/README.md) | 告警与发布记录、批写、派发、热点和配额 |
 | [monitoring/](../monitoring/) | 告警接收、建单与队列的 Grafana 看板 |
+| [Python 代码导览](../app/README.md) | 从告警建单、诊断准入到 Agent 编排和报告交付 |
 | [app/api/](../app/api/) | 身份、工单、运行、SSE、手册及修复接口 |
 | [app/workflow/](../app/workflow/) | 运行准入、配置冻结、任务执行与存储衔接 |
-| [app/workflow/v2/](../app/workflow/v2/) | 自主调查、诊断条目、逐项审阅、挑战、返工和发布 |
+| [app/agents/](../app/agents/) | 自主调查、诊断条目、逐项审阅、挑战、返工和发布 |
 | [app/runtime/](../app/runtime/) | 调用／时间／输入预算、运行上下文、schema 辅助和应用指纹 |
 | [app/tools/](../app/tools/) | 本地工具契约、参数与范围校验、去重及查询覆盖台账 |
 | [app/providers/](../app/providers/) | 登记的观测与历史来源，以及合成演示来源 |
 | [app/evidence/](../app/evidence/) | 证据快照、不可变引用、源事实和引用边界校验 |
 | [app/knowledge/](../app/knowledge/) | 手册导入、切块、向量索引与检索 |
-| [app/agents/models.py](../app/agents/models.py) | 模型客户端及四个角色的构建；角色行为主要位于 v2 模块 |
+| [app/agents/models.py](../app/agents/models.py) | 模型客户端及四个角色的构建；各角色的行为见同目录下的阶段实现 |
 | [app/storage/](../app/storage/) | 工单、运行、事件和修复记录的持久化 |
 | [app/repairs/](../app/repairs/) | 修复提案、审批、执行前预检、执行器和恢复验证 |
 | [front/agent_front/](../front/agent_front/) | Vue 前端，通过 HTTP／SSE 创建、跟踪和回读运行 |
@@ -40,7 +41,7 @@
 
 ## 当前怎样编排
 
-当前 v2 使用 [LangGraph StateGraph](../app/workflow/v2/graph.py)管理阶段流转，节点复用既有 Python 业务操作；旧版诊断链路继续归档。[API 适配器](../app/workflow/execution.py)按冻结配置调用[调查引擎入口](../app/workflow/v2/engine.py)，普通后端与统一 CLI 默认使用 `autonomous_v2 / closed_loop`。迁移边界与对照见[迁移说明](langgraph-migration.md)。
+当前 v2 使用 [LangGraph StateGraph](../app/agents/graph.py)管理阶段流转，节点复用既有 Python 业务操作；旧版诊断链路继续归档。[API 适配器](../app/workflow/execution.py)按冻结配置调用[调查引擎入口](../app/agents/engine.py)，普通后端与统一 CLI 默认使用 `autonomous_v2 / closed_loop`。迁移边界与对照见[迁移说明](langgraph-migration.md)。
 
 ```mermaid
 flowchart TD
@@ -79,9 +80,9 @@ flowchart TD
 
 ## 纠正、返工与报告
 
-结构化输出纠正使用 [RunContext.claim_repair](../app/runtime/context.py)；语义返工使用独立的 [claim_rework](../app/workflow/v2/rework.py)。后者最多一轮，共用本次总预算。结论或证据变化后重新审阅，旧批准不能直接继承；只改措辞而没有新观测时仍保留原信息缺口。
+结构化输出纠正使用 [RunContext.claim_repair](../app/runtime/context.py)；语义返工使用独立的 [claim_rework](../app/agents/rework.py)。后者最多一轮，共用本次总预算。结论或证据变化后重新审阅，旧批准不能直接继承；只改措辞而没有新观测时仍保留原信息缺口。
 
-[发布逻辑](../app/workflow/v2/engine.py)与[结果分类](../app/workflow/v2/outcome.py)分别处理可交付内容和完成边界。`partial` 仍可生成、保存并返回报告，需结合缺口和中断原因理解。取证、语义支持、交付、人工确认解决与修复执行是不同状态。
+[发布逻辑](../app/agents/report.py)与[结果分类](../app/agents/outcome.py)分别处理可交付内容和完成边界。`partial` 仍可生成、保存并返回报告，需结合缺口和中断原因理解。取证、语义支持、交付、人工确认解决与修复执行是不同状态。
 
 [人工修复提案](controlled-repair.md)是可选流程。默认保留只读建议、人工核查与结案。显式启用平台修复后，新报告还需通过来源与版本准入才能创建提案，operator 分别确认审批和执行。检查点不会重放修复写操作。
 

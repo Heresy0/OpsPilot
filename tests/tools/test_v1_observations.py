@@ -5,9 +5,9 @@ from unittest import TestCase
 from unittest.mock import patch
 from api.auth import Principal
 from evidence.contracts import MetricsArgs
-from providers.fixtures import ProviderError
+from providers.errors import ProviderError
 from providers.registry import ServiceBinding, ServiceRegistry
-from workflow.v2.outcome import only_scrape_failure
+from agents.outcome import only_scrape_failure
 
 
 class SignalTests(TestCase):

@@ -120,7 +120,7 @@ class RcaIntegrationTests(unittest.TestCase):
         self.assertNotEqual(acquired_content_sha(report), acquired_content_sha(altered))
 
     def test_real_native_workers_keep_same_pack_across_all_reference_variants(self):
-        from workflow.v2.scripted import scripted_model
+        from agents.simulation import scripted_model
         from scripts.evaluate_rca import execute_worker
         with tempfile.TemporaryDirectory(dir=ROOT / 'output') as directory:
             data = load_tasks(task_document(directory))

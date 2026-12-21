@@ -17,8 +17,8 @@ class RunbookRAGConfig(BaseModel):
     @field_validator('embedding_url')
     @classmethod
     def endpoint(cls, value):
-        from providers.http import validate_endpoint
-        from providers.fixtures import ProviderError
+        from providers.http_client import validate_endpoint
+        from providers.errors import ProviderError
         try:
             validate_endpoint(value)
         except ProviderError as exc:

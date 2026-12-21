@@ -7,8 +7,8 @@ from types import SimpleNamespace
 from pydantic import ValidationError
 
 from evidence.contracts import Evidence
-from workflow.v2.contracts import Draft
-from workflow.v2.review import ReviewItem, REVIEW_POLICY_VERSION, evidence_pack_version, review_matches
+from agents.schemas import Draft
+from agents.review import ReviewItem, REVIEW_POLICY_VERSION, evidence_pack_version, review_matches
 
 
 POLICY_VERSION = 'v2_manual_repair_v1'

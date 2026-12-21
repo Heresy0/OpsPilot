@@ -6,7 +6,7 @@ from tests.tools.test_incident_tools import executor, window
 from tests.workflow.test_autonomous_closed_engine import ClosedModel, P
 from providers.fixtures import FixtureProvider
 from runtime.context import Limits
-from workflow.v2.engine import make_draft, investigate
+from agents.engine import make_draft, investigate
 
 
 class FinalizationReservationTests(unittest.TestCase):

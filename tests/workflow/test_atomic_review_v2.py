@@ -7,9 +7,9 @@ from langchain_core.messages import AIMessage
 
 from runtime.context import ExecutionError, Limits
 from tests.tools.test_incident_tools import executor, window
-from workflow.v2.contracts import (draft_correction_targets, draft_input, draft_schema,
+from agents.schemas import (draft_correction_targets, draft_input, draft_schema,
                                    merge_drafts, parse_draft, reference_aliases)
-from workflow.v2.review import parse_review, review_draft, review_matches
+from agents.review import parse_review, review_draft, review_matches
 
 
 class Responses:

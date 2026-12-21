@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"opspilot/control/internal/event"
+	"opspilot/control/internal/postgres/db"
 	"opspilot/control/internal/routing"
 )
 
@@ -18,17 +19,19 @@ func (s *Store) BindRoutes(ctx context.Context, routes []routing.Route) error {
 		return err
 	}
 	defer tx.Rollback(ctx)
+	q := db.New(tx)
 	for _, r := range routes {
 		if r.Owner == "" {
 			continue
 		}
-		tag, err := tx.Exec(ctx, `INSERT INTO opspilot_control.route_owners AS old(source,service,environment,tenant_id,owner_id)
-    VALUES($1,$2,$3,$4,$5) ON CONFLICT(source,service,environment) DO UPDATE SET owner_id=old.owner_id
-    WHERE old.owner_id=excluded.owner_id AND old.tenant_id=excluded.tenant_id`, r.Scope.Source, r.Scope.Service, r.Scope.Environment, r.Tenant, r.Owner)
+		bound, err := q.BindRouteOwner(ctx, db.BindRouteOwnerParams{
+			Source: r.Scope.Source, Service: r.Scope.Service, Environment: r.Scope.Environment,
+			TenantID: r.Tenant, OwnerID: r.Owner,
+		})
 		if err != nil {
 			return err
 		}
-		if tag.RowsAffected() != 1 {
+		if bound != 1 {
 			return errors.New("route owner changed; use a new source")
 		}
 	}

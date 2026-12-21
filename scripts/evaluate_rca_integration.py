@@ -191,7 +191,7 @@ def run_collection(args, plan, data, *, model=None, budget=None):
             break
         chat = model
         if not args.live:
-            from workflow.v2.scripted import scripted_model
+            from agents.simulation import scripted_model
             chat = scripted_model(None)
         broker = RcaBroker(chat, budget, plan['model'] if args.live else 'scripted-wiring', run_identity=entry)
         task = tasks[entry['task_id']]

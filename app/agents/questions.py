@@ -8,7 +8,7 @@
 from copy import deepcopy
 import json
 
-from providers.http import safe_text
+from providers.redaction import safe_text
 
 QUESTION_POLICY_VERSION = 'bounded_investigation_questions_v1'
 MAX_QUESTIONS = 3
@@ -177,7 +177,7 @@ class InvestigationQuestions:
         result = self.context(executor)
         result['ticket_resolution'] = 'not_programmatically_determined'
         if draft is not None and reviews is not None:
-            from workflow.v2.review import evidence_pack_version, review_matches
+            from agents.review import evidence_pack_version, review_matches
             compact = [{'name': row['tool'], 'query_profile': row['args'], 'status': row['status'],
                 'truncated': row['truncated'], 'error': row['error'], 'evidence_ids': row['evidence_ids']}
                 for row in _rows(executor)]

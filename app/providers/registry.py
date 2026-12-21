@@ -6,12 +6,12 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol
 from evidence.contracts import Ticket
-from providers.fixtures import ProviderError
+from providers.errors import ProviderError
 
 
 def public_capability(definition, *, metric=False):
     """仅公开白名单内的有限元数据，保护源查询和端点。"""
-    from providers.http import safe_text
+    from providers.redaction import safe_text
     fields = {'description', 'observed_object', 'source', 'version', 'limitations'}
     if metric:
         fields |= {'unit', 'aggregation', 'kind', 'sampling'}
@@ -100,7 +100,7 @@ class ServiceRegistry:
                       'end': datetime.fromisoformat(snapshot['end'])}})
 
     def provider(self, snapshot, principal):
-        from providers.http import HTTPObservationProvider
+        from providers.observations import HTTPObservationProvider
         return (self.provider_factory or HTTPObservationProvider)(
             self.resolve(snapshot, principal), self.ticket(snapshot, principal), principal)
 

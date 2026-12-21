@@ -13,8 +13,8 @@ from runtime.context import Limits, RunContext
 from scripts.compare_autonomous_controls import (ComparabilityError, compare_root, compare_stage, load_bundle,
     main, reproject_report, run_metrics)
 from tools.executor import ToolExecutor
-from workflow.v2.contracts import parse_draft
-from workflow.v2.review import ReviewBatch, evidence_pack_version, parse_review
+from agents.schemas import parse_draft
+from agents.review import ReviewBatch, evidence_pack_version, parse_review
 
 
 class ControlComparisonTests(unittest.TestCase):
@@ -120,7 +120,7 @@ class ControlComparisonTests(unittest.TestCase):
 
     def test_only_verified_source_line_ending_difference_is_accepted(self):
         old = self.root / 'old-source' / 'app/workflow/v2/review.py'
-        new = self.root / 'new-source' / 'app/workflow/v2/review.py'
+        new = self.root / 'new-source' / 'app/agents/review.py'
         old.parent.mkdir(parents=True)
         new.parent.mkdir(parents=True)
         old.write_bytes(b'def review():\n    return True\n')

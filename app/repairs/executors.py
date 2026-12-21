@@ -3,8 +3,8 @@ import re
 import json
 import shutil
 import subprocess
-from providers.http import request_json
-from providers.fixtures import ProviderError
+from providers.http_client import request_json
+from providers.errors import ProviderError
 
 
 class DockerExecutor:

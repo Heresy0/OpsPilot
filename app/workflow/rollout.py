@@ -173,7 +173,7 @@ def _authorized(incident, principal, registry):
     if (incident.get('tenant_id', principal.tenant_id) != principal.tenant_id
             or incident.get('user_id', principal.user_id) != principal.user_id):
         return False
-    from providers.fixtures import ProviderError
+    from providers.errors import ProviderError
     try:
         if incident.get('demo_case_id'):
             from providers.bound import validate_demo

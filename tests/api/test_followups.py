@@ -9,7 +9,7 @@ from unittest.mock import patch
 from tests.api import test_incident_api as controls
 from evidence.model_view import evidence_view
 from incidents.followups import submitted_rows
-from workflow.v2 import engine
+from agents import inference
 
 
 class FollowupAPITests(unittest.TestCase):
@@ -40,11 +40,11 @@ class FollowupAPITests(unittest.TestCase):
         incident, parent_id = self.parent()
         before, events = self.store.get(parent_id), self.store.events(parent_id)
         calls = []
-        original = engine.call_model
+        original = inference.call_model
         def observed(*args, **kwargs):
             calls.append(deepcopy(args[4]))
             return original(*args, **kwargs)
-        with patch.object(engine, 'call_model', side_effect=observed):
+        with patch.object(inference, 'call_model', side_effect=observed):
             rid = self.submit(incident, self.payload(incident, parent_id))['run_id']
             result = self.result(rid)
         self.assertNotEqual(rid, parent_id)

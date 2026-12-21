@@ -27,7 +27,7 @@ class RunbookDocument(BaseModel):
 
 
 def prepare(binding, documents):
-    from providers.http import safe_text
+    from providers.redaction import safe_text
     config = configuration(binding)
     ids, rows = set(), []
     for raw in documents:

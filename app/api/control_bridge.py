@@ -14,7 +14,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from api.auth import IDENTIFIER, Principal
-from api.incidents import call
+from api.common import call
 from incidents.contracts import IncidentCreate
 from providers.events import TicketReason
 from workflow.dependencies import WorkflowService, get_workflow_service

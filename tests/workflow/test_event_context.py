@@ -15,16 +15,17 @@ from evidence.observations import source_statement
 from incidents.contracts import DiagnosisRequest
 from incidents.support import IncidentError
 from providers.bound import catalog
-from providers.fixtures import ProviderError
+from providers.errors import ProviderError
 from providers.registry import ServiceBinding, ServiceRegistry
 from storage.recovery import digest
 from storage.runs import MemoryRunStore
 from tests.event_support import deliver, event_sample
 from tests.support import TestConfig
-from workflow.event_context import EventSnapshot, event_gaps, freeze_event
+from evidence.events import event_gaps
+from workflow.event_context import EventSnapshot, freeze_event
 from workflow.service import WorkflowService
-from workflow.v2.outcome import only_event_signals, only_scrape_failure
-from workflow.v2.scripted import ScriptedModel
+from agents.outcome import only_event_signals, only_scrape_failure
+from agents.simulation import ScriptedModel
 
 
 class EventContextTests(unittest.TestCase):

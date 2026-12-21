@@ -12,12 +12,12 @@ from providers.fixtures import FixtureProvider
 from runtime.context import RunContext
 from storage.recovery import RecoveryConflict, digest, request_digest
 from tools.executor import ToolExecutor
-from workflow.v2 import engine
-from workflow.v2.contracts import parse_draft
-from workflow.v2.questions import InvestigationQuestions
-from workflow.v2.review import evidence_pack_version
-from workflow.v2.scripted import scripted_model
-from workflow.v2.snapshot import capture, restore
+from agents import engine
+from agents.schemas import parse_draft
+from agents.questions import InvestigationQuestions
+from agents.review import evidence_pack_version
+from agents.simulation import scripted_model
+from agents.snapshot import capture, restore
 
 
 class CheckpointSnapshotTests(unittest.TestCase):

@@ -9,8 +9,8 @@ from pydantic import ValidationError
 from api.auth import Principal
 from evidence.contracts import ChangesArgs
 from providers.configuration import ServiceConfig
-from providers.fixtures import ProviderError
-from providers.http import HTTPObservationProvider
+from providers.errors import ProviderError
+from providers.observations import HTTPObservationProvider
 from providers.registry import ServiceBinding, ServiceRegistry
 from runtime.context import RunContext
 from tools.executor import ToolExecutor

@@ -21,7 +21,7 @@ from providers.registry import ServiceBinding, ServiceRegistry
 from storage.runs import MemoryRunStore
 from workflow.dependencies import get_workflow_service
 from workflow.service import WorkflowService
-from workflow.v2.scripted import scripted_model
+from agents.simulation import scripted_model
 
 
 class AutonomousAPITests(unittest.TestCase):

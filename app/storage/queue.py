@@ -177,6 +177,8 @@ def claim(conn, limit, total):
 
 
 def cancel(conn, job_id, actor):
+    lock(conn)
+    reconcile(conn)
     row = conn.execute(f"""UPDATE diagnosis_queue SET cancel_requested=true,
         state=CASE WHEN state='running' THEN state ELSE 'cancelled' END,
         reserved=CASE WHEN state='running' THEN reserved ELSE 0 END,updated_at=now()
@@ -185,3 +187,43 @@ def cancel(conn, job_id, actor):
     if not row:
         raise IncidentError('JOB_NOT_ACTIVE',409)
     return row
+
+
+def cancel_requested(conn, run_id):
+    return bool(conn.execute(
+        'SELECT 1 FROM diagnosis_queue WHERE run_id=%s AND cancel_requested', (run_id,)
+    ).fetchone())
+
+
+def release_claim(conn, job, *, state, reason, retry):
+    """只释放本次领取的租约，重试时保留已预留的预算。"""
+    conn.execute("""UPDATE diagnosis_queue SET state=%s,reason=%s,lease=NULL,expires_at=NULL,
+        reserved=CASE WHEN %s THEN reserved ELSE 0 END,updated_at=now()
+        WHERE id=%s AND lease=%s AND state='leased'""",
+        (state, reason, retry, job['id'], job['lease']))
+
+
+def list_jobs(conn, actor):
+    return conn.execute(f"""SELECT q.*, l.event_id::text FROM (
+        SELECT {FIELDS} FROM diagnosis_queue WHERE tenant_id=%s AND user_id=%s
+        ORDER BY state IN ('waiting','leased','running') DESC,created_at DESC LIMIT 100
+        ) q LEFT JOIN event_ticket_links l ON l.incident_id=q.incident_id
+        ORDER BY q.state IN ('waiting','leased','running') DESC,q.created_at DESC""",
+        (actor.tenant_id, actor.user_id)).fetchall()
+
+
+def set_paused(conn, actor, service, environment, value):
+    lock(conn)
+    conn.execute("""INSERT INTO automation_pauses(tenant_id,service,environment,actor,paused)
+        VALUES (%s,%s,%s,%s,%s) ON CONFLICT(tenant_id,service,environment)
+        DO UPDATE SET paused=excluded.paused,actor=excluded.actor,updated_at=now()""",
+        (actor.tenant_id, service, environment, actor.user_id, value))
+
+
+def queue_stats(conn):
+    return conn.execute("""SELECT count(*) FILTER (WHERE state IN ('waiting','leased')) AS depth,
+        count(*) FILTER (WHERE reason='DAILY_BUDGET') AS rejected,
+        greatest(extract(epoch FROM now()-min(created_at) FILTER
+            (WHERE state IN ('waiting','leased'))),0) AS oldest,
+        count(*) FILTER (WHERE reason='SERVICE_AUTO_QUEUE_FULL') AS capped
+        FROM diagnosis_queue""").fetchone()

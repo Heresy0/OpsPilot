@@ -6,8 +6,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from evidence.contracts import Metric
-from providers.fixtures import ProviderError
-from providers.http import validate_endpoint
+from providers.errors import ProviderError
+from providers.http_client import validate_endpoint
 from providers.logs import LogMapping
 from repairs.verification import validate_checks
 from knowledge.configuration import RunbookRAGConfig

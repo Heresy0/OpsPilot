@@ -1,6 +1,8 @@
 # Keep Go sources and embedded SQL identical on Windows and Linux.
 /control/**/*.go text eol=lf
 /control/**/*.sql text eol=lf
+/control/sqlc.yaml text eol=lf
+/control/internal/postgres/db/*.go linguist-generated=true
 /control/go.mod text eol=lf
 /control/go.sum text eol=lf
 /scripts/start_opspilot_local.ps1 text eol=crlf

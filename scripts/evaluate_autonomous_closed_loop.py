@@ -31,10 +31,10 @@ def limits_for(args):
 
 
 def versions():
-    from workflow.v2 import engine, review, contracts, challenge
+    from agents import engine, review, schemas, challenge
     return {'source_version': implementation_version(), 'engine_version': engine.ENGINE_VERSION,
             'review_policy_version': review.REVIEW_POLICY_VERSION,
-            'contract_version': contracts.CONTRACT_VERSION,
+            'contract_version': schemas.CONTRACT_VERSION,
             'challenge_policy_version': challenge.CHALLENGE_POLICY_VERSION,
             'challenge_prompt_sha256': hashlib.sha256(challenge.CHALLENGE_PROMPT.encode()).hexdigest(),
             'review_prompt_sha256': hashlib.sha256(review.REVIEW_PROMPT.encode()).hexdigest(),
@@ -76,9 +76,9 @@ def context_for(provider, limits):
 
 def run_review(case, model, limits, *, arm='review'):
     from tools.executor import ToolExecutor
-    from workflow.v2.contracts import parse_draft
-    from workflow.v2.review import review_draft
-    from workflow.v2.challenge import challenge_supported
+    from agents.schemas import parse_draft
+    from agents.review import review_draft
+    from agents.challenge import challenge_supported
     provider = SourceWorldProvider(case)
     context, events = context_for(provider, limits)
     executor = ToolExecutor(provider, PRINCIPAL, context.scope, context, role='single')
@@ -110,10 +110,10 @@ def run_review(case, model, limits, *, arm='review'):
 def run_fixed_rework(case, arm, model, limits):
     """Identical fixed prefix; source labels only apply to original fixed targets."""
     from tools.executor import ToolExecutor
-    from workflow.v2.contracts import parse_draft
-    from workflow.v2.review import review_draft
-    from workflow.v2.challenge import challenge_supported
-    from workflow.v2.engine import execute_review_rework, publish, collection_view
+    from agents.schemas import parse_draft
+    from agents.review import review_draft
+    from agents.challenge import challenge_supported
+    from agents.engine import execute_review_rework, publish, collection_view
     provider = SourceWorldProvider(case)
     context, events = context_for(provider, limits)
     executor = ToolExecutor(provider, PRINCIPAL, context.scope, context, role='single')
@@ -155,7 +155,7 @@ def run_fixed_rework(case, arm, model, limits):
 
 
 def run_e2e(case, arm, model, limits):
-    from workflow.v2.engine import investigate
+    from agents.engine import investigate
     if 'enable_rework' not in inspect.signature(investigate).parameters:
         raise ValueError('Engine does not yet support explicit rework ablation')
     provider = SourceWorldProvider(case)
@@ -394,7 +394,7 @@ def main(argv=None):
                 break
             case = cases[case_id]
             if args.scripted:
-                from workflow.v2.scripted import scripted_model
+                from agents.simulation import scripted_model
                 model = scripted_model(SourceWorldProvider(case))
             if args.stage == 'review':
                 report = run_review(case, model, limits_for(args), arm=arm)

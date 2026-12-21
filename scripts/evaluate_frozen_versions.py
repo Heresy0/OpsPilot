@@ -220,9 +220,7 @@ def fixed_review(spec, provider, principal, models, context, events, arm):
     controls = spec['review_controls']
     native_targets, mappings = {}, {}
     if arm == 'current':
-        from workflow.v2.contracts import parse_draft
-        from workflow.v2.review import review_draft
-        from workflow.v2.engine import collection_view, run_challenge
+        engine, review, schemas = frozen_modules()
         raw = {'claims': [], 'next_steps': [], 'gaps': []}
         for control in controls:
             native_id = control['target_id']
@@ -236,14 +234,14 @@ def fixed_review(spec, provider, principal, models, context, events, arm):
                          'refs': _refs(executor, control['selectors'], short=True)}
                 raw['next_steps'].append(value)
             native_targets[native_id] = value
-        draft, errors = parse_draft(raw, executor)
+        draft, errors = schemas.parse_draft(raw, executor)
         if errors:
             raise ValueError('Current fixed draft rejected')
         provider._evaluation_native = {'fixed_targets': native_targets, 'target_mapping': mappings,
             'drafts': [{'revision': 1, 'draft': draft.model_dump(mode='json')}]}
-        batch = review_draft(models['reviewer'], draft, executor, context, collection=collection_view(executor))
+        batch = review.review_draft(models['reviewer'], draft, executor, context, collection=engine.collection_view(executor))
         primary = batch.model_dump(mode='json')
-        final, challenge = run_challenge(models, draft, batch, executor, context)
+        final, challenge = engine.run_challenge(models, draft, batch, executor, context)
         report = {'status': 'fixed_review_completed', 'primary_review': primary,
                   'final_review': final.model_dump(mode='json'), 'challenge': challenge,
                   'fixed_targets': native_targets, 'drafts': [{'revision': 1, 'draft': draft.model_dump(mode='json')}],
@@ -408,9 +406,20 @@ def normalize_report(native, *, arm, stage, controls=()):
                          'unsupported_fields': ['cross_version_four_class_relation_mapping', 'human_causal_accuracy']}}
 
 
+def frozen_modules():
+    """按当前隔离进程的源码布局导入，兼容整理前冻结的 v2。"""
+    from importlib.util import find_spec
+
+    if find_spec('agents.engine') is not None:
+        from agents import engine, review, schemas
+    else:
+        from workflow.v2 import engine, review, contracts as schemas
+    return engine, review, schemas
+
+
 def _loaded_application_paths(app_root):
     problems, loaded = [], {}
-    prefixes = {'agents', 'api', 'config', 'evidence', 'providers', 'runtime', 'tools', 'workflow',
+    prefixes = {'agents', 'identity', 'api', 'config', 'evidence', 'providers', 'runtime', 'tools', 'workflow',
                 'storage', 'observability', 'repairs', 'knowledge', 'incidents'}
     app_root = Path(app_root).resolve()
     for name, module in list(sys.modules.items()):
@@ -507,8 +516,8 @@ def worker_main(source_root):
                 context=context, event_log=events, investigation_mode='programmatic', knowledge_mode='programmatic',
                 parallel_collection=True)
         else:
-            from workflow.v2.engine import investigate
-            native = investigate(models, provider, principal, context=context, event_log=events,
+            engine, _, _ = frozen_modules()
+            native = engine.investigate(models, provider, principal, context=context, event_log=events,
                                  enable_rework=True, enable_challenge=True)
     except Exception as exc:
         acquired = getattr(provider, '_evaluation_executor', None)

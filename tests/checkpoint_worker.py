@@ -25,7 +25,7 @@ from tests.checkpoint_support import audit, service_for, RecoveryModel
 from storage.recovery import RecoveryStore, RecoveryInterrupted, storage_boundary
 from runtime.journal import Journal
 from runtime.context import ExecutionError
-from providers.fixtures import ProviderError
+from providers.errors import ProviderError
 
 scenario = next((arg.split('=', 1)[1] for arg in sys.argv[6:] if arg.startswith('scenario=')), '')
 if 'fixed-clock' in sys.argv[6:]:

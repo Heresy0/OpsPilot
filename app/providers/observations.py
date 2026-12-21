@@ -1,17 +1,18 @@
-"""在限定范围内读取登记的 HTTP 观测。"""
+"""在授权范围内读取指标、日志、变更、手册和就绪状态。"""
 import hashlib
 import json
 import math
-import os
 import re
-import time
 import unicodedata
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
-import httpx
+
 from pydantic import ValidationError
-from providers.fixtures import ProviderError
+
+from providers.errors import ProviderError
+from providers.http_client import read_probe, request_json
 from providers.logs import LogMapping
+from providers.redaction import safe_text
 
 
 CHANGE_LIMIT = 10
@@ -21,92 +22,8 @@ DEPLOYMENT_TIME = re.compile(
     r'(?:\.([0-9]{1,9}))?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])')
 
 
-def validate_endpoint(base):
-    """离线检查和运行时共用的端点校验，不发起请求或读取凭据。"""
-    if not isinstance(base, str):
-        raise ProviderError('ENDPOINT_INVALID')
-    try:
-        parsed = urlsplit(base)
-        parsed.port
-    except (ValueError, TypeError):
-        raise ProviderError('ENDPOINT_INVALID') from None
-    if (parsed.scheme not in {'http', 'https'} or not parsed.hostname or parsed.username or parsed.password
-            or parsed.query or parsed.fragment or parsed.path not in {'', '/'}):
-        raise ProviderError('ENDPOINT_INVALID')
-    if parsed.scheme == 'http' and parsed.hostname not in {'localhost', '127.0.0.1', '::1'}:
-        raise ProviderError('ENDPOINT_TLS_REQUIRED')
-
-
-def _http_client(transport):
-    return httpx.Client(timeout=5, follow_redirects=False, trust_env=False, transport=transport)
-
-
-def _read_json(response, started, *, max_bytes=1_000_000):
-    chunks, size = [], 0
-    for chunk in response.iter_bytes():
-        if time.monotonic() - started > 10:
-            raise ProviderError('TIMEOUT', True)
-        size += len(chunk)
-        if size > max_bytes:
-            raise ProviderError('PROVIDER_RESPONSE_TOO_LARGE')
-        chunks.append(chunk)
-    return json.loads(b''.join(chunks)) if size else {}
-
-
-def request_json(base, method, path, *, params=None, authorization_env=None, transport=None, json_body=None,
-                 bearer_env=None, error_codes=None):
-    validate_endpoint(base)
-    headers = {}
-    if authorization_env:
-        token = os.getenv(authorization_env)
-        if not token:
-            raise ProviderError('PROVIDER_AUTH_MISSING')
-        headers['Authorization'] = token
-    if bearer_env:
-        token = os.getenv(bearer_env)
-        if not token:
-            raise ProviderError('PROVIDER_AUTH_MISSING')
-        headers['Authorization'] = 'Bearer ' + token
-    try:
-        started = time.monotonic()
-        with _http_client(transport) as client:
-            with client.stream(method, base.rstrip('/') + path, params=params, headers=headers, json=json_body) as response:
-                if error_codes and response.status_code in error_codes:
-                    raise ProviderError(error_codes[response.status_code])
-                if response.status_code == 429:
-                    raise ProviderError('RATE_LIMIT', True)
-                if not 200 <= response.status_code < 300:
-                    raise ProviderError('PROVIDER_HTTP_ERROR')
-                return _read_json(response, started)
-    except httpx.TimeoutException:
-        raise ProviderError('TIMEOUT', True) from None
-    except httpx.HTTPError:
-        raise ProviderError('NETWORK_ERROR', True) from None
-    except (ValueError, TypeError):
-        raise ProviderError('PROVIDER_FORMAT_INVALID') from None
-
-
 def _probe_readiness(base, path, transport):
-    validate_endpoint(base)
-    http_status, body, error = None, {}, None
-    try:
-        started = time.monotonic()
-        with _http_client(transport) as client:
-            with client.stream('GET', base.rstrip('/') + path) as response:
-                http_status = response.status_code
-                body = _read_json(response, started, max_bytes=16_384)
-    except httpx.TimeoutException:
-        error = 'TIMEOUT'
-    except httpx.HTTPError:
-        error = 'NETWORK_ERROR'
-    except ProviderError as exc:
-        error = exc.code
-    except (ValueError, TypeError, RecursionError):
-        error = 'PROVIDER_FORMAT_INVALID'
-
-    if not isinstance(body, dict):
-        body = {}
-        error = 'PROVIDER_FORMAT_INVALID'
+    http_status, body, error = read_probe(base, path, transport)
     dependencies = {key: body[key] if body.get(key) in ('up', 'down') else 'unverified'
                     for key in ('database', 'redis', 'milvus')}
     has_down = 'down' in dependencies.values()
@@ -121,16 +38,6 @@ def _probe_readiness(base, path, transport):
     else:
         status, reason = 'passed', None
     return {'http_status': http_status, 'status': status, 'reason': reason, 'dependencies': dependencies}
-
-
-def safe_text(text, *, max_chars=1800):
-    # 仅将脱敏后的日志消息放进模型提示词和证据，避免传入原始日志文档。
-    text = re.sub(r'(?i)\b(bearer|basic)\s+[^\s,;"\'}]+', r'\1 [REDACTED]', str(text))
-    text = re.sub(r'''(?i)(["']?(?:password|token|api[_-]?key|secret|authorization|access_token|refresh_token)["']?\s*[=:]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}]+)''',
-                  r'\1[REDACTED]', text)
-    text = re.sub(r'(?i)([a-z][a-z0-9+.-]*://)[^/@\s]+:[^/@\s]+@', r'\1[REDACTED]@', text)
-    text = re.sub(r'\bsk-[A-Za-z0-9_-]+', '[REDACTED]', text)
-    return text[:max_chars]
 
 
 def _deployment_time(text, start, end):

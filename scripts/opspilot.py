@@ -70,7 +70,7 @@ def serve():
     config = IncidentConfig.from_file()
     factory = None
     if os.getenv('OPSPILOT_DRILL') == 'offline':
-        from workflow.v2.scripted import ScriptedModel
+        from agents.simulation import ScriptedModel
         factory = lambda *_: ScriptedModel(None)
     elif os.getenv('OPSPILOT_DRILL') == 'live':
         from agents.models import build_roles

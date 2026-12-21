@@ -14,10 +14,10 @@ from langgraph.runtime import Runtime
 from evidence.contracts import Ticket
 from runtime.context import Limits, RunContext
 from tools.executor import ToolExecutor
-from workflow.v2.contracts import Draft
-from workflow.v2.policy import collection_reservation, remaining
-from workflow.v2.questions import InvestigationQuestions
-from workflow.v2.review import ReviewBatch
+from agents.schemas import Draft
+from agents.policy import collection_reservation, remaining
+from agents.questions import InvestigationQuestions
+from agents.review import ReviewBatch
 
 ORCHESTRATION_VERSION = 'langgraph_stages_v1'
 
@@ -193,7 +193,7 @@ GRAPH = build_graph()
 
 def run_graph(model, provider, principal, *, context=None, limits=None, event_log=None,
               enable_rework=False, enable_challenge=True):
-    from workflow.v2 import engine
+    from agents import engine
     ticket = provider.ticket()
     provider.authorize(principal, ticket.scope)
     events = event_log if event_log is not None else []
@@ -207,7 +207,7 @@ def run_graph(model, provider, principal, *, context=None, limits=None, event_lo
     # 评估记录同一个执行器的行为，调用参数和策略保持原样。
     executor = engine.ToolExecutor(provider, principal, ticket.scope, context, role='single')
     if getattr(provider, 'event_snapshot', None):
-        from workflow.event_context import event_rows
+        from evidence.events import event_rows
         for row in event_rows(provider.event_snapshot):
             executor.register_snapshot(executor.prepare_snapshot('event_member', row))
     if getattr(provider, 'followup_context', None):
@@ -226,7 +226,7 @@ def run_graph(model, provider, principal, *, context=None, limits=None, event_lo
     if context.journal is not None:
         from storage.checkpoints import FencedPostgresSaver
         from storage.recovery import ResultUnknown, RecoveryConflict
-        from workflow.v2.snapshot import restore
+        from agents.snapshot import restore
         journal = context.journal
         journal.state, journal.run = initial, run
         graph = build_graph(FencedPostgresSaver(journal.backend))
@@ -243,8 +243,8 @@ def run_graph(model, provider, principal, *, context=None, limits=None, event_lo
         except ResultUnknown:
             journal.stage_name = None
             journal.authoritative_counts()
-            from workflow.v2.contracts import source_facts
-            from workflow.v2.review import ReviewBatch
+            from agents.schemas import source_facts
+            from agents.review import ReviewBatch
             state = journal.state
             draft = state.get('draft') or Draft(facts=source_facts(executor), claims=[], next_steps=[], gaps=[])
             draft = draft.model_copy(update={'facts': source_facts(executor),

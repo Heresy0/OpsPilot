@@ -16,7 +16,7 @@ from knowledge.ingest import build_index, prepare, upload_document
 from knowledge.retrieval import search_runbooks
 from evidence.contracts import RunbooksArgs
 from providers.registry import ServiceBinding, ServiceRegistry
-from providers.fixtures import ProviderError
+from providers.errors import ProviderError
 
 
 @unittest.skipUnless(os.getenv('INCIDENT_TEST_RUNBOOK_DSN'),'requires isolated pgvector *_test database')

@@ -35,12 +35,12 @@ npm.cmd --prefix front/agent_front run build:demo
 
 ## 目录导览
 
-跟着一条告警读代码，从 [Go 接收](control/internal/httpapi/server.go) 到[归组策略](control/internal/event/policy.go)、[事务写入](control/internal/postgres/event_store.go)与[工单派发](control/internal/dispatch/bridge.go)，再到 [Python 幂等建单](app/api/control_bridge.py) 和[工作台事件详情](front/agent_front/src/EventView.vue)。联合诊断从[事件上下文](app/workflow/event_context.py)和 [LangGraph 节点编排](app/workflow/v2/graph.py)读起。
+跟着一条告警读代码，从 [Go 接收](control/internal/httpapi/server.go) 到[归组策略](control/internal/event/policy.go)、[事务写入](control/internal/postgres/event_store.go)与[工单派发](control/internal/dispatch/bridge.go)，再到 [Python 幂等建单](app/api/control_bridge.py) 和[工作台事件详情](front/agent_front/src/EventView.vue)。联合诊断从[事件上下文](app/workflow/event_context.py)和 [LangGraph 节点编排](app/agents/graph.py)读起。
 
 | 用途 | 目录与入口 |
 | --- | --- |
 | 接收与派发 | [control/](control/README.md) · Go 服务、控制库、Redis 热点统计 |
-| 工单与诊断 | [app/](app/) · FastAPI、队列、Agent、证据和受控修复 |
+| 工单与诊断 | [Python 代码导览](app/README.md) · FastAPI、队列、Agent、证据和受控修复 |
 | 工作台 | [front/agent_front/](front/agent_front/README.md#按页面查代码) · Vue 页面、报告、SSE 与后端接口 |
 | 启动与运维 | [scripts/](scripts/README.md) · 启停、服务登记、隔离演练与报告复核 |
 | 监控与接入 | [monitoring/](monitoring/) · Grafana 看板　[examples/](examples/README.md) · 配置模板和专题说明 |
@@ -118,7 +118,7 @@ flowchart LR
 | 告警与变更 | [Go 控制服务](control/) 按来源凭据和标签匹配服务。相同告警实例重复投递时复用派发 ID，恢复先到时保留恢复记录。永久失败可人工重试并记录原因。 |
 | 热点治理 | [共享派发池](control/internal/dispatch/pool.go) 按路由轮转。[Redis 统计与限流](control/internal/hotspot/tracker.go) 可选，按服务统计最近一分钟的触发、恢复与新增派发。工作台按登记规则跨页筛选。Redis 中断时保留 PostgreSQL 持久化和派发。 |
 | 服务与队列 | [FastAPI](app/api/) 校验身份和工单归属。[PostgreSQL 队列](app/storage/queue.py) 保存请求键、工单修订、租约和预算，限制全局并发、单服务并发及积压量。 |
-| 诊断与审阅 | [LangGraph 诊断引擎](app/workflow/v2/) 编排调查、诊断、审阅和质疑四个角色。工具只读取已登记的观测源，结论绑定字段级引用。最多返工一轮，共用原预算。 |
+| 诊断与审阅 | [LangGraph 诊断引擎](app/agents/) 编排调查、诊断、审阅和质疑四个角色。工具只读取已登记的观测源，结论绑定字段级引用。最多返工一轮，共用原预算。 |
 | 中断恢复 | [检查点与调用账本](examples/checkpoint-recovery.md) 记录运行进度和已消耗的预算。外部响应不明确时转人工核查，避免重复扣费。 |
 | 人工核查 | [Vue 3 工作台](front/agent_front/) 通过 SSE 展示进度，支持追加证据、关联诊断和回放。值班员记录已确认原因、实际处理和验证结果，监控恢复不会自动结案。 |
 

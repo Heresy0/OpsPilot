@@ -14,6 +14,7 @@ import (
 	"opspilot/control/internal/event"
 	"opspilot/control/internal/intake"
 	"opspilot/control/internal/metrics"
+	"opspilot/control/internal/postgres/db"
 	"opspilot/control/internal/routing"
 )
 
@@ -221,58 +222,45 @@ func (s *Store) committed(scope routing.Scope, received time.Time, deltas map[st
 const alertPageSize = 20
 
 func (s *Store) ListAlerts(ctx context.Context, scope routing.Scope, filter intake.Filter) (intake.Page, error) {
-	// Start time and ID are immutable, even if recovery arrives between pages.
-	// Only a completed bridge receipt confirms a link to an existing ticket.
-	rows, err := s.pool.Query(ctx, `
-		SELECT a.id::text, a.name, a.fingerprint, a.version, a.severity, a.status,
-		       a.starts_at, a.starts_at_ns, a.ends_at, a.ends_at_ns, a.received_at,
-		       COALESCE(j.state, 'none'), COALESCE(j.attempt, 0), j.last_error,
-		       CASE WHEN j.state = 'completed' THEN j.id::text END,
-               e.id::text,j.ticket_reason,e.policy_snapshot->>'ticket_mode',e.active_count,
-               (e.policy_snapshot->>'min_active_instances')::int
-		FROM opspilot_control.alerts a
-		LEFT JOIN opspilot_control.event_alerts m ON m.alert_id = a.id
-        LEFT JOIN opspilot_control.events e ON e.id=m.event_id
-        LEFT JOIN opspilot_control.incident_jobs j ON j.event_id=m.event_id OR (m.alert_id IS NULL AND j.alert_id=a.id)
-		WHERE a.source = $1 AND a.service = $2 AND a.environment = $3
-		  AND ($4 = '' OR a.status = $4)
-		  AND ($5 = '' OR COALESCE(j.state, 'none') = $5)
-		  AND ($8::uuid IS NULL OR j.id = $8)
-		  AND ($9='' OR a.name=$9)
-		  AND ($6::uuid IS NULL OR (a.starts_at, a.starts_at_ns, a.id) < (
-		      SELECT starts_at, starts_at_ns, id FROM opspilot_control.alerts
-		      WHERE id = $6 AND source = $1 AND service = $2 AND environment = $3
-		  ))
-		ORDER BY a.starts_at DESC, a.starts_at_ns DESC, a.id DESC
-		LIMIT $7`, scope.Source, scope.Service, scope.Environment,
-		filter.Status, filter.Dispatch, filter.After, alertPageSize+1, filter.Incident, filter.Rule)
+	rows, err := db.New(s.pool).ListAlerts(ctx, db.ListAlertsParams{
+		Source: scope.Source, Service: scope.Service, Environment: scope.Environment,
+		Status: filter.Status, Dispatch: filter.Dispatch, Rule: filter.Rule,
+		CursorID: filter.After, IncidentID: filter.Incident, PageSize: alertPageSize + 1,
+	})
 	if err != nil {
 		return intake.Page{}, err
 	}
-	defer rows.Close()
 
 	page := intake.Page{Items: make([]intake.Record, 0, alertPageSize)}
-	for rows.Next() {
+	for _, row := range rows {
 		if len(page.Items) == alertPageSize {
 			page.Next = &page.Items[alertPageSize-1].ID
 			break
 		}
-		var row intake.Record
-		var startNS int16
-		var endNS *int16
-		if err := rows.Scan(&row.ID, &row.Name, &row.Fingerprint, &row.Version, &row.Severity, &row.Status,
-			&row.StartsAt, &startNS, &row.EndsAt, &endNS, &row.ReceivedAt, &row.Dispatch,
-			&row.Attempts, &row.LastError, &row.IncidentID, &row.EventID, &row.TicketReason, &row.TicketMode, &row.ActiveCount, &row.Minimum); err != nil {
-			return intake.Page{}, err
-		}
-		row.StartsAt = row.StartsAt.UTC().Add(time.Duration(startNS))
-		row.ReceivedAt = row.ReceivedAt.UTC()
-		if row.EndsAt != nil {
-			at := row.EndsAt.UTC().Add(time.Duration(*endNS))
-			row.EndsAt = &at
-		}
-		page.Items = append(page.Items, row)
+		page.Items = append(page.Items, alertRecord(row))
 	}
-	rows.Close()
-	return page, rows.Err()
+	return page, nil
+}
+
+func alertRecord(row db.ListAlertsRow) intake.Record {
+	record := intake.Record{
+		ID: row.ID, Name: row.Name, Fingerprint: row.Fingerprint, Version: row.Version,
+		Severity: row.Severity, Status: row.Status, ReceivedAt: row.ReceivedAt.UTC(),
+		StartsAt: timestamp(row.StartsAt, row.StartsAtNS),
+		EndsAt:   optionalTimestamp(row.EndsAt, row.EndsAtNS),
+		Dispatch: row.Dispatch, Attempts: int(row.Attempts), LastError: row.LastError,
+		EventID: uuidText(row.EventID), TicketReason: row.TicketReason, ActiveCount: row.ActiveCount,
+	}
+	// 派发 ID 只有在工单服务确认交付之后才能作为工单链接。
+	if row.Dispatch == "completed" {
+		record.IncidentID = uuidText(row.JobID)
+	}
+	// 策略缺失时，查询用空字符串和 0 占位，接口保留原有的空值。
+	if row.TicketMode != "" {
+		record.TicketMode = new(row.TicketMode)
+	}
+	if row.Minimum > 0 {
+		record.Minimum = new(int(row.Minimum))
+	}
+	return record
 }

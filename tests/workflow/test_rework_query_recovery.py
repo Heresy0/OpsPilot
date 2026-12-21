@@ -5,7 +5,7 @@ from langchain_core.messages import AIMessage
 from providers.fixtures import FixtureProvider
 from runtime.context import Limits
 from tests.workflow.test_autonomous_closed_engine import ClosedModel, P
-from workflow.v2.engine import investigate
+from agents.engine import investigate
 
 
 class RecoveringReadModel(ClosedModel):

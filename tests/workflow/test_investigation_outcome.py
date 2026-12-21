@@ -3,9 +3,9 @@ from copy import deepcopy
 import unittest
 
 from tests.tools.test_incident_tools import executor, window
-from workflow.v2.contracts import parse_draft
-from workflow.v2.outcome import classify_outcome
-from workflow.v2.review import ReviewBatch, evidence_pack_version, parse_review
+from agents.schemas import parse_draft
+from agents.outcome import classify_outcome
+from agents.review import ReviewBatch, evidence_pack_version, parse_review
 
 
 class InvestigationOutcomeTests(unittest.TestCase):

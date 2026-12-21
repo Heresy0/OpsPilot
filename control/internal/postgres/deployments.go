@@ -5,29 +5,24 @@ import (
 	"time"
 
 	"opspilot/control/internal/intake"
+	"opspilot/control/internal/postgres/db"
 )
 
 func (s *Store) PutDeployment(ctx context.Context, source string, deployment intake.Deployment) error {
 	at, ns := timeParts(deployment.OccurredAt)
-	tag, err := s.pool.Exec(ctx, `
-		INSERT INTO opspilot_control.deployments (
-		    source, service, environment, deployment_id, version, occurred_at, occurred_at_ns, url
-		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		ON CONFLICT (source, service, environment, deployment_id) DO NOTHING
-	`, source, deployment.Service, deployment.Environment, deployment.ID, deployment.Version, at, ns, deployment.URL)
-	if err != nil || tag.RowsAffected() == 1 {
+	params := db.InsertDeploymentParams{
+		Source: source, Service: deployment.Service, Environment: deployment.Environment,
+		DeploymentID: deployment.ID, Version: deployment.Version, URL: deployment.URL,
+		OccurredAt: at, OccurredAtNS: ns,
+	}
+	q := db.New(s.pool)
+	inserted, err := q.InsertDeployment(ctx, params)
+	if err != nil || inserted == 1 {
 		return err
 	}
 
-	// The insert has resolved any concurrent claim on this ID. A fresh
-	// statement can now compare the committed immutable payload.
-	var same bool
-	err = s.pool.QueryRow(ctx, `
-		SELECT version = $5 AND occurred_at = $6 AND occurred_at_ns = $7 AND url = $8
-		FROM opspilot_control.deployments
-		WHERE source = $1 AND service = $2 AND environment = $3 AND deployment_id = $4
-	`, source, deployment.Service, deployment.Environment, deployment.ID, deployment.Version, at, ns, deployment.URL).Scan(&same)
+	// 并发插入可能刚刚提交，用新语句核对同一 ID 的原始内容。
+	same, err := q.DeploymentMatches(ctx, db.DeploymentMatchesParams(params))
 	if err != nil {
 		return err
 	}
@@ -40,29 +35,21 @@ func (s *Store) PutDeployment(ctx context.Context, source string, deployment int
 func (s *Store) ListDeployments(ctx context.Context, source, service, environment string, start, end time.Time) ([]intake.Deployment, error) {
 	startAt, startNS := timeParts(start)
 	endAt, endNS := timeParts(end)
-	rows, err := s.pool.Query(ctx, `
-		SELECT deployment_id, version, occurred_at, occurred_at_ns, url
-		FROM opspilot_control.deployments
-		WHERE source = $1 AND service = $2 AND environment = $3
-		    AND (occurred_at, occurred_at_ns) >= ($4, $5)
-		    AND (occurred_at, occurred_at_ns) <= ($6, $7)
-		ORDER BY occurred_at DESC, occurred_at_ns DESC, deployment_id DESC
-		LIMIT 10
-	`, source, service, environment, startAt, startNS, endAt, endNS)
+	rows, err := db.New(s.pool).ListDeployments(ctx, db.ListDeploymentsParams{
+		Source: source, Service: service, Environment: environment,
+		StartAt: startAt, StartNS: startNS, EndAt: endAt, EndNS: endNS,
+	})
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 
-	deployments := make([]intake.Deployment, 0, 10)
-	for rows.Next() {
-		deployment := intake.Deployment{Service: service, Environment: environment}
-		var ns int16
-		if err := rows.Scan(&deployment.ID, &deployment.Version, &deployment.OccurredAt, &ns, &deployment.URL); err != nil {
-			return nil, err
+	deployments := make([]intake.Deployment, len(rows))
+	for i, row := range rows {
+		deployments[i] = intake.Deployment{
+			ID: row.DeploymentID, Service: service, Environment: environment,
+			Version: row.Version, URL: row.URL,
+			OccurredAt: timestamp(row.OccurredAt, row.OccurredAtNS),
 		}
-		deployment.OccurredAt = deployment.OccurredAt.UTC().Add(time.Duration(ns))
-		deployments = append(deployments, deployment)
 	}
-	return deployments, rows.Err()
+	return deployments, nil
 }

@@ -5,7 +5,6 @@
 """
 import hashlib
 import json
-import time
 from typing import Literal
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -15,7 +14,7 @@ from runtime.schema import compact_schema
 from evidence.contracts import Contract, EvidenceRef
 from evidence.references import ProtocolError
 from runtime.context import ExecutionError, activate, invoke_chat_model
-from workflow.v2.contracts import NextStep, ReferenceInput, draft_input, resolve_refs, _error, _validation_errors
+from agents.schemas import NextStep, ReferenceInput, draft_input, resolve_refs, _error, _validation_errors
 
 REVIEW_POLICY_VERSION = 'atomic_review_v2'
 REVIEW_PROMPT = """你是独立审阅者。只审阅本批 targets，不控制流程，不查询工具。

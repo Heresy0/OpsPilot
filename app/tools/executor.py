@@ -3,11 +3,11 @@ import json
 import time
 from contextlib import nullcontext
 from datetime import datetime, timezone
-from api.auth import Principal
+from identity import Principal, observation_visible as visible
 from runtime.context import ExecutionError, RunContext, activate
 from evidence.contracts import (TOOL_ARGS, INVESTIGATION_TOOLS, KNOWLEDGE_TOOLS, SINGLE_TOOLS, Evidence,
                         ToolResult, ToolError, ReferenceOption, EvidenceRef)
-from providers.fixtures import ProviderError, visible
+from providers.errors import ProviderError
 from pydantic import ValidationError
 from tools.query_coverage import covering_empty, read_state
 

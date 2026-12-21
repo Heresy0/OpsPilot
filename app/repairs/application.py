@@ -1,8 +1,8 @@
 """固定的应用控制协议，支持范围受限的目标和条件写入。"""
 import re
 from uuid import uuid4
-from providers.fixtures import ProviderError
-from providers.http import request_json
+from providers.errors import ProviderError
+from providers.http_client import request_json
 
 
 class ApplicationHTTPExecutor:

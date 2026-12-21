@@ -189,7 +189,7 @@ class Journal:
                 tokens = result.get('usage', {}).get('total_tokens') if isinstance(result, dict) else None
                 usage = {'input_tokens': tokens, 'output_tokens': 0} if type(tokens) is int and tokens >= 0 else None
             else:
-                from workflow.v2.snapshot import json_value
+                from agents.snapshot import json_value
                 value, usage = json_value(result), None
             self.backend.settle(self.stage_name, active['ordinal'],
                 response={'value': value, 'tail': self.tail()}, usage=usage)
@@ -213,7 +213,7 @@ class Journal:
         self.context.counts, self.context.tokens = dict(row['counts']), dict(row['tokens'])
 
     def stage(self, name, operation, state, run):
-        from workflow.v2.snapshot import capture, restore
+        from agents.snapshot import capture, restore
         self.run = run
         completed = self.backend.snapshot(name, 'done')
         if completed is not None:

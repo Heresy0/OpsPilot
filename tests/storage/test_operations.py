@@ -168,7 +168,7 @@ class OperationsTests(unittest.TestCase):
         self.assertEqual(sum(job['reserved'] for job in rows), 8)
 
     def test_event_unknown_receipt_and_timeout_release_reservation(self):
-        from providers.fixtures import ProviderError
+        from providers.errors import ProviderError
         sample = self.linked()
         errors = [ProviderError('EVENT_REVISION_CONFLICT')] + [ProviderError('NETWORK_ERROR', True)]*5
         with patch('providers.events.request_json', side_effect=errors), patch.object(self.svc._executor, 'submit') as start:
@@ -191,7 +191,7 @@ class OperationsTests(unittest.TestCase):
         from storage.recovery import RecoveryInterrupted
         from tests.event_support import deliver
         from workflow.recovery import execute, execution_request
-        from workflow.v2.scripted import ScriptedModel
+        from agents.simulation import ScriptedModel
         self.store.setup_checkpoints()
         self.svc.checkpoint_recovery = True
         self.svc._base_config = TestConfig(api_key='offline-only')

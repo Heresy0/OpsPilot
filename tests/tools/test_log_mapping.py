@@ -8,8 +8,9 @@ import httpx
 from pydantic import ValidationError
 
 from evidence.contracts import LogsArgs
-from providers.fixtures import ProviderError
-from providers.http import HTTPObservationProvider, safe_text
+from providers.errors import ProviderError
+from providers.observations import HTTPObservationProvider
+from providers.redaction import safe_text
 from providers.logs import LogMapping
 from runtime.context import RunContext
 from tools.executor import ToolExecutor

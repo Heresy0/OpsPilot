@@ -6,7 +6,8 @@ from datetime import timedelta
 from unittest.mock import patch
 from api.auth import Principal
 from runtime.context import RunContext, Limits
-from providers.fixtures import FixtureProvider, ProviderError
+from providers.errors import ProviderError
+from providers.fixtures import FixtureProvider
 from tools.executor import ToolExecutor
 from evidence.contracts import TOOL_ARGS
 

@@ -7,10 +7,10 @@ import unittest
 from langchain_core.messages import AIMessage
 
 from api.auth import Principal
-from providers.fixtures import ProviderError
+from providers.errors import ProviderError
 from providers.registry import ServiceBinding, ServiceRegistry
 from runtime.context import Limits
-from workflow.v2.engine import investigate
+from agents.engine import investigate
 
 
 P = Principal('adaptation-tenant', 'reader')

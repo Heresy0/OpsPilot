@@ -12,7 +12,8 @@ from unittest.mock import patch
 
 from api.auth import Principal
 from evidence.contracts import SINGLE_TOOLS, ToolResult
-from providers.fixtures import FixtureProvider, ProviderError
+from providers.errors import ProviderError
+from providers.fixtures import FixtureProvider
 from providers.registry import ServiceBinding, ServiceRegistry
 from incident_mcp.server import argument_parser, build_provider, create_server, SCOPE_URI
 

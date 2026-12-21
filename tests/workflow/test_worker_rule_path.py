@@ -12,7 +12,7 @@ import httpx
 from api.auth import Principal
 from api.rule_path import router
 from incidents.support import IncidentError
-from providers.fixtures import ProviderError
+from providers.errors import ProviderError
 from providers.registry import ServiceBinding, ServiceRegistry
 from repairs.rule_path import AlertEvent, WorkerStartRule
 from repairs.verification import SymptomVerifier

@@ -5,9 +5,9 @@ from types import SimpleNamespace
 
 from tests.tools.test_incident_tools import executor, window
 from tests.workflow.test_review_closed_loop import prepared, revision
-from workflow.v2.questions import InvestigationQuestions
-from workflow.v2.rework import parse_revision, rework_feedback
-from workflow.v2.review import ReviewBatch, evidence_pack_version, parse_review
+from agents.questions import InvestigationQuestions
+from agents.rework import parse_revision, rework_feedback
+from agents.review import ReviewBatch, evidence_pack_version, parse_review
 
 
 def ledger_row(status='empty', **changes):

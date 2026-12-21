@@ -20,7 +20,7 @@ dependencies = {file = ["requirements.txt"]}
 
 [tool.setuptools]
 package-dir = {"" = "app"}
-py-modules = ["app_main"]
+py-modules = ["app_main", "identity"]
 
 [tool.setuptools.packages.find]
 where = ["app"]

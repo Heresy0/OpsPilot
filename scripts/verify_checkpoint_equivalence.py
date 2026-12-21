@@ -21,8 +21,8 @@ from runtime.context import Limits, RunContext
 from runtime.journal import Journal
 from storage.recovery import RecoveryStore, digest
 from storage.runs import PostgresRunStore
-from workflow.v2.engine import investigate
-from workflow.v2.scripted import scripted_model
+from agents.engine import investigate
+from agents.simulation import scripted_model
 from tests.workflow.test_autonomous_closed_engine import ClosedModel
 
 

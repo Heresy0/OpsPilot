@@ -189,10 +189,10 @@ def models_for(mapping, config, budget, calls, *, factory=None):
 def run_fixed(case, models, limits, *, rework):
     """Primary reviewer and blind challenger receive separately bound models."""
     from tools.executor import ToolExecutor
-    from workflow.v2.contracts import parse_draft
-    from workflow.v2.review import review_draft
-    from workflow.v2.challenge import challenge_supported
-    from workflow.v2.engine import execute_review_rework, publish, collection_view
+    from agents.schemas import parse_draft
+    from agents.review import review_draft
+    from agents.challenge import challenge_supported
+    from agents.engine import execute_review_rework, publish, collection_view
     provider = SourceWorldProvider(case)
     context, events = context_for(provider, limits)
     executor = ToolExecutor(provider, PRINCIPAL, context.scope, context, role='single')
@@ -239,7 +239,7 @@ def run_fixed(case, models, limits, *, rework):
 
 
 def run_e2e(case, models, limits):
-    from workflow.v2.engine import investigate
+    from agents.engine import investigate
     provider = SourceWorldProvider(case)
     context, events = context_for(provider, limits)
     try:

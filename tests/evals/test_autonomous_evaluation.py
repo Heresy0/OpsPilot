@@ -248,7 +248,7 @@ class AutonomousEvaluationTests(unittest.TestCase):
         self.assertEqual(len(controls), 5)
         self.assertEqual({relation for _, _, relation in controls},
                          {'supported', 'partial', 'contradicted', 'insufficient'})
-        from workflow.v2.contracts import parse_draft
+        from agents.schemas import parse_draft
         for name, raw, expected in controls:
             draft, errors = parse_draft(raw, executor)
             self.assertFalse(errors, (name, errors))

@@ -76,7 +76,7 @@ class RCACasesTests(unittest.TestCase):
             validate_reachability(changed)
 
     def test_public_fixed_controls_fit_current_business_draft_contract(self):
-        from workflow.v2.contracts import ClaimInput
+        from agents.schemas import ClaimInput
         for case in self.dataset['cases']:
             for control in case['public_diagnostics']['fixed_controls']:
                 ClaimInput(statement=control['statement'], level=control['level'])

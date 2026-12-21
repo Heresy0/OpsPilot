@@ -6,8 +6,8 @@ from uuid import UUID
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
 
 from incidents.support import IncidentError
-from providers.fixtures import ProviderError
-from providers.http import request_json
+from providers.errors import ProviderError
+from providers.http_client import request_json
 
 Severity = Literal['low', 'medium', 'unknown', 'high', 'critical']
 Mode = Literal['immediate', 'threshold', 'record_only']

@@ -75,7 +75,7 @@ class ServiceRegistrationTests(unittest.TestCase):
     def test_check_does_not_connect_or_execute_and_does_not_write(self):
         path = self.write()
         original = path.read_bytes()
-        with patch('providers.http.httpx.Client', side_effect=AssertionError('network forbidden')), \
+        with patch('providers.http_client.httpx.Client', side_effect=AssertionError('network forbidden')), \
                 patch('subprocess.run', side_effect=AssertionError('execution forbidden')):
             code, output = self.cli(['check', '--file', str(path), '--json'])
         self.assertEqual(code, 0)

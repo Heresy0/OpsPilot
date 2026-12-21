@@ -68,7 +68,8 @@ class RetirementTests(unittest.TestCase):
             ('app/runtime/context.py', ['reserve', 'add_usage', 'error', 'summary', 'span', 'invoke_chat_model']),
         ):
             before = BASELINE['helper_sha256'][relative]
-            source = (ROOT / relative).read_text(encoding='utf-8')
+            current_path = 'app/tools/task_checks.py' if relative == 'app/workflow/task_checks.py' else relative
+            source = (ROOT / current_path).read_text(encoding='utf-8')
             after = {n.name: helper_sha256(n) for n in ast.walk(ast.parse(source))
                      if isinstance(n, ast.FunctionDef) and n.name in names}
             # Checkpoint recovery intentionally wraps reservations and uses a
@@ -206,7 +207,7 @@ def guarded(name, *args, **kwargs):
     return original(name, *args, **kwargs)
 builtins.__import__ = guarded
 from app_main import create_app
-from workflow.v2.engine import investigate
+from agents.engine import investigate
 from workflow.service import WorkflowService
 print('v2 runtime imports are independent')
 '''

@@ -12,7 +12,7 @@ from api.auth import Principal, get_current_principal
 from app_main import create_app
 from incidents.support import IncidentError
 from providers.events import seal_for_resolution
-from providers.fixtures import ProviderError
+from providers.errors import ProviderError
 from providers.registry import ServiceBinding, ServiceRegistry
 from workflow.dependencies import get_workflow_service
 

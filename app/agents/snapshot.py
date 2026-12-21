@@ -5,8 +5,8 @@ import json
 from pydantic import BaseModel
 
 from evidence.contracts import Evidence
-from workflow.v2.contracts import Draft
-from workflow.v2.review import ReviewBatch
+from agents.schemas import Draft
+from agents.review import ReviewBatch
 
 
 def json_value(value):

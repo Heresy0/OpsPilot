@@ -15,7 +15,7 @@ from storage.runs import MemoryRunStore
 from tests.support import TestConfig
 from workflow.rollout import AcceptanceGate, RolloutPolicy, configuration_fingerprint
 from workflow.service import WorkflowService
-from workflow.v2.review import REVIEW_POLICY_VERSION
+from agents.review import REVIEW_POLICY_VERSION
 
 
 SOURCE = 'a' * 16
@@ -188,7 +188,7 @@ class RolloutLifecycleTests(unittest.TestCase):
         self.assertEqual(frozen['challenge_policy_version'], 'blind_scope_challenge_v1')
         self.service.configure_incident_rollout({'mode': 'off'})
         with patch.dict(os.environ, {'INCIDENT_MAX_MODEL_CALLS': '6', 'INCIDENT_MAX_SECONDS': '20'}), \
-             patch('workflow.v2.engine.investigate', side_effect=self.fake_v2) as execute:
+             patch('agents.engine.investigate', side_effect=self.fake_v2) as execute:
             fn(*args)
         first = self.result(run_id)
         self.assertEqual(execute.call_count, 1)
@@ -221,7 +221,7 @@ class RolloutLifecycleTests(unittest.TestCase):
 
     def test_shadow_is_only_an_offline_snapshot_request_and_never_runs_a_second_engine(self):
         self.accept_policy(shadow=True)
-        with patch('workflow.v2.engine.investigate', side_effect=self.fake_v2) as primary:
+        with patch('agents.engine.investigate', side_effect=self.fake_v2) as primary:
             run_id, _ = self.start(self.create(), 'shadow-intent')
             result = self.result(run_id)
         self.assertEqual(primary.call_count, 1)
@@ -240,7 +240,7 @@ class RolloutLifecycleTests(unittest.TestCase):
         fn, args = submitted[0]
         args[1]['run_spec'].pop('enable_rework')
         args[1]['run_spec'].pop('enable_challenge')
-        with patch('workflow.v2.engine.investigate', side_effect=self.fake_v2) as execute:
+        with patch('agents.engine.investigate', side_effect=self.fake_v2) as execute:
             fn(*args)
         self.assertFalse(execute.call_args.kwargs['enable_rework'])
         self.assertFalse(execute.call_args.kwargs['enable_challenge'])
@@ -255,7 +255,7 @@ class RolloutLifecycleTests(unittest.TestCase):
         frozen = deepcopy(args[1]['run_spec'])
         with patch('runtime.version.implementation_version', return_value='d' * 16), \
              patch('workflow.execution.BoundIncidentProvider', side_effect=AssertionError('provider constructed')) as provider, \
-             patch('workflow.v2.engine.investigate', side_effect=AssertionError('model invoked')) as execute:
+             patch('agents.engine.investigate', side_effect=AssertionError('model invoked')) as execute:
             fn(*args)
         result = self.result(run_id)
         self.assertEqual(result['status'], 'failed')

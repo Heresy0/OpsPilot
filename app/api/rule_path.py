@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, ValidationError
 
-from api.incidents import call
+from api.common import call
 from repairs import repairs_enabled
 from repairs.rule_path import AlertEvent, WorkerStartRule
 from workflow.dependencies import WorkflowService, get_workflow_service

@@ -161,7 +161,7 @@ def configure_demo(service, artifact, *, maximum_model_calls=MODEL_CAP):
     """Bind the operator-requested demo admission to exact source and settings."""
     from runtime.version import implementation_version
     from workflow.rollout import RolloutPolicy, AcceptanceGate, configuration_fingerprint
-    from workflow.v2.review import REVIEW_POLICY_VERSION
+    from agents.review import REVIEW_POLICY_VERSION
     config = service._base_config
     limits = service._incident.limits({'execution': {'model_budget': 16, 'tool_budget': 8}}).__dict__
     settings = {'model': config.model, 'base_url': config.base_url, 'extra_body': config.extra_body,

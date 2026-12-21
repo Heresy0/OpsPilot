@@ -7,10 +7,11 @@ from fastapi import HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
 from api.auth import Principal, get_current_principal
 from config.incident import IncidentConfig
-from providers.fixtures import FixtureProvider, ProviderError
+from providers.errors import ProviderError
+from providers.fixtures import FixtureProvider
 from runtime.context import Limits
-from workflow.v2.engine import investigate, render_report
-from workflow.v2.scripted import scripted_model
+from agents.engine import investigate, render_report
+from agents.simulation import scripted_model
 
 
 def main(argv=None):

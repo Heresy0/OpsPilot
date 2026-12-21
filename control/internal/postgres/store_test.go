@@ -56,6 +56,40 @@ func testPostgresStore(t *testing.T) (context.Context, *Store, string) {
 	return ctx, store, source
 }
 
+func TestDispatchMetricsAndBacklogs(t *testing.T) {
+	ctx, store, source := testPostgresStore(t)
+	scope := routing.Scope{Source: source, Service: "worker", Environment: "staging", Version: "v1"}
+	before, err := store.Metrics(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alert := intake.Alert{Fingerprint: "worker", Name: "WorkerDown", Status: "firing", Severity: "high", StartsAt: time.Now().UTC()}
+	if err := store.SaveAlerts(ctx, scope, []intake.Alert{alert}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(depth, failed int64) {
+		t.Helper()
+		stats, err := store.Metrics(ctx)
+		if err != nil || stats.Depth != before.Depth+depth || stats.Failed != before.Failed+failed {
+			t.Fatalf("dispatch metrics: before=%+v after=%+v err=%v", before, stats, err)
+		}
+		backlogs, err := store.Backlogs(ctx)
+		if err != nil || backlogs[[3]string{source, scope.Service, scope.Environment}] != depth {
+			t.Fatalf("route backlogs: %v, %v", backlogs, err)
+		}
+	}
+	check(1, 0)
+	job, err := store.Claim(ctx, scope, time.Minute)
+	if err != nil || job == nil {
+		t.Fatal(job, err)
+	}
+	check(1, 0)
+	if err := store.Fail(ctx, job.ID, job.LeaseToken, "permanent", nil); err != nil {
+		t.Fatal(err)
+	}
+	check(0, 1)
+}
+
 func TestPostgresAlertJobs(t *testing.T) {
 	ctx, store, source := testPostgresStore(t)
 	scope := routing.Scope{Source: source, Service: "index-worker", Environment: "staging", Version: "v1"}
@@ -77,6 +111,9 @@ func TestPostgresAlertJobs(t *testing.T) {
 	if err != nil || len(page.Items) != 1 || page.Items[0].IncidentID != nil ||
 		page.Items[0].EndsAt == nil || !page.Items[0].EndsAt.Equal(end) {
 		t.Fatalf("resolution without a dispatch: %+v, %v", page, err)
+	}
+	if item := page.Items[0]; item.EventID != nil || item.TicketMode != nil || item.ActiveCount != nil || item.Minimum != nil {
+		t.Fatalf("unexpected event fields on standalone alert: %+v", item)
 	}
 
 	// The same fingerprint can fire again. Differences below PostgreSQL's

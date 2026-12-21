@@ -16,8 +16,8 @@ from knowledge.configuration import RunbookRAGConfig
 from knowledge.database import scope_id, scope_fields, validate_catalog, RunbookStore
 from knowledge.ingest import build_index, prepare
 from providers.registry import ServiceBinding, ServiceRegistry
-from providers.http import HTTPObservationProvider
-from providers.fixtures import ProviderError
+from providers.observations import HTTPObservationProvider
+from providers.errors import ProviderError
 from runtime.context import RunContext, Limits, activate, ExecutionError
 from tools.executor import ToolExecutor
 

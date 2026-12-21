@@ -169,7 +169,7 @@ class RoleEvaluationTests(unittest.TestCase):
             seen.append(actual_models)
             return draft, batch, {'performed': True, 'changed_ids': ['C1'], 'withdrawn_ids': [], 'failures': []}
 
-        with patch('workflow.v2.engine.execute_review_rework', new=fake):
+        with patch('agents.engine.execute_review_rework', new=fake):
             report = run_fixed(self.cases['followup_available'], models, FROZEN_LIMITS, rework=True)
         self.assertNotIn('execution_error', report)
         self.assertIs(seen[0], models)
@@ -187,7 +187,7 @@ class RoleEvaluationTests(unittest.TestCase):
             seen.append((models, context.limits, enable_rework, enable_challenge))
             return {'run_summary': context.summary()}
 
-        with patch('workflow.v2.engine.investigate', new=fake):
+        with patch('agents.engine.investigate', new=fake):
             for arm in ARMS:
                 run_case(self.cases['followup_available'], role_map(arm), 'e2e')
         self.assertTrue(all(row[1:] == (FROZEN_LIMITS, True, True) for row in seen))
@@ -202,7 +202,7 @@ class RoleEvaluationTests(unittest.TestCase):
         self.assertTrue(plan['plan_only'])
         self.assertEqual(plan['paid_requests_sent'], 0)
         self.assertIn('provider_configuration_sha256', plan)
-        self.assertIn('app/workflow/v2/engine.py', plan['app_source_sha256'])
+        self.assertIn('app/agents/engine.py', plan['app_source_sha256'])
         self.assertNotIn('app/agents/prompts.py', plan['app_source_sha256'])
         for secret in ('private-key', 'private-endpoint', 'hidden-extra'):
             self.assertNotIn(secret, raw)

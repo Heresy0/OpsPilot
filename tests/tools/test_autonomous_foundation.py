@@ -7,13 +7,15 @@ from unittest.mock import patch
 
 from api.auth import Principal
 from providers.configuration import ServiceConfig
-from providers.fixtures import FixtureProvider, ProviderError
-from providers.http import HTTPObservationProvider, safe_text
+from providers.errors import ProviderError
+from providers.fixtures import FixtureProvider
+from providers.observations import HTTPObservationProvider
+from providers.redaction import safe_text
 from providers.registry import ServiceBinding, ServiceRegistry
 from runtime.context import RunContext
 from tools.executor import ToolExecutor
 from tools.query_coverage import complete_read, read_state
-from workflow.task_checks import completion
+from tools.task_checks import completion
 
 
 class AutonomousCoverageTests(unittest.TestCase):

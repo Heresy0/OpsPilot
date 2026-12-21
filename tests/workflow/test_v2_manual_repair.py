@@ -17,7 +17,7 @@ from api.auth import Principal, get_current_principal, router as auth_router
 from api.incidents import router as incidents_router
 from api.repairs import router as repairs_router
 from config.incident import IncidentConfig
-from providers.http import HTTPObservationProvider
+from providers.observations import HTTPObservationProvider
 from providers.registry import ServiceBinding, ServiceRegistry
 from repairs.application import ApplicationHTTPExecutor
 from repairs.source import assess_manual_source, authorize_manual_source
@@ -25,7 +25,7 @@ from repairs.verification import SymptomVerifier
 from storage.runs import MemoryRunStore
 from workflow.dependencies import get_workflow_service
 from workflow.service import WorkflowService
-from workflow.v2.scripted import scripted_model
+from agents.simulation import scripted_model
 
 
 class V2ManualRepairTests(unittest.TestCase):

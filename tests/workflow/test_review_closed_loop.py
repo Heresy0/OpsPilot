@@ -5,9 +5,9 @@ import unittest
 
 from runtime.context import Limits
 from tests.tools.test_incident_tools import executor, window
-from workflow.v2.contracts import parse_draft
-from workflow.v2.review import ReviewBatch, evidence_pack_version, parse_review, review_matches
-from workflow.v2.rework import claim_rework, parse_revision, rework_feedback, revision_schema
+from agents.schemas import parse_draft
+from agents.review import ReviewBatch, evidence_pack_version, parse_review, review_matches
+from agents.rework import claim_rework, parse_revision, rework_feedback, revision_schema
 
 
 def prepared():

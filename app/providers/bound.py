@@ -1,16 +1,17 @@
-import re
-from api.auth import Principal
-from evidence.contracts import IncidentScope, Ticket
-from providers.fixtures import FixtureProvider, ProviderError, ROOT, visible
-from providers.history import private_history
 import json
+
+from evidence.contracts import IncidentScope, Ticket
+from identity import observation_visible
+from providers.errors import ProviderError
+from providers.fixtures import FixtureProvider, ROOT
+from providers.history import private_history
 
 
 def catalog(principal):
     entries = json.loads((ROOT / "catalog.json").read_text(encoding="utf-8"))
     result = []
     for entry in entries:
-        if visible(entry, principal):
+        if observation_visible(entry, principal):
             ticket = FixtureProvider(entry["case_id"], principal).ticket().model_dump(mode="json")
             scope = ticket["scope"]
             result.append({"case_id": entry["case_id"], "synthetic": True,

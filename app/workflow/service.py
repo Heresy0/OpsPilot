@@ -1,22 +1,17 @@
 import asyncio
 import logging
 import os
-from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 from threading import BoundedSemaphore, Lock, Event, Thread
 from typing import AsyncIterator
-from uuid import uuid4
 
 from config.incident import IncidentConfig
-from runtime.context import RunContext, Limits, ExecutionError, activate
+from runtime.context import RunContext, ExecutionError, activate
 from observability.telemetry import METRICS
 from storage.runs import PostgresRunStore
+from workflow.admission import admit
 
 logger = logging.getLogger("incident.workflow")
-
-
-class CapacityExceeded(RuntimeError):
-    pass
 
 
 class WorkflowService:
@@ -239,94 +234,7 @@ class WorkflowService:
         return self._store.patch_incident(iid, document, revision, principal)
 
     def start_diagnosis(self, iid, execution, principal, *, queue_claim=None):
-        from incidents.support import IncidentError
-
-        def replay():
-            old = self._store.find_diagnosis(iid, execution["request_key"], principal)
-            if old and old["config"]["execution"] != execution:
-                raise IncidentError("REQUEST_KEY_REUSED")
-            return (old["run_id"], True) if old else None
-
-        with self._admission_lock:
-            if self._closed:
-                raise CapacityExceeded("诊断服务正在关闭。")
-            incident = self.get_incident(iid, principal)
-            if existing := replay():
-                return existing
-            if incident["business_status"] in {"investigating", "resolved"}:
-                raise IncidentError("INCIDENT_LOCKED")
-        # Control-plane I/O must not hold the process-wide admission lock or
-        # a ticket transaction. The store rechecks the incident revision.
-        event_snapshot = None
-        if incident.get('event_id'):
-            from workflow.event_context import freeze_event
-            event_snapshot = freeze_event(self, principal, incident, queue_claim)
-        with self._admission_lock:
-            if self._closed:
-                raise CapacityExceeded("诊断服务正在关闭。")
-            if not self._capacity.acquire(blocking=False):
-                # Another caller may have admitted the same key during the snapshot read.
-                if existing := replay():
-                    return existing
-                raise CapacityExceeded("执行池已满，请稍后重试。")
-            run_id, created, active = str(uuid4()), False, False
-            try:
-                model_config = deepcopy(self._base_config)
-                provider_registry = deepcopy(self.services)
-                if self.queue and not incident.get('demo_case_id'):
-                    from providers.fixtures import ProviderError
-                    try:
-                        provider_registry.resolve(incident,principal)
-                    except ProviderError:
-                        raise IncidentError('SERVICE_DISABLED_OR_CHANGED') from None
-                metadata = self._incident.metadata(execution, incident=incident, principal=principal,
-                                                   registry=provider_registry, config=model_config)
-                if event_snapshot:
-                    from storage.recovery import digest
-                    metadata.update(event_snapshot=event_snapshot, event_ticket_revision=incident['revision'])
-                    metadata['run_spec']['event_snapshot_sha256'] = digest(event_snapshot)
-                if execution.get('followup'):
-                    scope = self._incident.scope({'incident_snapshot': incident,
-                        'tenant_id': principal.tenant_id, 'user_id': principal.user_id,
-                        '_provider_registry': provider_registry})
-                    metadata['followup_allowed_services'] = [scope.service, *scope.allowed_dependencies]
-                if metadata['run_spec']['engine_id'] != 'autonomous_v2':
-                    raise IncidentError('DIAGNOSIS_NOT_ADMITTED: ' + metadata['run_spec']['rollout']['reason'], status=409)
-                if self.queue:
-                    metadata.update(queue_claim=queue_claim, service_limit=self.queue.limit)
-                run_id, created, config = self._store.begin_diagnosis(iid, run_id, execution, principal, metadata)
-                if not created:
-                    self._capacity.release()
-                    return run_id, True
-                request = {"task_type": "incident", "execution": config["execution"], "incident_snapshot": config["incident_snapshot"],
-                    "query": config["incident_snapshot"]["symptoms"], "thread_id": iid,
-                    "tenant_id": principal.tenant_id, "user_id": principal.user_id,
-                    "run_spec": config.get('run_spec', {}),
-                    **({'event_snapshot': config['event_snapshot']} if 'event_snapshot' in config else {}),
-                    **({'followup_context': config['followup_context']} if 'followup_context' in config else {}),
-                    # 凭据仅保存在进程内存中，持久化和公开的运行配置均不包含凭据。
-                    "_model_config": model_config, "_provider_registry": provider_registry}
-                with METRICS.lock:
-                    METRICS.active += 1
-                    active = True
-                with self._scheduled_lock:
-                    self._scheduled.add(run_id)
-                self._executor.submit(self._execute, run_id, request)
-            except Exception:
-                with self._scheduled_lock:
-                    self._scheduled.discard(run_id)
-                if active:
-                    with METRICS.lock:
-                        METRICS.active -= 1
-                try:
-                    if created:
-                        adapter = self._incident
-                        context = RunContext(run_id, limits=adapter.limits(request), scope=adapter.scope(request))
-                        self._store.finish(run_id, adapter.failure(request, context, "INTERNAL_ERROR"))
-                finally:
-                    self._capacity.release()
-                raise
-            return run_id, False
+        return admit(self, iid, execution, principal, queue_claim=queue_claim)
 
     def start_followup(self, iid, payload, principal):
         from incidents.contracts import FollowupDiagnosisRequest

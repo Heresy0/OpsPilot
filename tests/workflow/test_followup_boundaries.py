@@ -14,8 +14,8 @@ from storage.runs import MemoryRunStore
 from tests.support import TestConfig
 from tests.workflow.test_autonomous_closed_engine import ClosedModel
 from workflow.execution import IncidentAdapter
-from workflow.v2 import engine
-from workflow.v2.scripted import ScriptedModel
+from agents import inference
+from agents.simulation import ScriptedModel
 
 
 class NoReadScript(ScriptedModel):
@@ -55,7 +55,7 @@ class FollowupBoundaryTests(unittest.TestCase):
             'followup_context': deepcopy(self.context)}
         events = []
         runtime = RunContext(limits=self.limits, scope=ticket_for(snapshot, self.owner).scope, emit=events.append)
-        with patch('workflow.v2.scripted.scripted_model', side_effect=lambda provider: model or ScriptedModel(provider)):
+        with patch('agents.simulation.scripted_model', side_effect=lambda provider: model or ScriptedModel(provider)):
             result = self.adapter.execute(request, runtime, events)
         self.assertLessEqual(result['run_summary']['model_calls'], 16)
         self.assertLessEqual(result['run_summary']['tool_calls'], 8)
@@ -75,7 +75,7 @@ class FollowupBoundaryTests(unittest.TestCase):
         self.assertEqual(revisions[0].get('user_followup'), self.context)
 
     def test_no_review_does_not_claim_review_completed(self):
-        with patch.object(engine, 'call_model', side_effect=ExecutionError('MODEL_ERROR')):
+        with patch.object(inference, 'call_model', side_effect=ExecutionError('MODEL_ERROR')):
             result = self.run_case()
         self.assertEqual(result['review_status'], 'not_performed')
         self.assertEqual(result['reviews'][0]['review']['attempts'], 0)

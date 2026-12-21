@@ -117,6 +117,10 @@ func TestEventAPIAndDelivery(t *testing.T) {
 		if item.Dispatch != "completed" || *item.IncidentID != first.ID || *item.TicketReason != "threshold" {
 			t.Fatal(item)
 		}
+		if item.TicketMode == nil || *item.TicketMode != "threshold" || item.Minimum == nil || *item.Minimum != 2 ||
+			item.ActiveCount == nil || *item.ActiveCount != 1 {
+			t.Fatalf("missing event policy or active count: %+v", item)
+		}
 	}
 	var log eventPage[eventEntry, int64]
 	eventRequest(t, h, "GET", base+"/timeline"+eventParams, "read", "", 200, &log)

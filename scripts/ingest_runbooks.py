@@ -10,7 +10,7 @@ from config.incident import load_environment
 from knowledge.ingest import prepare, build_index
 from knowledge.database import scope_id
 from providers.registry import ServiceRegistry
-from providers.fixtures import ProviderError
+from providers.errors import ProviderError
 from runtime.context import RunContext, Limits, activate, ExecutionError
 
 

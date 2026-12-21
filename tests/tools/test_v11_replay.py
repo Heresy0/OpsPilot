@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from scripts.v11.lab import Lab, resources
+from scripts.v11.lab import Lab, claim_sql, resources
 from scripts.v11.replay import alert, batches, expected, reconcile, occurrence, relay_replay
 from scripts.rehearse_v11 import compare_cold, distribution, summarize
 from scripts.v11_report import timings, verify
@@ -39,15 +39,19 @@ class V11ReplayTests(unittest.TestCase):
 
     @patch('scripts.v11.lab.docker')
     def test_profiles_separate_readiness_from_claims_and_discard_query_text(self, docker):
+        claim = claim_sql(Path(__file__).resolve().parents[2])
+        self.assertIn('$4::bigint', claim)
+        self.assertNotIn('sqlc.arg', claim)
         queries = ('WITH next_job AS (SELECT 1)', 'WITH pending AS (SELECT 1), next_job AS (SELECT 1)',
-                   'SELECT EXISTS (SELECT 1 FROM opspilot_control.incident_jobs)', 'SELECT unrelated')
+                   'SELECT EXISTS (SELECT 1 FROM opspilot_control.incident_jobs)', 'SELECT unrelated',
+                   claim, '-- name: Dispatchable :one\nSELECT (EXISTS (SELECT 1))::bool')
         docker.return_value = ''.join('log plan:\n'+json.dumps({'Query Text': q, 'Plan': {'number': i}})
                                       +'\n' for i, q in enumerate(queries))
         with TemporaryDirectory() as directory:
             out = Path(directory)
             Lab.capture_plans(SimpleNamespace(pg='test', out=out))
-            self.assertEqual(json.loads((out/'slow-plans.json').read_bytes()), [{'number':0},{'number':1}])
-            self.assertEqual(json.loads((out/'slow-readiness-plans.json').read_bytes()), [{'number':2}])
+            self.assertEqual(json.loads((out/'slow-plans.json').read_bytes()), [{'number':0},{'number':1},{'number':4}])
+            self.assertEqual(json.loads((out/'slow-readiness-plans.json').read_bytes()), [{'number':2},{'number':5}])
 
     @patch('scripts.v11.lab.start_container')
     @patch('scripts.v11.lab.docker')

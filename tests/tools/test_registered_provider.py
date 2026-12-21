@@ -4,8 +4,9 @@ import httpx
 from api.auth import Principal
 from evidence.contracts import MetricsArgs, LogsArgs
 from providers.registry import ServiceBinding, ServiceRegistry
-from providers.http import HTTPObservationProvider, request_json
-from providers.fixtures import ProviderError
+from providers.observations import HTTPObservationProvider
+from providers.http_client import request_json
+from providers.errors import ProviderError
 from tools.executor import ToolExecutor
 from runtime.context import RunContext
 

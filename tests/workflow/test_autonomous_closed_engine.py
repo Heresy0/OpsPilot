@@ -5,7 +5,7 @@ from langchain_core.messages import AIMessage
 from api.auth import Principal
 from providers.fixtures import FixtureProvider
 from runtime.context import Limits
-from workflow.v2.engine import investigate
+from agents.engine import investigate
 
 P = Principal('team_a', 'alice')
 

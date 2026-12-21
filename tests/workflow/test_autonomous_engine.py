@@ -6,10 +6,11 @@ from unittest.mock import patch
 
 from langchain_core.messages import AIMessage
 from api.auth import Principal
-from providers.fixtures import FixtureProvider, ProviderError
+from providers.errors import ProviderError
+from providers.fixtures import FixtureProvider
 from runtime.context import Limits
-from workflow.v2.engine import investigate
-from workflow.v2.scripted import scripted_model
+from agents.engine import investigate
+from agents.simulation import scripted_model
 
 P = Principal('team_a', 'alice')
 
