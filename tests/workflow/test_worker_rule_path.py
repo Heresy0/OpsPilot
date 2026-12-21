@@ -50,6 +50,7 @@ class WorkerExecutor:
 
 class WorkerRulePathTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(os.environ, OPSPILOT_REPAIRS_ENABLED='1'))
         self.container_id = 'a' * 64
         self.executor = WorkerExecutor()
         self.store = MemoryRunStore()
@@ -172,6 +173,27 @@ class WorkerRulePathTests(unittest.TestCase):
         self.assertEqual(self.dispatch(alert={'startsAt': stale.isoformat()})['status'], 'stale')
         self.assertFalse(self.store.incidents)
         self.assertFalse(self.executor.writes)
+
+    def test_disabled_blocks_configured_worker_rule_before_creating_incident(self):
+        del os.environ['OPSPILOT_REPAIRS_ENABLED']
+        os.environ.update(INCIDENT_WORKER_RULE=json.dumps(self.rule_values), INCIDENT_WORKER_RULE_TOKEN='fixture')
+        app = FastAPI()
+        app.include_router(router)
+        app.dependency_overrides[get_workflow_service] = lambda: self.workflow
+
+        async def submit():
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
+                return await client.post('/api/v1/rule-path/alertmanager', json={'alerts': [self.alert_values]},
+                                         headers={'Authorization': 'Bearer fixture'})
+
+        response = asyncio.run(submit())
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json()['detail'], 'WORKER_RULE_DISABLED')
+        with self.assertRaisesRegex(IncidentError, 'REPAIRS_DISABLED'):
+            self.dispatch()
+        self.assertFalse(self.store.incidents)
+        self.assertFalse(self.executor.writes)
+        self.model.assert_not_called()
 
     def test_alertmanager_webhook_requires_dedicated_token(self):
         app = FastAPI()

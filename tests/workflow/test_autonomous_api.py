@@ -159,6 +159,7 @@ class AutonomousAPITests(unittest.TestCase):
         self.assertFalse(self.factory_calls)
         self.assertTrue(result['evidence'])
 
+    @patch.dict(os.environ, OPSPILOT_REPAIRS_ENABLED='1')
     def test_direct_repair_proposals_cannot_bypass_v2_source_gate(self):
         # Isolate the source gate before target resolution or any write-capable executor.
         run = {'run_id': 'source-v2', 'status': 'completed',
@@ -174,6 +175,7 @@ class AutonomousAPITests(unittest.TestCase):
                 self.service.repairs.propose('iid', payload, self.owner)
         self.assertEqual(denied.exception.code, 'REPAIR_ENGINE_NOT_ELIGIBLE')
 
+    @patch.dict(os.environ, OPSPILOT_REPAIRS_ENABLED='1')
     def test_recommendation_source_gate_uses_config_when_result_engine_is_missing(self):
         run = {'config': {'incident_id': 'iid', 'run_spec': {'engine_id': 'autonomous_v2'}},
                'result': {'review_status': 'passed'}}

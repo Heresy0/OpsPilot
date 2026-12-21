@@ -171,8 +171,10 @@ class IncidentAdapter:
         result.update(task_type="incident", workflow="autonomous_v2", incident_id=snapshot['id'],
                       incident_snapshot=snapshot, memory_enabled=False)
         result = self.followup_result(request, result)
-        from repairs.source import assess_manual_source
-        result['manual_repair'] = assess_manual_source(result)
+        from repairs import repairs_enabled
+        from repairs.source import POLICY_VERSION, assess_manual_source
+        result['manual_repair'] = (assess_manual_source(result) if repairs_enabled()
+                                   else {'policy_version': POLICY_VERSION, 'eligible': False})
         return result
 
     def followup_result(self, request, result):

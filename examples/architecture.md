@@ -12,7 +12,7 @@
 | 重投为什么不重复建单？ | [控制库](../control/store.go) → [派发器](../control/dispatch.go) → [建单接口](../app/api/control_bridge.py) → [工单持久化](../app/storage/incidents.py)。派发 ID 对应同一个工单 ID |
 | 工单已创建，为什么没有开始诊断？ | [工作流服务](../app/workflow/service.py) → [授权与调度](../app/workflow/queueing.py) → [队列](../app/storage/queue.py)。核对自动授权、排队状态和跳过原因 |
 | 如何核查报告？ | [诊断图](../app/workflow/v2/graph.py) → [证据引用](../app/evidence/) → [报告页面](../front/agent_front/src/ReportView.vue)。区分采集失败、业务故障和根因判断 |
-| 谁能执行修复？ | [修复接口](../app/api/repairs.py) → [审批和执行](../app/repairs/service.py) → [验证](../app/repairs/verification.py)。业务恢复由值班员核实后结案 |
+| 谁能执行修复？ | [服务端开关](../app/repairs/__init__.py)默认关闭。启用后仍需通过[修复接口](../app/api/repairs.py)、[审批和执行](../app/repairs/service.py)及[验证](../app/repairs/verification.py)。业务恢复由值班员核实后结案 |
 
 ## 目录职责
 
@@ -84,6 +84,6 @@ flowchart TD
 
 [发布逻辑](../app/workflow/v2/engine.py)与[结果分类](../app/workflow/v2/outcome.py)分别处理可交付内容和完成边界。`partial` 仍可生成、保存并返回报告，需结合缺口和中断原因理解。取证、语义支持、交付、人工确认解决与修复执行是不同状态。
 
-[人工修复提案](controlled-repair.md)是报告交付后的独立流程。新报告通过来源与版本准入后，用户才能创建登记动作的人工提案；operator 审批和执行分别确认。模型建议仍只读，检查点不会重放修复写操作。
+[人工修复提案](controlled-repair.md)是可选流程。默认保留只读建议、人工核查与结案。显式启用平台修复后，新报告还需通过来源与版本准入才能创建提案，operator 分别确认审批和执行。检查点不会重放修复写操作。
 
 当前运行方式见 [Windows 站点说明](../README_LOCAL.md#常驻实例)。早期演示的预算和源码指纹见 [v2 演示记录](current-v2.md)，指标口径与限制见[评估阅读指南](evaluation-guide.md)。

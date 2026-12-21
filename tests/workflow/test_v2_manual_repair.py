@@ -4,14 +4,16 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import json
+import os
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import httpx
 
-from api.auth import Principal, get_current_principal
+from api.auth import Principal, get_current_principal, router as auth_router
 from api.incidents import router as incidents_router
 from api.repairs import router as repairs_router
 from config.incident import IncidentConfig
@@ -31,6 +33,7 @@ class V2ManualRepairTests(unittest.TestCase):
         return MemoryRunStore()
 
     def setUp(self):
+        self.enterContext(patch.dict(os.environ, OPSPILOT_REPAIRS_ENABLED='1'))
         self.owner = Principal('repair_v2_' + uuid4().hex, 'alice', 'operator')
         self.principal = self.owner
         self.writes, self.fail_receipt = 0, False
@@ -55,6 +58,7 @@ class V2ManualRepairTests(unittest.TestCase):
             checkpoint_recovery=False)
         self.service.repairs.symptom_verifier = SymptomVerifier(transport=self.transport)
         app = FastAPI()
+        app.include_router(auth_router)
         app.include_router(incidents_router)
         app.include_router(repairs_router)
         app.dependency_overrides[get_workflow_service] = lambda: self.service
@@ -98,17 +102,19 @@ class V2ManualRepairTests(unittest.TestCase):
         self.client.close()
         self.service.close()
 
-    def diagnose(self):
+    def diagnose(self, *, repairs_enabled=True):
         response = self.client.post(f'/api/v1/incidents/{self.incident["id"]}/diagnoses', json={
             'request_key': 'diagnose', 'execution_mode': 'live', 'model_budget': 8, 'tool_budget': 4})
         self.assertEqual(response.status_code, 202, response.text)
         self.run_id = response.json()['run_id']
         result = asyncio.run(self.service.wait_result(self.run_id, self.owner))
         self.assertEqual(result['status'], 'completed', result.get('run_summary'))
-        self.assertTrue(result['manual_repair']['eligible'], result['manual_repair'])
+        self.assertIs(result['manual_repair']['eligible'], repairs_enabled, result['manual_repair'])
         self.assertFalse(result['repair_eligible'])  # Model recommendations stay read-only.
         self.assertEqual(self.writes, 0)
         self.incident = self.service.get_incident(self.incident['id'], self.owner)
+        if not repairs_enabled:
+            return result
         self.payload = {'request_key': 'manual-plan', 'revision': self.incident['revision'], 'run_id': self.run_id,
             'action': 'resume_consumer', 'target': 'worker', 'parameters': {},
             'reason': 'Operator independently checked the pause condition.',
@@ -130,6 +136,52 @@ class V2ManualRepairTests(unittest.TestCase):
 
     def execute(self, plan, key='execute'):
         return self.client.post(f'{self.route}/{plan["id"]}/execute', json={'request_key': key})
+
+    def test_default_off_keeps_recommendations_and_manual_resolution(self):
+        del os.environ['OPSPILOT_REPAIRS_ENABLED']
+        self.assertIs(self.client.get('/api/v1/auth/me').json()['repairs_enabled'], False)
+        self.assertEqual(self.client.get('/api/v1/repair-actions').json()['items'], [])
+        base = f'/api/v1/incidents/{self.incident["id"]}'
+        self.assertEqual(self.client.get(base + '/repair-capabilities').json()['items'], [])
+        self.assertEqual(self.service.repairs.capabilities(self.binding), [])
+        result = self.diagnose(repairs_enabled=False)
+        self.assertTrue(result['output']['recommended_actions'])
+        with patch.dict(os.environ, OPSPILOT_REPAIRS_ENABLED='1'):
+            from repairs.source import authorize_manual_source
+            self.assertIsNone(authorize_manual_source(self.store.get(self.run_id, self.owner)))
+        self.assertEqual(self.incident['business_status'], 'awaiting_confirmation')
+        resolution = {'request_key': 'manual-review', 'revision': self.incident['revision'],
+                      'run_id': self.run_id, 'confirmed_cause': 'Consumer paused',
+                      'resolution': 'Operator resumed it and verified normal processing.'}
+        response = self.client.post(base + '/resolution', json=resolution)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['business_status'], 'resolved')
+        self.assertEqual(self.client.get(self.route).json()['items'], [])
+        self.assertEqual(self.writes, 0)
+
+    def test_disabled_blocks_all_mutations_including_an_approved_plan(self):
+        self.assertIs(self.client.get('/api/v1/auth/me').json()['repairs_enabled'], True)
+        self.assertTrue(self.client.get('/api/v1/repair-actions').json()['items'])
+        self.diagnose()
+        plan = self.approve(self.propose())
+        route = f'{self.route}/{plan["id"]}'
+        before = self.client.get(route).json()
+        for value in ('0', '', 'invalid'):
+            os.environ['OPSPILOT_REPAIRS_ENABLED'] = value
+            self.assertIs(self.client.get('/api/v1/auth/me').json()['repairs_enabled'], False)
+            for url, body in [
+                (self.route, self.payload),
+                (self.route + '/from-recommendation', {'request_key': 'convert', 'action_index': 0,
+                    'revision': self.incident['revision'], 'run_id': self.run_id}),
+                (route + '/approval', {'decision': 'approve', 'digest': plan['digest']}),
+                (route + '/execute', {'request_key': 'cannot-execute'}),
+            ]:
+                response = self.client.post(url, json=body)
+                self.assertEqual(response.status_code, 403, response.text)
+                self.assertEqual(response.json()['detail'], 'REPAIRS_DISABLED')
+            self.assertEqual(self.client.get(route).json(), before)
+            self.assertEqual(self.client.get(route + '/events').json()['items'], before['events'])
+        self.assertEqual(self.writes, 0)
 
     def test_api_diagnosis_manual_approval_execution_verification_and_replay(self):
         result = self.diagnose()

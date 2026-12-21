@@ -73,6 +73,7 @@ class EventContextTests(unittest.TestCase):
         self.model.assert_not_called()
         self.assertFalse(self.store.find_diagnosis(self.iid, 'joint', self.actor))
 
+    @patch.dict('os.environ', OPSPILOT_REPAIRS_ENABLED='1')
     def test_same_key_freezes_once_preserves_counter_evidence_and_denies_write(self):
         barrier = Barrier(2)
         def concurrent(*args, **kwargs):

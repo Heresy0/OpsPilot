@@ -2,6 +2,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query
 from api.auth import Principal, get_current_principal
 from api.incidents import call
+from repairs import repairs_enabled
 from repairs.contracts import RepairProposal, RepairApproval, RepairExecution, RepairFromRecommendation, ACTIONS
 from workflow.dependencies import WorkflowService, get_workflow_service
 
@@ -10,6 +11,8 @@ router = APIRouter(prefix='/api/v1', tags=['repairs'])
 
 @router.get('/repair-actions')
 def actions(principal: Principal = Depends(get_current_principal)):
+    if not repairs_enabled():
+        return {'items': []}
     return {'items': [{'action': action, **definition, 'requires_approval': True} for action, definition in ACTIONS.items()]}
 
 

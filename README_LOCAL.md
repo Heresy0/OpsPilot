@@ -71,6 +71,7 @@ if (-not (Test-Path -LiteralPath '.env')) { Copy-Item -LiteralPath '.env.example
 | --- | --- |
 | `POSTGRES_DSN` | 开发用 PostgreSQL。普通后端只需要工单库，完整 V1.0 另有独立控制库 |
 | `INCIDENT_SERVICES_FILE` | 服务、版本、可见用户、观测源与修复目标的登记文件 |
+| `OPSPILOT_REPAIRS_ENABLED` | 平台修复开关。仅精确值 `1` 开启，未设置或其他值一律关闭。与诊断队列和告警接入独立 |
 | `INCIDENT_CHECKPOINT_MODE` | 开发默认关闭。配置 `postgres_v1` 可为新运行启用[检查点恢复](examples/checkpoint-recovery.md) |
 | `MODEL`、`MODEL_BASE_URL`、`MODEL_EXTRA_BODY` | 模型与 OpenAI 兼容接口参数 |
 | `MODEL_API_KEY` 或 `DASHSCOPE_API_KEY` | 真实模型调用凭据，免费案例无需配置 |
@@ -127,12 +128,18 @@ docker compose -f docker-compose.local.yml up -d --wait --wait-timeout 300 postg
 
 `purpose=status_check` 用于复核指定观测。`purpose=diagnosis` 用于调查原因和处理建议。遇到 `partial` 或 `needs_information`，核查缺失来源，必要时[补充信息并发起关联诊断](examples/followup-diagnosis.md)。模型复核无法替代业务验证。
 
+默认只做诊断、人工核查和结案。关闭时，工作台隐藏修复面板，修复动作和目标列表为空，提案、审批与执行会返回 `403 REPAIRS_DISABLED`，包括先前已批准的方案。已有修复历史、详情和阶段记录仍按原权限只读访问。
+
+以下修复步骤只适用于显式启用的普通工单。切换前核对在途操作，变更 Python 后端进程的 `OPSPILOT_REPAIRS_ENABLED` 后重启该后端，刷新工作台重新连接。开关不会撤销已发出的外部操作。Windows 常驻站点会清除继承的 `OPSPILOT_*`，源码更新也不会切换已绑定制品。
+
 1. 在已登记的真实服务上选择满足[修复准入](examples/controlled-repair.md)的诊断报告。状态核查不能创建真实修复。
 2. 选择固定目标和本次观测，核对人工前提、风险、预期结果与验证方法。候选动作由服务端配置限定。
 3. 创建提案后，由工单所属 operator 分步审批、执行。复用原请求编号核查重试，外部结果不明确时先人工核对。
 4. 检查执行记录、新鲜指标和实际业务结果，再由值班员确认结案。Worker 活跃并不能证明索引任务已经完成。
 
 ## 预发 Worker 规则路径
+
+平台修复关闭时，即使已配置 Worker 规则和专用令牌，此入口仍返回 `404 WORKER_RULE_DISABLED`。Go 接收器的普通 Alertmanager 接入不受影响。
 
 `POST /api/v1/rule-path/alertmanager` 接收 Alertmanager 原始 Webhook JSON。规则只处理匹配登记标签的 `IndexingWorkerUnavailable` 触发通知，使用指定的预发服务、版本和容器。通知创建可在现有工单列表读取的工单与修复记录，由程序调用现有 Docker 生命周期执行器启动已退出的容器。整条路径零模型调用。
 

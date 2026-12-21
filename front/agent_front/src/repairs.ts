@@ -47,6 +47,7 @@ export const repairLabels: Record<string, string> = {
   interrupted: '执行中断，转人工处理',
 }
 export const repairErrors: Record<string, string> = {
+  REPAIRS_DISABLED: '平台修复功能已关闭。请刷新工作台，核查报告后手动确认处理结果。',
   OPERATOR_REQUIRED: '审批和执行需要本工单所属的 operator 身份。',
   REPAIR_APPROVAL_REQUIRED: '方案尚未批准，请先审批。', REPAIR_EXPIRED: '方案已过期，请创建新方案并重新审批。',
   REPAIR_SOURCE_CHANGED: '工单或最新诊断已变化，请刷新并创建新方案。',

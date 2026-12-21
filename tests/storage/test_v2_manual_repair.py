@@ -33,11 +33,13 @@ class PostgresManualRepairTests(unittest.TestCase):
                 if conn.execute('SELECT to_regclass(%s) AS name', (table,)).fetchone()['name']:
                     for run_id in ids:
                         conn.execute(f'DELETE FROM {table} WHERE thread_id=%s', (run_id,))
-            for table in ('incidents', 'research_runs'):
+            for table in ('confirmed_incident_cases', 'incidents', 'research_runs'):
                 conn.execute(f'DELETE FROM {table} WHERE tenant_id=%s', (self.owner.tenant_id,))
         self.client.close()
         self.service.close()
 
+    test_disabled_manual_resolution = controls.V2ManualRepairTests.test_default_off_keeps_recommendations_and_manual_resolution
+    test_disabled_approved_plan = controls.V2ManualRepairTests.test_disabled_blocks_all_mutations_including_an_approved_plan
     test_full_api_flow_and_replay = controls.V2ManualRepairTests.test_api_diagnosis_manual_approval_execution_verification_and_replay
     test_concurrent_claim = controls.V2ManualRepairTests.test_concurrent_execution_claims_only_one_external_write
     test_binding_drift = controls.V2ManualRepairTests.test_binding_change_between_diagnosis_and_proposal_is_denied

@@ -9,7 +9,7 @@ import IncidentPanel from './IncidentPanel.vue'
 import RunbookPanel from './RunbookPanel.vue'
 import opsPilotMark from './assets/opspilot.png'
 
-type Identity = { tenant_id: string; user_id: string; role: string }
+type Identity = { tenant_id: string; user_id: string; role: string; repairs_enabled?: boolean }
 type NavigationLink = { href: string; label: string; icon: string }
 type RegisteredService = { service: string; environment: string; alerts_enabled?: boolean }
 type DemoOptions = {
@@ -199,7 +199,7 @@ onUnmounted(() => {
         <ol>
           <li>选择服务，登记故障</li>
           <li>诊断并核查证据</li>
-          <li>跟进修复，确认业务恢复</li>
+          <li>核实业务恢复，确认结案</li>
         </ol>
       </section>
       <footer v-if="!demo" class="sidebar-footer">
@@ -224,6 +224,7 @@ onUnmounted(() => {
         </div>
         <template v-if="identity">
           <IncidentPanel ref="incidentPanel" v-show="showingIncidents" :key="identityVersion" :ready="true" :workbench-active="showingIncidents" :tenant-id="identity.tenant_id" :user-id="identity.user_id" :role="identity.role" :demo-incident-id="demo?.incidentId" :fetcher="authenticatedFetch"
+            :repairs-enabled="!demo && identity.repairs_enabled === true"
             @service-catalog="identity && (serviceCatalog = $event)" />
           <AlertPanel v-if="currentLink === alertLink" :key="identityVersion" :catalog="serviceCatalog"
             :fetcher="authenticatedFetch" :can-open="!!incidentPanel?.canOpen" @open-incident="openAlertIncident" />

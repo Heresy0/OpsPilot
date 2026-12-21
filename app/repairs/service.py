@@ -10,6 +10,7 @@ from api.auth import Principal
 from incidents.support import IncidentError, now
 from providers.fixtures import ProviderError
 from pydantic import ValidationError
+from repairs import repairs_enabled
 from repairs.contracts import ACTIONS, RepairProposal, RepairApprovalDetails
 from repairs.executors import DockerExecutor, DockerCLIExecutor, DockerLifecycleHTTPExecutor, DockerLifecycleCLIExecutor
 from repairs.application import ApplicationHTTPExecutor
@@ -19,6 +20,11 @@ from repairs.verification import SymptomVerifier, stale_reason, validate_checks
 
 
 class RepairService:
+    @staticmethod
+    def _require_enabled():
+        if not repairs_enabled():
+            raise IncidentError('REPAIRS_DISABLED', 403)
+
     def __init__(self, workflow, executors=None, symptom_verifier=None):
         self.workflow = workflow
         self.executors = dict(executors) if executors is not None else {
@@ -70,6 +76,8 @@ class RepairService:
         return binding, target, executor
 
     def capabilities(self, binding):
+        if not repairs_enabled():
+            return []
         items = []
         for target_name, config in binding.repairs.items():
             executor = self.executors.get(config.get('executor'))
@@ -94,12 +102,13 @@ class RepairService:
 
     def incident_capabilities(self, iid, principal):
         incident = self.workflow.get_incident(iid, principal)
-        if incident.get('demo_case_id') or incident.get('event_id'):
+        if not repairs_enabled() or incident.get('demo_case_id') or incident.get('event_id'):
             return []
         binding = self.workflow.services.resolve(incident, principal)
         return self.capabilities(binding)
 
     def from_recommendation(self, iid, payload, principal):
+        self._require_enabled()
         run = self.workflow.get_run(payload['run_id'], principal)
         self._eligible_engine(run)
         if not run or run['config'].get('incident_id') != iid:
@@ -169,6 +178,7 @@ class RepairService:
 
     def dispatch_worker_alert(self, rule, alert):
         """Use one rule-owned incident per alert occurrence and the shared repair transaction."""
+        self._require_enabled()
         if not rule.matches(alert):
             return {'status': 'unmatched', 'fingerprint': alert.fingerprint}
         if alert.status == 'resolved':
@@ -252,6 +262,7 @@ class RepairService:
             raise IncidentError('REPAIR_ENGINE_NOT_ELIGIBLE', 422)
 
     def _propose(self, iid, payload, principal, *, recommendation_source=None):
+        self._require_enabled()
         payload = RepairProposal.model_validate(payload).model_dump(exclude_none=True)
         if payload['action'] in {'start_service', 'resume_service', 'reload_config', 'resume_consumer', 'refresh_cache'} and not payload.get('approval_details'):
             raise IncidentError('REPAIR_RECOMMENDATION_INCOMPLETE', 422)
@@ -358,6 +369,7 @@ class RepairService:
         return binding, target, executor
 
     def approve(self, iid, pid, payload, principal):
+        self._require_enabled()
         self._operator(principal)
         def change(incident, plans):
             plan = self._find(plans, pid)
@@ -377,6 +389,7 @@ class RepairService:
         return self._transaction(iid, principal, change)
 
     def execute(self, iid, pid, payload, principal, *, rule=None):
+        self._require_enabled()
         self._operator(principal)
         if not self.capacity.acquire(blocking=False):
             raise IncidentError('REPAIR_CAPACITY_EXCEEDED', 429)

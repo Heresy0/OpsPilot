@@ -30,7 +30,7 @@ const tabs = [
   { id: 'history', label: '历史' },
 ] as const
 type TicketTab = typeof tabs[number]['id']
-const props = defineProps<{ ready: boolean; workbenchActive: boolean; tenantId: string; userId: string; role: string; demoIncidentId?: string;
+const props = defineProps<{ ready: boolean; workbenchActive: boolean; tenantId: string; userId: string; role: string; repairsEnabled: boolean; demoIncidentId?: string;
   fetcher: (url: string, options?: RequestInit) => Promise<Response> }>()
 const emit = defineEmits<{ 'service-catalog': [catalog: Service[] | null] }>()
 const items = ref<Incident[]>([]), demos = ref<Demo[]>([]), services = ref<Service[]>([]), selected = ref<Incident | null>(null)
@@ -569,7 +569,7 @@ onUnmounted(() => { alive = false; stopStream(); pageController.abort() })
                 :disabled="busy || repairBusy" :read-only="!!demoIncidentId" :storage-key="key + '.followup.' + selected.id" :fetcher="fetcher"
                 @busy="followupBusy = $event" @started="followupStarted" />
               <p v-if="selected.event_id" class="hint">事件联合诊断只读。监控恢复后仍需人工确认业务结果，结案会停止继续聚合。</p>
-              <RepairPanel v-else :key="selected.id" :incident="selected" :result="result" :role="role"
+              <RepairPanel v-else-if="repairsEnabled" :key="selected.id" :incident="selected" :result="result" :role="role"
                 :tenant-id="tenantId" :user-id="userId" :parent-busy="busy || followupBusy" :fetcher="fetcher" @busy="repairBusy = $event" />
               <section v-if="confirmable" class="incident-card">
                 <header class="paper-heading">

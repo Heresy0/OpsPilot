@@ -7,6 +7,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, ValidationError
 
 from api.incidents import call
+from repairs import repairs_enabled
 from repairs.rule_path import AlertEvent, WorkerStartRule
 from workflow.dependencies import WorkflowService, get_workflow_service
 
@@ -21,7 +22,7 @@ class AlertmanagerWebhook(BaseModel):
 
 def authorized_rule(credentials: HTTPAuthorizationCredentials | None = Depends(source_bearer)) -> WorkerStartRule:
     config = os.getenv('INCIDENT_WORKER_RULE')
-    if not config:
+    if not repairs_enabled() or not config:
         raise HTTPException(404, 'WORKER_RULE_DISABLED')
     token = os.getenv('INCIDENT_WORKER_RULE_TOKEN')
     if not token:

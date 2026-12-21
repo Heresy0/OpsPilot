@@ -72,7 +72,7 @@ const cancel = (j:Job)=>perform(async()=>{
       <label>版本<input v-model.trim="draft.version" :disabled="draft.version_locked" required maxlength="40"></label>
       <label><input type="checkbox" v-model="draft.enabled"> 启用</label>
       <button class="primary" :disabled="busy">保存</button><button type="button" class="secondary" @click="draft=undefined">取消</button>
-      <small>登记后可创建工单。观测端点、路由和修复权限由服务端配置，停用后不再接收新工单派发。</small>
+      <small>登记后可创建工单。观测端点与路由由服务端配置，停用后不再接收新工单派发。</small>
     </form>
     <article v-for="r in records" :key="scope(r).toString()">
       <div><strong>{{r.service}}</strong> · {{r.environment}} · {{r.version}} · {{r.enabled?'已启用':'已停用'}}
