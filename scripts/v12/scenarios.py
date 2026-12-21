@@ -50,7 +50,9 @@ TESTS = {
             ['tests.storage.test_event_migrations']),
     'T06': ('^(TestEventLifecycle|TestEventPolicy|TestEventPolicyRuleLimit|TestEventExactOccurrenceLookup|'
             'TestMemberStatsOtherReceiverChangesWindowAndLevels|TestEventRollbackAndRestart)$', []),
-    'T07': ('^(TestEventTicketCompetition|TestExpiredEventTicketCompetition|TestEventConcurrency)$', []),
+    'T07': ('^(TestEventTicketCompetition|TestExpiredEventTicketCompetition|TestEventConcurrency|'
+            'TestReceiverModeChanges|TestReceiverOffKeepsFutureDeadlines|TestReceiverMixedBatchIsAtomic|'
+            'TestReceiverWaitsForConcurrentMembership|TestReceiverRejectsInconsistentHistory)$', []),
     'T08': ('^(TestEventAPIAndDelivery|TestPostgresAlertJobs|TestGroupedSingletonCommitAndRollback)$', []),
     'T10': ('^TestEventSnapshot$', ['tests.storage.test_operations', 'tests.workflow.test_event_context']),
 }

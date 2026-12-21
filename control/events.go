@@ -9,6 +9,8 @@ import (
 	"os"
 	"slices"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 type eventPolicy struct {
@@ -129,6 +131,31 @@ func (p eventPolicy) accepts(t, first, last time.Time) bool {
 	return last.Sub(t) <= window && t.Sub(first) <= window
 }
 
+// Old mixed-mode receivers could commit just the alert half of a change.
+// The original upgrade time and job reason cannot be reconstructed safely
+// from a recovery. Refuse to seal or sweep that history on startup.
+func checkEventHistory(ctx context.Context, tx pgx.Tx, scope Scope) error {
+	var mismatch bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(
+        SELECT e.id FROM opspilot_control.events e
+        LEFT JOIN opspilot_control.event_alerts m ON m.event_id=e.id
+        LEFT JOIN opspilot_control.alerts a ON a.id=m.alert_id AND a.status='firing'
+        WHERE e.source=$1 AND e.service=$2 AND e.environment=$3 AND e.active_count>0
+        GROUP BY e.id
+        HAVING count(a.id)<>e.active_count
+            OR max(array_position($4::text[],a.severity::text)) IS DISTINCT FROM array_position($4::text[],e.severity)
+            OR (e.severity IN ('high','critical','unknown') AND NOT EXISTS (
+                SELECT FROM opspilot_control.incident_jobs j WHERE j.event_id=e.id))
+    )`, scope.Source, scope.Service, scope.Environment, levels).Scan(&mismatch)
+	if err != nil {
+		return err
+	}
+	if mismatch {
+		return fmt.Errorf("event membership inconsistent for %s/%s/%s; reconcile before startup", scope.Source, scope.Service, scope.Environment)
+	}
+	return nil
+}
+
 // Reject configuration changes that silently reuse an existing policy revision.
 // On rollback only the admission of NEW members stops. Historical associations
 // continue to receive updates and active threshold groups keep their deadline.
@@ -141,7 +168,7 @@ func (s *PostgresStore) configureEvents(ctx context.Context, routes []config, po
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(2043579234,2)"); err != nil {
 		return err
 	}
-	s.events = eventConfig{}
+	configured := eventConfig{}
 	for _, c := range routes {
 		scope := c.scope
 		route := policies[scope]
@@ -150,16 +177,27 @@ func (s *PostgresStore) configureEvents(ctx context.Context, routes []config, po
 		if err != nil {
 			return err
 		}
-		if !history && route == nil {
-			continue
-		}
 		if c.owner == "" || c.tenant == "" {
-			return errors.New("historical events require a registered owner")
+			if history || route != nil {
+				return errors.New("historical events require a registered owner")
+			}
+			continue
 		}
 		if route == nil {
 			route = &eventRoute{c.tenant, c.owner, nil}
 		}
-		s.events[scope] = route
+		// Another receiver may create the first member after this transaction.
+		// Keep every owned route available for updates and deadline sweeps,
+		// even when this process admits no new members.
+		configured[scope] = route
+		if !history && len(route.policies) == 0 {
+			continue
+		}
+		if history {
+			if err = checkEventHistory(ctx, tx, scope); err != nil {
+				return err
+			}
+		}
 		current := map[string]int{}
 		for _, p := range route.policies {
 			if current[p.Name] != 0 {
@@ -189,5 +227,9 @@ func (s *PostgresStore) configureEvents(ctx context.Context, routes []config, po
 			return err
 		}
 	}
-	return tx.Commit(ctx)
+	if err = tx.Commit(ctx); err != nil {
+		return err
+	}
+	s.events = configured
+	return nil
 }

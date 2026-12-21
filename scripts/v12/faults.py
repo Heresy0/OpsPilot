@@ -9,7 +9,63 @@ from .lab import policy, rules
 from .replay import SCOPE, Replay, recover, signal, submit
 
 
+def mixed_receivers(suite, first):
+    """复现冷库上开关不同的接收器。两种策略都走真实 HTTP 与工单回执。"""
+    with suite.trial('T07-'+first+'-first') as lab:
+        trace = Replay(lab)
+        rules(lab, [policy(window=30), policy('record_only', name='record', rules=['RecoveryFirst'], window=30)])
+        lab.start_web()
+        other = f'http://127.0.0.1:{port()}'
+        disabled = {'OPSPILOT_EVENT_MODE': 'off'}
+        if first == 'off':
+            lab.start_go(disabled, url=other)
+        active = lab.start_go()
+        if first == 'active':
+            lab.start_go(disabled, url=other)
+        with lab.database() as db:
+            for n, rule in enumerate(('WorkerDown', 'RecoveryFirst')):
+                item, raised = signal(n, rule), signal(n, rule, severity='critical')
+                trace.label([item], rule, 'critical')
+                trace.send([item])
+                trace.send([raised], url=other)
+                job = db.execute("""SELECT e.id::text,j.id::text,j.ticket_reason,e.severity,e.active_count
+                    FROM opspilot_control.alerts a JOIN opspilot_control.event_alerts m ON m.alert_id=a.id
+                    JOIN opspilot_control.events e ON e.id=m.event_id
+                    JOIN opspilot_control.incident_jobs j ON j.event_id=e.id AND j.alert_id=a.id
+                    WHERE a.fingerprint=%s""", (item['fingerprint'],)).fetchone()
+                check(job and job[2:] == ('critical', 'critical', 1), '严重升级确认时未生成原事件的派发任务')
+                trace.mark('critical-202', rule=rule, event=job[0], job=job[1])
+                trace.send([recover(raised)], url=other)
+                for step in ('resolved-202', 'replayed-202'):
+                    if step == 'replayed-202':
+                        trace.send([recover(raised)])
+                    state = db.execute("""SELECT e.status,e.active_count,e.peak_severity,j.id::text
+                        FROM opspilot_control.events e JOIN opspilot_control.incident_jobs j
+                        ON j.event_id=e.id WHERE e.id=%s""", (job[0],)).fetchone()
+                    check(state == ('resolved', 0, 'critical', job[1]), '跨接收器恢复没有同步或派发 ID 被改写')
+                    trace.mark(step, rule=rule, event=job[0], job=job[1], active=state[1])
+            check(lab.drain(15) == {'completed': 2}, '严重派发未交付')
+            quiet, live, record = signal(2), signal(3), signal(4, 'RecoveryFirst')
+            trace.label([quiet], 'quiet')
+            trace.send([quiet])
+            trace.send([recover(quiet)], url=other)
+            trace.label([live], 'deadline', 'expiry')
+            trace.label([record], 'no-ticket')
+            trace.send([live, record])
+            stop(active)
+            db.execute("""UPDATE opspilot_control.events SET opened_at=now()-interval '35 seconds',
+                          accept_until=now()-interval '5 seconds'""")
+            wait('off receiver expiry', lambda: db.execute("""SELECT count(*)=5 AND bool_and(sealed_at IS NOT NULL)
+                FROM opspilot_control.events""").fetchone()[0], 8)
+            trace.mark('off-only-expiry', first=first)
+        result = trace.finish()
+        check(result['events'] == 5 and result['reasons'] == {'critical': 2, 'expiry': 1}
+              and result['confirmed'] == 3, '恢复后误派、漏扫或仅记录策略意外派发')
+        return result
+
+
 def t07(suite):
+    modes = {first: mixed_receivers(suite, first) for first in ('off', 'active')}
     with suite.trial('T07') as lab:
         rules(lab, [policy(), policy(name='soon', rules=['RecoveryFirst'], window=30)])
         trace = Replay(lab)
@@ -67,7 +123,7 @@ def t07(suite):
         result = trace.finish()
         check((result['instances'], result['members'], result['events'], result['confirmed']) == (34, 34, 2, 2),
               '并发产生重复派发或额外归属')
-        return dict(**result, winners=wins)
+        return dict(**result, winners=wins, mixed_receivers=modes)
 
 
 def commit_failure(lab, rows):

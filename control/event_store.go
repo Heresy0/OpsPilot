@@ -118,6 +118,9 @@ func (s *PostgresStore) lockGroups(ctx context.Context, tx pgx.Tx, scope Scope, 
 	names := []string{}
 	for _, a := range ordered {
 		o := occurrences[keyFor(a)]
+		if o.event != "" && (route.owner == "" || route.tenant == "") {
+			return nil, nil, errors.New("event member requires a registered owner")
+		}
 		if o.event != "" && o.status == "firing" && (a.Status != o.status || a.Severity != o.severity) {
 			ids = append(ids, o.event)
 		}

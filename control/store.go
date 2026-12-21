@@ -114,25 +114,21 @@ func timeParts(t time.Time) (time.Time, int16) {
 	return t.UTC().Truncate(time.Microsecond), int16(t.Nanosecond() % 1000)
 }
 
+// Only a newly inserted firing is safe to dispatch independently. An
+// existing occurrence may belong to an event created by another receiver,
+// including one that committed while this INSERT waited for its key.
 const saveAlertSQL = `
 WITH occurrence AS (
-    INSERT INTO opspilot_control.alerts AS previous (
-        id, source, service, environment, version, fingerprint, name, severity, status,
+    INSERT INTO opspilot_control.alerts (
+        source, service, environment, version, fingerprint, name, severity, status,
         starts_at, starts_at_ns, ends_at, ends_at_ns
     )
-    VALUES ($13, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-    ON CONFLICT (source, service, environment, fingerprint, starts_at, starts_at_ns)
-    DO UPDATE SET name = EXCLUDED.name, severity = EXCLUDED.severity, status = EXCLUDED.status,
-        ends_at = EXCLUDED.ends_at, ends_at_ns = EXCLUDED.ends_at_ns, updated_at = clock_timestamp()
-    WHERE previous.status = 'firing'
-    RETURNING id, status, name, severity, ends_at, ends_at_ns
-), dispatched AS (
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+    ON CONFLICT (source, service, environment, fingerprint, starts_at, starts_at_ns) DO NOTHING
+    RETURNING id, name, severity, ends_at, ends_at_ns
+)
 INSERT INTO opspilot_control.incident_jobs (alert_id, trigger_name, trigger_severity, trigger_ends_at, trigger_ends_at_ns)
 SELECT id, name, severity, ends_at, ends_at_ns FROM occurrence
-WHERE status = 'firing' AND id=$13
-ON CONFLICT (alert_id) DO NOTHING RETURNING id
-)
-SELECT EXISTS(SELECT FROM occurrence WHERE id=$13), EXISTS(SELECT FROM dispatched)
 `
 
 func alertArgs(scope Scope, alert Alert) []any {
@@ -178,78 +174,84 @@ func (s *PostgresStore) SaveAlerts(ctx context.Context, scope Scope, alerts []Al
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+	if len(alerts) == 0 {
+		return nil
+	}
 	route := s.events[scope]
-	if route != nil && s.batchWrite && len(alerts) == 1 && alerts[0].Status == "firing" {
+	if route == nil {
+		// A legacy single-source configuration has no event owner. A
+		// conflict still needs the membership check below, never an upsert.
+		route = &eventRoute{}
+	}
+	if s.batchWrite && len(alerts) == 1 && alerts[0].Status == "firing" {
 		if policy := route.policies[alerts[0].Name]; policy != nil {
 			return s.saveSingle(ctx, scope, route, policy, alerts[0], received)
 		}
 	}
 	ordered := orderAlerts(alerts)
-	if route != nil && len(ordered) > 0 {
-		return s.saveGrouped(ctx, scope, route, ordered, alerts, []time.Time{received})
+	if independentFirings(route, ordered) {
+		inserted, err := s.insertIndependent(ctx, scope, ordered, received)
+		if err != nil || inserted {
+			return err
+		}
 	}
-	// A singleton is already an atomic statement (including the job insert).
-	// Scan waits for its implicit commit, avoiding two extra round trips on
-	// relay traffic. Keep explicit batch transactions and the serial fallback.
-	query := s.pool.QueryRow
+	return s.saveGrouped(ctx, scope, route, ordered, alerts, []time.Time{received})
+}
+
+func independentFirings(route *eventRoute, ordered []Alert) bool {
+	for i, a := range ordered {
+		if a.Status != "firing" || route.policies[a.Name] != nil || i > 0 && keyFor(a) == keyFor(ordered[i-1]) {
+			return false
+		}
+	}
+	return true
+}
+
+// The independent path never updates an occurrence. If any key already
+// exists, roll back the whole batch before reserving it in saveGrouped.
+// A singleton conflict is a no-op. Errors (including uncertain commits)
+// never fall back. Only the final committed result can update counters.
+func (s *PostgresStore) insertIndependent(ctx context.Context, scope Scope, ordered []Alert, received time.Time) (bool, error) {
+	exec := s.pool.Exec
 	var tx pgx.Tx
 	if !s.batchWrite || len(ordered) != 1 {
 		var err error
 		tx, err = s.pool.Begin(ctx)
 		if err != nil {
-			return err
+			return false, err
 		}
 		defer tx.Rollback(ctx)
-		query = tx.QueryRow
-	}
-	deltas := make(map[string]counts)
-	var created uint64
-	record := func(alert Alert, fresh, job bool) {
-		c := deltas[alert.Name]
-		if alert.Status == "resolved" {
-			c.Resolved++
-		} else {
-			c.Firing++
-		}
-		if fresh {
-			c.NewInstances++
-		}
-		if job {
-			c.NewJobs++
-			created++
-		}
-		deltas[alert.Name] = c
+		exec = tx.Exec
 	}
 	var batch pgx.Batch
-	for _, alert := range ordered {
-		args := append(alertArgs(scope, alert), newID())
+	for _, a := range ordered {
+		args := alertArgs(scope, a)
 		if s.batchWrite && len(ordered) > 1 {
 			batch.Queue(saveAlertSQL, args...)
 			continue
 		}
-		var fresh, job bool
-		err := query(ctx, saveAlertSQL, args...).Scan(&fresh, &job)
+		tag, err := exec(ctx, saveAlertSQL, args...)
 		if err != nil {
 			var dbErr *pgconn.PgError
 			if tx == nil && !pgconn.SafeToRetry(err) && !errors.As(err, &dbErr) {
 				uncertainCommits.Add(1)
 			}
-			return fmt.Errorf("persist alert batch: %w", err)
+			return false, fmt.Errorf("persist alert batch: %w", err)
 		}
-		record(alert, fresh, job)
+		if tag.RowsAffected() != 1 {
+			return false, nil
+		}
 	}
 	if batch.Len() > 0 {
 		result := tx.SendBatch(ctx, &batch)
-		for _, alert := range ordered {
-			var fresh, job bool
-			err := result.QueryRow().Scan(&fresh, &job)
-			if err != nil {
-				return errors.Join(err, result.Close())
+		for range ordered {
+			tag, err := result.Exec()
+			if err != nil || tag.RowsAffected() != 1 {
+				return false, errors.Join(err, result.Close())
 			}
-			record(alert, fresh, job)
 		}
 		if err := result.Close(); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if tx != nil {
@@ -257,11 +259,19 @@ func (s *PostgresStore) SaveAlerts(ctx context.Context, scope Scope, alerts []Al
 			if !errors.Is(err, pgx.ErrTxCommitRollback) {
 				uncertainCommits.Add(1)
 			}
-			return err
+			return false, err
 		}
 	}
-	s.committed(scope, received, deltas, created)
-	return nil
+	delta := map[string]counts{}
+	for _, a := range ordered {
+		c := delta[a.Name]
+		c.Firing++
+		c.NewInstances++
+		c.NewJobs++
+		delta[a.Name] = c
+	}
+	s.committed(scope, received, delta, uint64(len(ordered)))
+	return true, nil
 }
 
 func (s *PostgresStore) committed(scope Scope, received time.Time, deltas map[string]counts, created uint64) {
