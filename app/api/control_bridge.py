@@ -99,8 +99,10 @@ class AlertIncident(BaseModel):
         return hashlib.sha256(payload.encode()).hexdigest()
 
 
-def authorized_bridge(credentials: HTTPAuthorizationCredentials | None = Depends(bridge_bearer),
-                      service_backend: WorkflowService = Depends(get_workflow_service)):
+# Auth reads only the in-memory route table and process environment. Avoid
+# scheduling a thread for it on every delivery. Storage still runs via call().
+async def authorized_bridge(credentials: HTTPAuthorizationCredentials | None = Depends(bridge_bearer),
+                            service_backend: WorkflowService = Depends(get_workflow_service)):
     routes = getattr(service_backend, 'bridge_routes', ())
     if routes:
         for env, route in routes:

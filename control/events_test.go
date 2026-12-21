@@ -250,7 +250,7 @@ func TestEventRollbackAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	var woke bool
-	s.wake = func(Scope) { woke = true }
+	s.wake = func(Scope, uint64) { woke = true }
 	s.afterCommit = func(Scope, time.Time, map[string]counts) { woke = true }
 	if err := s.SaveAlerts(ctx, c.scope, []Alert{a, bad}); err == nil || woke {
 		t.Fatal("expected rollback", err, woke)

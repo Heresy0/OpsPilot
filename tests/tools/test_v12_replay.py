@@ -7,14 +7,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from scripts.rehearse_v12 import MATRIX, parse_args
 from scripts.v11.replay import occurrence
 from scripts.v12.audit import Expected, artifacts, audit, compare_groups, reduction, truth
 from scripts.v12.baseline import labelled_rounds
 from scripts.v12.lab import COHORTS, fingerprint
-from scripts.v12.performance import corpus, delivery_timings, summarize
+from scripts.v12.performance import corpus, delivery_timings, stage_timings, summarize
 from scripts.v12.replay import recover, signal
 from scripts.v12.rollback import pg_tool
 from scripts.v12.scenarios import CASES, completed_tests
@@ -163,6 +163,26 @@ class AuditTests(unittest.TestCase):
         self.assertEqual((trigger, ledger['links'][jid][0], ledger['events'][0][7]), (aid, eid, aid))
         self.assertEqual(ledger['anchors'][jid][-2:], [list(self.key[-2:]), self.key[3]])
         self.assertNotIn('告警指纹', json.dumps(ledger, ensure_ascii=False))
+
+    def test_dispatch_stages_use_database_clock_and_split_the_cold_service(self):
+        requests = [[0, 0, 1, 20, '202', 1], [1, .01, 3, 10, '202', 1], [2, .02, 5, 5, '503', 1]]
+        (self.lab.out/'requests.json').write_text(json.dumps(requests))
+        data = [('worker', []), ('checkout', []), ('worker', [])]
+        db = self.lab.database = MagicMock()
+        db.return_value.__enter__.return_value.execute.return_value.fetchall.return_value = [
+            ('hot', 101., 108.), ('cold', 201., 204.)]
+        timings = [('hot', 'worker', 98., 100., 105., 107., 1, None, []),
+                   ('cold', 'checkout', 199., 200., 203., 203., 1, None, []),
+                   ('missing', 'worker', 250., 251., 252., 253., 1, None, [])]
+        stats = stage_timings(self.lab, data, timings)
+        self.assertEqual((stats['peak_in_flight'], stats['missing_stage_times']), (2, 1))
+        cold = stats['stages_ms']['checkout']
+        self.assertEqual([cold[k]['p95'] for k in ('client_lag', 'receiver', 'decision_to_control',
+                         'control_to_incident', 'incident_to_receipt')], [3, 10, 1000, 2000, 1000])
+        self.assertEqual(stats['stages_ms']['worker']['receiver']['p50'], 20)
+        raw = json.loads((self.lab.out/'stages.json').read_bytes())
+        self.assertEqual(raw['missing'], ['missing'])
+        self.assertEqual(raw['rows'][1], ['cold', 'checkout', 200., 201., 203., 204.])
 
     def test_delivery_separates_monotonic_sender_and_database_clocks(self):
         _, timings = self.verify()

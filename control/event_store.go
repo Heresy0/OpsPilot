@@ -499,6 +499,36 @@ func (b *eventBatch) commit(ctx context.Context, s *PostgresStore, tx pgx.Tx, re
 	return nil
 }
 
+const needsExpiry = `(e.sealed_at IS NULL OR (e.active_count>0 AND e.policy_snapshot->>'ticket_mode'='threshold'
+    AND NOT EXISTS(SELECT FROM opspilot_control.incident_jobs j WHERE j.event_id=e.id)))`
+
+// All registered routes, including disabled ones with no startup history,
+// must pick up future work. When nothing is due use just one snapshot per
+// tick. The locked query below rechecks each candidate before changing it.
+func (s *PostgresStore) dueScopes(ctx context.Context) ([]Scope, error) {
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT e.source,e.service,e.environment
+        FROM opspilot_control.events e WHERE e.accept_until <= statement_timestamp() AND `+needsExpiry)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	due := map[[3]string]bool{}
+	for rows.Next() {
+		var k [3]string
+		if err := rows.Scan(&k[0], &k[1], &k[2]); err != nil {
+			return nil, err
+		}
+		due[k] = true
+	}
+	var scopes []Scope
+	for scope := range s.events {
+		if due[[3]string{scope.Source, scope.Service, scope.Environment}] {
+			scopes = append(scopes, scope)
+		}
+	}
+	return scopes, rows.Err()
+}
+
 func (s *PostgresStore) sweep(ctx context.Context, scope Scope) (int, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -511,8 +541,7 @@ func (s *PostgresStore) sweep(ctx context.Context, scope Scope) (int, error) {
 	}
 	rows, err := tx.Query(ctx, `SELECT e.id::text FROM opspilot_control.events e
         WHERE source=$1 AND service=$2 AND environment=$3 AND accept_until <= $4
-          AND (sealed_at IS NULL OR (active_count>0 AND policy_snapshot->>'ticket_mode'='threshold'
-          AND NOT EXISTS(SELECT FROM opspilot_control.incident_jobs j WHERE j.event_id=e.id)))
+          AND `+needsExpiry+`
         ORDER BY accept_until,id LIMIT 64 FOR UPDATE OF e SKIP LOCKED`, scope.Source, scope.Service, scope.Environment, b.now)
 	if err != nil {
 		return 0, err
@@ -545,7 +574,14 @@ func (s *PostgresStore) sweepEvents(ctx context.Context) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
-		for scope := range s.events {
+		probe, stop := context.WithTimeout(ctx, 3*time.Second)
+		scopes, err := s.dueScopes(probe)
+		stop()
+		if err != nil && ctx.Err() == nil {
+			storageErrors.Add(1)
+			slog.Warn("event expiry probe deferred", "error", dispatchError(err))
+		}
+		for _, scope := range scopes {
 			run, cancel := context.WithTimeout(ctx, 3*time.Second)
 			for run.Err() == nil {
 				n, err := s.sweep(run, scope)

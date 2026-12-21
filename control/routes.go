@@ -198,7 +198,7 @@ func retryHandler(c config, store intakeStore) http.HandlerFunc {
 			return
 		}
 		if db.wake != nil {
-			db.wake(c.scope)
+			db.wake(c.scope, 1)
 		}
 		reply(w, 202, map[string]bool{"queued": true})
 	}

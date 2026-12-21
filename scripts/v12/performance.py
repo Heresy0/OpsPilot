@@ -1,6 +1,7 @@
 """三组同输入、同机、串行。测试端的单调时钟与数据库时间分开记录。"""
 import asyncio
 from contextlib import contextmanager
+import json
 from statistics import median
 from threading import Event, Thread
 import time
@@ -94,6 +95,51 @@ def delivery_timings(lab, timings, first, observed, last):
                 slowest=max(rows, key=lambda r: r[4], default=None))
 
 
+def stage_timings(lab, data, timings):
+    """Post-drain only. Never subtract the sender clock from a database clock."""
+    # This matrix sends distinct firings. The dispatch anchor was inserted
+    # with its job, so its xmin dates the control commit, while the completed
+    # job's xmin dates the receipt. Do not apply this to lifecycle replays.
+    with lab.database() as db:
+        stamps = db.execute("""SELECT j.id::text,
+            extract(epoch FROM pg_xact_commit_timestamp(a.xmin))::float8,
+            extract(epoch FROM pg_xact_commit_timestamp(j.xmin))::float8
+            FROM opspilot_control.incident_jobs j JOIN opspilot_control.alerts a ON a.id=j.alert_id
+            WHERE j.state='completed'""").fetchall()
+    commits = {jid: (accepted, receipt) for jid, accepted, receipt in stamps}
+    requests = json.loads((lab.out/'requests.json').read_bytes())
+    edges = []
+    by_service = {}
+    for i, sent, lag, elapsed, status, _ in requests:
+        service = data[i][0]
+        edges.extend(((sent, 1), (sent+elapsed/1000, -1)))
+        group = by_service.setdefault(service, dict(client_lag=[], receiver=[]))
+        group['client_lag'].append(lag)
+        if status == '202':
+            group['receiver'].append(elapsed)
+    busy = peak = 0
+    for _, change in sorted(edges):
+        busy += change
+        peak = max(peak, busy)
+    samples, missing = [], []
+    for jid, service, _, decision, incident, _, *_ in timings:
+        accepted, receipt = commits.get(jid, (None, None))
+        if accepted is None or incident is None or receipt is None:
+            missing.append(jid)
+            continue
+        samples.append((jid, service, decision, accepted, incident, receipt))
+        group = by_service.setdefault(service, {})
+        for name, start, end in (('decision_to_control', decision, accepted),
+                                 ('control_to_incident', accepted, incident),
+                                 ('incident_to_receipt', incident, receipt)):
+            group.setdefault(name, []).append((end-start)*1000)
+    save(lab.out/'stages.json', dict(columns=['job', 'service', 'decision_s', 'control_commit_s',
+         'incident_commit_s', 'receipt_commit_s'], rows=samples, missing=missing))
+    return dict(peak_in_flight=peak, missing_stage_times=len(missing),
+                stages_ms={svc: {k: distribution(values) for k, values in group.items()}
+                           for svc, group in by_service.items()})
+
+
 def trial(lab, profile, cohort, seed):
     data, labels, rate = corpus(profile, seed)
     wanted = truth(data, labels if cohort == 'active' else {})
@@ -122,6 +168,7 @@ def trial(lab, profile, cohort, seed):
     while len(observed) < completion['confirmed'] and time.monotonic() < deadline:
         time.sleep(.02)
     delays = delivery_timings(lab, timings, first, observed, last)
+    stages = stage_timings(lab, data, timings)
     initial = min(first.values())
     minutes = [[row[1] for row in samples if n*60 <= row[0]-initial < (n+1)*60] for n in range(5)]
     means = [round(sum(values)/len(values), 2) for values in minutes if values]
@@ -130,7 +177,7 @@ def trial(lab, profile, cohort, seed):
     valid = measured['valid_rate']
     correct = not (measured['errors'] or completion['differences'] or states.get('pending') or states.get('running')
                    or not delays['timing_complete'] or drain > 600)
-    result = dict(**hashes, **measured, **completion, **delays, drain_s=drain,
+    result = dict(**hashes, **measured, **completion, **delays, **stages, drain_s=drain,
                   peak_backlog=max(r[1] for r in samples), lock_sample_peak=max(r[4] for r in samples),
                   longest_lock_query_ms=round(max(r[5] for r in samples), 3),
                   mean_depth_per_minute=means, backlog_growth=growth, correct=correct, valid=valid)

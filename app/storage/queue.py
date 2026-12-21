@@ -126,17 +126,22 @@ def record_initial_skip(conn, iid, actor, document, revision, execution, policy,
     # A terminal skip neither occupies a slot nor reserves any budget.
     if not rule or reason not in ('NOT_AUTHORIZED', 'AUTHORIZATION_EXPIRED'):
         raise ValueError('initial skip requires a rejected automatic request')
-    return _insert(conn, iid, actor, document, revision, execution, policy, rule, reason, 0)
+    # No caller consumes the terminal row. Keep it in the same transaction
+    # without sending its JSON, timestamps and queue metadata back to Python.
+    _insert(conn, iid, actor, document, revision, execution, policy, rule, reason, 0, return_job=False)
 
 
-def _insert(conn, iid, actor, incident, revision, execution, policy, rule, skip, reserved):
+def _insert(conn, iid, actor, incident, revision, execution, policy, rule, skip, reserved, *, return_job=True):
     scope = actor.tenant_id, incident['service'], incident['environment']
     priority = {'critical':4,'high':3,'medium':2,'low':1}.get(incident['reported_severity'],0)
-    return conn.execute(f"""INSERT INTO diagnosis_queue(incident_id,tenant_id,service,environment,user_id,revision,
+    returning = f' RETURNING {FIELDS}' if return_job else ''
+    cursor = conn.execute(f"""INSERT INTO diagnosis_queue(incident_id,tenant_id,service,environment,user_id,revision,
         request_key,execution,priority,rule,policy,state,reason,reserved,budget_day)
-        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,(now() AT TIME ZONE 'UTC')::date) RETURNING {FIELDS}""",
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,(now() AT TIME ZONE 'UTC')::date){returning}""",
         (iid,*scope,actor.user_id,revision,execution['request_key'],Jsonb(execution),priority,rule,Jsonb(policy) if policy else None,
-         'skipped' if skip else 'waiting',skip,reserved)).fetchone()
+         'skipped' if skip else 'waiting',skip,reserved))
+    if return_job:
+        return cursor.fetchone()
 
 
 def reconcile(conn):

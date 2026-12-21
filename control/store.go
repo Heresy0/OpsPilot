@@ -39,7 +39,7 @@ type PostgresStore struct {
 	writers     chan struct{}
 	batchWrite  bool
 	afterCommit func(Scope, time.Time, map[string]counts)
-	wake        func(Scope)
+	wake        func(Scope, uint64)
 	heat        *hotspots
 }
 
@@ -117,19 +117,52 @@ func timeParts(t time.Time) (time.Time, int16) {
 // Only a newly inserted firing is safe to dispatch independently. An
 // existing occurrence may belong to an event created by another receiver,
 // including one that committed while this INSERT waited for its key.
-const saveAlertSQL = `
+const insertOccurrence = `
 WITH occurrence AS (
     INSERT INTO opspilot_control.alerts (
         source, service, environment, version, fingerprint, name, severity, status,
         starts_at, starts_at_ns, ends_at, ends_at_ns
     )
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+`
+
+const dispatchNew = `
     ON CONFLICT (source, service, environment, fingerprint, starts_at, starts_at_ns) DO NOTHING
     RETURNING id, name, severity, ends_at, ends_at_ns
 )
 INSERT INTO opspilot_control.incident_jobs (alert_id, trigger_name, trigger_severity, trigger_ends_at, trigger_ends_at_ns)
 SELECT id, name, severity, ends_at, ends_at_ns FROM occurrence
 `
+
+const saveAlertSQL = insertOccurrence + `
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+` + dispatchNew
+
+// One statement for the entire sorted batch. WITH ORDINALITY retains the
+// exact same lock order as the serial writer, independent of DB collation.
+const saveBatchSQL = insertOccurrence + `
+    SELECT $1, $2, $3, $4, fp, name, severity, 'firing', started, ns, ended, end_ns
+    FROM unnest($5::text[], $6::text[], $7::text[], $8::timestamptz[],
+                $9::smallint[], $10::timestamptz[], $11::smallint[])
+        WITH ORDINALITY AS batch(fp,name,severity,started,ns,ended,end_ns,ord)
+    ORDER BY ord
+` + dispatchNew
+
+func batchArgs(scope Scope, alerts []Alert) []any {
+	n := len(alerts)
+	fingerprints, names, levels := make([]string, n), make([]string, n), make([]string, n)
+	starts, ns := make([]time.Time, n), make([]int16, n)
+	ends, endNS := make([]*time.Time, n), make([]*int16, n)
+	for i, a := range alerts {
+		fingerprints[i], names[i], levels[i] = a.Fingerprint, a.Name, a.Severity
+		starts[i], ns[i] = timeParts(a.StartsAt)
+		if a.EndsAt != nil {
+			at, remainder := timeParts(*a.EndsAt)
+			ends[i], endNS[i] = &at, &remainder
+		}
+	}
+	return []any{scope.Source, scope.Service, scope.Environment, scope.Version,
+		fingerprints, names, levels, starts, ns, ends, endNS}
+}
 
 func alertArgs(scope Scope, alert Alert) []any {
 	startsAt, startsAtNS := timeParts(alert.StartsAt)
@@ -212,49 +245,38 @@ func independentFirings(route *eventRoute, ordered []Alert) bool {
 // A singleton conflict is a no-op. Errors (including uncertain commits)
 // never fall back. Only the final committed result can update counters.
 func (s *PostgresStore) insertIndependent(ctx context.Context, scope Scope, ordered []Alert, received time.Time) (bool, error) {
-	exec := s.pool.Exec
-	var tx pgx.Tx
-	if !s.batchWrite || len(ordered) != 1 {
-		var err error
-		tx, err = s.pool.Begin(ctx)
-		if err != nil {
-			return false, err
-		}
-		defer tx.Rollback(ctx)
-		exec = tx.Exec
-	}
-	var batch pgx.Batch
-	for _, a := range ordered {
-		args := alertArgs(scope, a)
-		if s.batchWrite && len(ordered) > 1 {
-			batch.Queue(saveAlertSQL, args...)
-			continue
-		}
-		tag, err := exec(ctx, saveAlertSQL, args...)
+	if s.batchWrite && len(ordered) == 1 {
+		// The statement is the transaction. Exec waits for its commit.
+		tag, err := s.pool.Exec(ctx, saveAlertSQL, alertArgs(scope, ordered[0])...)
 		if err != nil {
 			var dbErr *pgconn.PgError
-			if tx == nil && !pgconn.SafeToRetry(err) && !errors.As(err, &dbErr) {
+			if !pgconn.SafeToRetry(err) && !errors.As(err, &dbErr) {
 				uncertainCommits.Add(1)
 			}
-			return false, fmt.Errorf("persist alert batch: %w", err)
+			return false, fmt.Errorf("persist alert: %w", err)
 		}
 		if tag.RowsAffected() != 1 {
 			return false, nil
 		}
-	}
-	if batch.Len() > 0 {
-		result := tx.SendBatch(ctx, &batch)
-		for range ordered {
-			tag, err := result.Exec()
-			if err != nil || tag.RowsAffected() != 1 {
-				return false, errors.Join(err, result.Close())
-			}
-		}
-		if err := result.Close(); err != nil {
+	} else {
+		tx, err := s.pool.Begin(ctx)
+		if err != nil {
 			return false, err
 		}
-	}
-	if tx != nil {
+		defer tx.Rollback(ctx)
+		if s.batchWrite {
+			tag, err := tx.Exec(ctx, saveBatchSQL, batchArgs(scope, ordered)...)
+			if err != nil || tag.RowsAffected() != int64(len(ordered)) {
+				return false, err
+			}
+		} else {
+			for _, a := range ordered {
+				tag, err := tx.Exec(ctx, saveAlertSQL, alertArgs(scope, a)...)
+				if err != nil || tag.RowsAffected() != 1 {
+					return false, err
+				}
+			}
+		}
 		if err := tx.Commit(ctx); err != nil {
 			if !errors.Is(err, pgx.ErrTxCommitRollback) {
 				uncertainCommits.Add(1)
@@ -283,7 +305,7 @@ func (s *PostgresStore) committed(scope Scope, received time.Time, deltas map[st
 	}
 	newJobs.Add(created)
 	if created != 0 && s.wake != nil {
-		s.wake(scope)
+		s.wake(scope, created)
 	}
 	if s.afterCommit != nil && len(deltas) > 0 {
 		s.afterCommit(scope, received, deltas)

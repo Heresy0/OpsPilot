@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strconv"
 	"sync"
 	"time"
@@ -75,8 +76,15 @@ func newPool(routes []config, t tuning, store dispatchStore, gate dispatchGate) 
 			p.limit = max(1, t.workers-1)
 		}
 	}
+	// All routes can share one bridge host. Keep enough idle HTTP/1
+	// connections for the configured workers between bursts, without
+	// changing the concurrency limit or the process-wide transport.
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConnsPerHost = t.workers
 	for _, r := range routes {
-		p.routes = append(p.routes, dispatchRoute{scope: r.scope, client: newBridgeClient(r)})
+		client := newBridgeClient(r)
+		client.http.Transport = transport
+		p.routes = append(p.routes, dispatchRoute{scope: r.scope, client: client})
 	}
 	return p
 }
@@ -88,7 +96,10 @@ func (p *dispatchPool) signal() {
 	}
 }
 
-func (p *dispatchPool) notify(scope Scope) {
+// Only wake as many idle workers as the commit can feed. This is a hint,
+// not an in-memory queue: remote commits, backoff and expired leases are
+// still discovered by polling and every claim goes through the database.
+func (p *dispatchPool) notify(scope Scope, jobs uint64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for i := range p.routes {
@@ -96,7 +107,7 @@ func (p *dispatchPool) notify(scope Scope) {
 		if r.scope == scope {
 			r.idleUntil = time.Time{}
 			r.generation++
-			for n := r.busy; n < p.limit; n++ {
+			for range min(jobs, uint64(p.limit-r.busy)) {
 				p.signal()
 			}
 			break
