@@ -60,6 +60,7 @@ volumes/
 /docs/plans/*
 /docs/tasks/*
 /docs/runbooks/*
+!/docs/plans/OpsPilot-V1.2主会话验收记录.md
 !/docs/plans/AIOps生产试点实施方案.md
 !/docs/plans/OpsPilot-V1.0开发计划.md
 !/docs/plans/OpsPilot-V1.1开发计划.md
@@ -73,6 +74,7 @@ volumes/
 
 # Editor and operating system files
 .idea/
+/.zed/settings.json
 .DS_Store
 Thumbs.db
 Desktop.ini
