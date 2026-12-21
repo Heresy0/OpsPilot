@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
 import AlertHeat from './AlertHeat.vue'
+import { decision, eventHref, levels as severityLabels, type PolicyMode, type TicketReason } from './events'
 
 type Source = { service: string; environment: string; alerts_enabled?: boolean }
 const dispatchLabels = { none: '无派发任务', pending: '等待派发', running: '派发中', completed: '已建单', failed: '派发失败' }
-const severityLabels = { critical: '紧急', high: '高', medium: '中', low: '低', unknown: '未知' }
 type AlertRow = {
   id: string; name: string; fingerprint: string; version: string; severity: keyof typeof severityLabels
   status: 'firing' | 'resolved'; starts_at: string; ends_at: string | null; received_at: string
+  event_id?: string; ticket_mode?: PolicyMode; ticket_reason?: TicketReason; active_count?: number; min_active_instances?: number
   dispatch: keyof typeof dispatchLabels; attempts: number; last_error: string | null; incident_id: string | null
 }
 type Page = { items: AlertRow[]; next: string | null }
@@ -138,7 +139,12 @@ onUnmounted(() => controller?.abort())
           <strong>{{ row.name }}</strong>
           <span class="badge" :class="row.status">{{ row.status === 'firing' ? '告警中' : '已恢复' }}</span>
           <span>级别 · {{ severityLabels[row.severity] }}</span>
+          <a v-if="source && row.event_id" class="linked-event" :href="eventHref(source, row.event_id)"
+            :title="row.event_id">故障事件 {{ row.event_id.slice(0, 8) }} ↗</a>
+          <span v-if="row.ticket_mode">{{ decision(row.ticket_reason, row.ticket_mode, row.active_count ?? 0, row.min_active_instances) }}</span>
+          <span v-else-if="row.dispatch === 'none' && row.status === 'resolved'">恢复先到，未触发建单</span>
           <span :class="{ failed: row.dispatch === 'failed' }">{{ dispatchLabels[row.dispatch] }}</span>
+          <span v-if="row.event_id && ['pending', 'running'].includes(row.dispatch)">共享工单待确认</span>
           <button v-if="row.dispatch==='failed'" class="secondary" :disabled="!!retrying" @click="retry(row.id)">
             {{ retrying === row.id ? '正在确认…' : '重试派发' }}
           </button>
@@ -154,6 +160,8 @@ onUnmounted(() => controller?.abort())
         <details>
           <summary>告警详情</summary>
           <div class="times">
+            <span>实例 ID <code>{{ row.id }}</code></span>
+            <span v-if="row.event_id">事件 ID <code>{{ row.event_id }}</code></span>
             <span>接收 {{ timestamp(row.received_at) }}</span>
             <span>版本 {{ row.version }}</span><span>指纹 <code>{{ row.fingerprint }}</code></span>
             <span v-if="row.incident_id">工单 ID <code>{{ row.incident_id }}</code></span>
@@ -165,6 +173,7 @@ onUnmounted(() => controller?.abort())
 </template>
 
 <style scoped>
+.linked-event { color: var(--lavender-ink); font-weight: 600; text-underline-offset: 3px; }
 .alerts { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); font-size: 13px; color: var(--muted); }
 .filters, .paging, .event, .times { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; }
 .filters, .paging, article, p { padding: 18px 22px; }

@@ -1,16 +1,19 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
+import { eventHref, explain } from './events'
 type Service = {service: string; environment: string; version: string; owner: string; enabled: boolean; revision: number;
   sources: string[]; editable: boolean; version_locked: boolean}
-type Rule = {service: string; environment: string; rule: string; paused: boolean; daily_calls: number; expires_at: string; model_budget: number; tool_budget: number}
+type Rule = {allow_events?: boolean; service: string; environment: string; rule: string; paused: boolean; daily_calls: number; expires_at: string; model_budget: number; tool_budget: number}
 const names = { waiting: '排队中', leased: '准入检查', running: '执行中', completed: '已完成', partial: '有限结果',
   failed: '失败', cancelled: '已取消', skipped: '已跳过', review: '需人工核查' }
 const reasons: Record<string, string> = {
   SERVICE_AUTO_QUEUE_FULL: '本服务的自动诊断等待队列已满', NOT_AUTHORIZED: '未获得自动诊断授权',
+  AUTHORIZATION_CHANGED: '授权已变更，请重新核对', SERVICE_DISABLED_OR_CHANGED: '登记已停用或变更',
+  REVISION_CHANGED: '工单已修订，请核查', ALERT_MISMATCH: '告警与授权不一致', NETWORK_ERROR: '观测源连接失败',
   AUTHORIZATION_EXPIRED: '自动诊断授权已过期', ALERT_RECOVERED: '告警已恢复', DAILY_BUDGET: '当日预算不足',
   QUEUE_FULL: '全局等待队列已满', AUTOMATION_PAUSED: '已暂停自动诊断', COOLDOWN: '仍在冷却期',
 }
-type Job = {id: string; incident_id: string; rule: string | null; service: string; environment: string; state: keyof typeof names;
+type Job = {id: string; event_id?: string; incident_id: string; rule: string | null; service: string; environment: string; state: keyof typeof names;
   attempts: number; reason: string | null; cancel_requested: boolean; created_at: string; reserved: number}
 const props = defineProps<{fetcher: (url:string, options?:RequestInit)=>Promise<Response>;canOpen:boolean}>()
 const emit = defineEmits<{changed: []; 'open-incident':[id:string]}>()
@@ -82,7 +85,7 @@ const cancel = (j:Job)=>perform(async()=>{
     <p v-if="!rules.length">暂无授权规则，默认由值班人员发起诊断。</p>
     <article v-for="r in rules" :key="scope(r).toString()+r.rule">
       <div>{{r.service}} · {{r.environment}} · {{r.rule}} · {{r.paused?'已暂停':Date.parse(r.expires_at)<=Date.now()?'已过期':'已授权'}}
-        <small>每日模型上限 {{r.daily_calls}} 次 · 每次模型 {{r.model_budget}} / 工具 {{r.tool_budget}} · 到期 {{new Date(r.expires_at).toLocaleString()}}</small></div>
+        <small>{{ r.allow_events ? '允许同规则事件诊断，启动前逐项核对' : '仅授权单告警' }} · 每日模型上限 {{r.daily_calls}} 次 · 每次模型 {{r.model_budget}} / 工具 {{r.tool_budget}} · 到期 {{new Date(r.expires_at).toLocaleString()}}</small></div>
       <button class="secondary" :disabled="busy" @click="pause(r)">{{r.paused?'恢复':'暂停'}}本服务自动诊断</button>
     </article>
     <header><h2>诊断队列</h2><span>当前身份 · 最近 100 条，活跃任务优先</span></header>
@@ -90,13 +93,18 @@ const cancel = (j:Job)=>perform(async()=>{
     <article v-for="j in jobs" :key="j.id">
       <div><strong>{{j.service}}</strong> · {{j.environment}} · {{j.rule || '手动提交'}} · {{names[j.state]}}
         <small>{{new Date(j.created_at).toLocaleString()}} · 认领 {{j.attempts}} 次 · 自动预算 {{j.reserved}} 次
-          <span v-if="j.reason" :title="j.reason"> · {{ reasons[j.reason] || j.reason }}</span></small></div>
+          <span v-if="j.reason" :title="j.reason"> · {{ reasons[j.reason] || explain(j.reason) }}</span>
+          <span v-if="j.state === 'waiting' && j.attempts"> · 等待重试</span>
+          <span v-if="j.state === 'skipped'"> · 可打开工单人工核查</span></small>
+        <a v-if="j.event_id" :href="eventHref(j, j.event_id)" :title="j.event_id">故障事件 {{ j.event_id.slice(0, 8) }} ↗</a>
+      </div>
       <button class="secondary" :disabled="!canOpen" @click="emit('open-incident',j.incident_id)">打开工单</button>
       <button v-if="['waiting','leased','running'].includes(j.state)" :disabled="busy||j.cancel_requested" class="secondary" @click="cancel(j)">{{j.cancel_requested?'正在取消':'取消任务'}}</button>
     </article>
   </section>
 </template>
 <style scoped>
+article a { color: var(--lavender-ink); text-underline-offset: 3px; }
 .operations {font-size:14px; color:var(--muted); background:var(--surface); border:1px solid var(--line); border-radius:var(--radius);overflow:hidden}
 header, article, form {display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:16px 20px;border-bottom:1px solid var(--divider)}
 header, form {background:var(--surface-soft)}

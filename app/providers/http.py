@@ -53,7 +53,8 @@ def _read_json(response, started, *, max_bytes=1_000_000):
     return json.loads(b''.join(chunks)) if size else {}
 
 
-def request_json(base, method, path, *, params=None, authorization_env=None, transport=None, json_body=None, bearer_env=None):
+def request_json(base, method, path, *, params=None, authorization_env=None, transport=None, json_body=None,
+                 bearer_env=None, error_codes=None):
     validate_endpoint(base)
     headers = {}
     if authorization_env:
@@ -70,6 +71,8 @@ def request_json(base, method, path, *, params=None, authorization_env=None, tra
         started = time.monotonic()
         with _http_client(transport) as client:
             with client.stream(method, base.rstrip('/') + path, params=params, headers=headers, json=json_body) as response:
+                if error_codes and response.status_code in error_codes:
+                    raise ProviderError(error_codes[response.status_code])
                 if response.status_code == 429:
                     raise ProviderError('RATE_LIMIT', True)
                 if not 200 <= response.status_code < 300:

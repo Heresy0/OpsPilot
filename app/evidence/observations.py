@@ -7,7 +7,9 @@ def source_statement(refs, evidence):
         item = evidence[ref.evidence_id]
         payload, path = item.payload, ref.field_path
         value = json.dumps(ref.value, ensure_ascii=False)
-        if path == 'value' and 'metric' in payload:
+        if payload.get('source_type') == 'event_member' and path == 'summary':
+            label = f"事件 r{payload['event_revision']} 监控信号 {payload['alert_id']}"
+        elif path == 'value' and 'metric' in payload:
             label = f"{payload['metric']} ({payload.get('aggregation', 'observed')})"
         elif path in {'message', 'error_code'}:
             label = f"{payload.get('category', 'observed')} log [{payload.get('level', '')}] {path}"

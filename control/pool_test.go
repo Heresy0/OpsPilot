@@ -31,7 +31,7 @@ func TestTuningAndRoundRobin(t *testing.T) {
 		t.Fatal("missed cold route")
 	}
 	p.release(other, gen, false, time.Second, nil)
-	p.notify(cold.scope)
+	p.notify(cold.scope, 1)
 	for i := 0; i < 2; i++ {
 		if got, _, _ := p.take(now); got != r {
 			t.Fatal("limited route admitted early")
@@ -103,10 +103,7 @@ func TestPostgresBatchCommitAndOverlap(t *testing.T) {
 		if got != scope || at.IsZero() {
 			t.Error("lost scope or time")
 		}
-		c := delta["Down"]
-		total.Firing += c.Firing
-		total.NewJobs += c.NewJobs
-		total.Resolved += c.Resolved
+		total = total.plus(delta["Down"])
 	}
 	bad := a
 	bad.Status = "invalid"
@@ -131,7 +128,7 @@ func TestPostgresBatchCommitAndOverlap(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if total != (counts{Firing: 18, Resolved: 2, NewJobs: 1}) {
+	if total != (counts{Firing: 18, Resolved: 2, NewJobs: 1, NewInstances: 2}) {
 		t.Fatalf("bad commit counts: %+v", total)
 	}
 	job, err := store.Claim(ctx, scope, time.Minute)
@@ -164,7 +161,73 @@ func TestPostgresSingleStatementOnlyReportsCommittedRows(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(changes) != 2 || changes[0] != (counts{Firing: 1, NewJobs: 1}) || changes[1] != (counts{Firing: 1}) {
+	if len(changes) != 2 || changes[0] != (counts{Firing: 1, NewJobs: 1, NewInstances: 1}) || changes[1] != (counts{Firing: 1}) {
 		t.Fatalf("invalid single-statement counts: %v", changes)
+	}
+}
+
+func TestCommitWakeupsMatchAvailableWork(t *testing.T) {
+	hot, cold := testConfig(), testConfig()
+	cold.scope.Service = "cold"
+	p := newPool([]config{hot, cold}, tuning{workers: 4, perRoute: 3}, nil, nil)
+	for _, test := range []struct {
+		jobs       uint64
+		busy, want int
+	}{{1, 0, 1}, {20, 0, 3}, {20, 2, 1}, {1, 3, 0}} {
+		p.routes[0].busy = test.busy
+		p.notify(hot.scope, test.jobs)
+		if got := len(p.wake); got != test.want {
+			t.Fatalf("work=%d busy=%d got=%d", test.jobs, test.busy, got)
+		}
+		for range test.want {
+			<-p.wake
+		}
+	}
+	// A saturated hot service cannot consume the reserved cold slot.
+	p.notify(cold.scope, 1)
+	route, _, _ := p.take(time.Now())
+	if route == nil || route.scope != cold.scope || len(p.wake) != 1 {
+		t.Fatal("cold wake lost")
+	}
+}
+
+func TestIndependentBatchMatchesSerial(t *testing.T) {
+	ctx, s, source := testPostgresStore(t)
+	scope := Scope{source, "worker", "staging", "v2"}
+	at := time.Date(2026, 12, 1, 15, 0, 0, 123456999, time.FixedZone("east", 8*3600))
+	end := at.Add(999 * time.Nanosecond)
+	for _, batch := range []bool{false, true} {
+		s.batchWrite = batch
+		scope.Service = map[bool]string{false: "serial", true: "batched"}[batch]
+		a := Alert{Name: "Down", Fingerprint: "same", StartsAt: at, Status: "firing", Severity: "low", EndsAt: &end}
+		b := a
+		b.Name, b.Severity, b.StartsAt, b.EndsAt = "High", "critical", at.Add(time.Nanosecond), nil
+		fresh := a
+		fresh.Fingerprint = "distinct"
+		var notices []uint64
+		s.wake = func(_ Scope, n uint64) { notices = append(notices, n) }
+		var deltas []map[string]counts
+		s.afterCommit = func(_ Scope, _ time.Time, d map[string]counts) { deltas = append(deltas, d) }
+		if err := s.SaveAlerts(ctx, scope, []Alert{b, a, fresh}); err != nil {
+			t.Fatal(err)
+		}
+		a.Name, a.Severity = "Changed", "medium"
+		if err := s.SaveAlerts(ctx, scope, []Alert{a, b, fresh}); err != nil {
+			t.Fatal(err)
+		}
+		if len(notices) != 1 || notices[0] != 3 || len(deltas) != 2 ||
+			deltas[0]["Down"] != (counts{Firing: 2, NewInstances: 2, NewJobs: 2}) ||
+			deltas[0]["High"] != (counts{Firing: 1, NewInstances: 1, NewJobs: 1}) ||
+			deltas[1]["Changed"] != (counts{Firing: 1}) {
+			t.Fatal(notices, deltas)
+		}
+		dbAssert(t, s, `count(*)=3 AND count(*) FILTER(WHERE a.starts_at=$3 AND a.starts_at_ns=999
+            AND j.trigger_name='Down' AND j.trigger_severity='low' AND j.trigger_ends_at=$4
+            AND j.trigger_ends_at_ns=998)=2 AND count(*) FILTER(WHERE a.starts_at=$5 AND a.starts_at_ns=0
+            AND j.trigger_name='High' AND j.trigger_severity='critical' AND j.trigger_ends_at IS NULL
+            AND j.trigger_ends_at_ns IS NULL)=1 FROM opspilot_control.alerts a
+            JOIN opspilot_control.incident_jobs j ON j.alert_id=a.id
+            WHERE a.source=$1 AND a.service=$2`, source, scope.Service, at.Truncate(time.Microsecond),
+			end.Truncate(time.Microsecond), b.StartsAt)
 	}
 }

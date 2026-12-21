@@ -206,6 +206,10 @@ def run_graph(model, provider, principal, *, context=None, limits=None, event_lo
     # 保留原生评估对 engine.ToolExecutor 的观测入口。
     # 评估记录同一个执行器的行为，调用参数和策略保持原样。
     executor = engine.ToolExecutor(provider, principal, ticket.scope, context, role='single')
+    if getattr(provider, 'event_snapshot', None):
+        from workflow.event_context import event_rows
+        for row in event_rows(provider.event_snapshot):
+            executor.register_snapshot(executor.prepare_snapshot('event_member', row))
     if getattr(provider, 'followup_context', None):
         from incidents.followups import submitted_rows
         for row in submitted_rows(provider.followup_context, ticket.scope):

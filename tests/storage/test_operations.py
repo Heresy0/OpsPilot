@@ -45,7 +45,7 @@ class OperationsTests(unittest.TestCase):
 
     def tearDown(self):
         with self.store.pool.connection() as conn:
-            for table in ('incidents','research_runs','service_edits','automation_pauses'):
+            for table in ('event_ticket_links','incidents','research_runs','service_edits','automation_pauses'):
                 conn.execute('DELETE FROM '+table+' WHERE tenant_id=%s',(self.p.tenant_id,))
         self.svc.queue = None
         self.svc.close()
@@ -123,6 +123,155 @@ class OperationsTests(unittest.TestCase):
         with self.store.pool.connection() as conn:
             self.q.automatic(conn, iid, self.p, doc, 'Down')
         self.assertEqual(next(j['state'] for j in self.q.list(self.p) if j['incident_id'] == iid), 'waiting')
+
+    def linked(self, **options):
+        from tests.event_support import deliver, event_sample
+        self.q.policies[next(iter(self.q.policies))] = self.policy.model_copy(update={'allow_events': True})
+        sample = event_sample(self.p, self.doc, **options)
+        iid = deliver(self.svc, self.p, self.doc, sample)
+        self.assertEqual(deliver(self.svc, self.p, self.doc, sample), iid)
+        job = next(j for j in self.q.list(self.p) if j['incident_id'] == iid)
+        self.assertEqual((job['event_id'], job['state'], job['reserved']), (sample['event_id'], 'waiting', 8))
+        return sample
+
+    def test_event_auto_skip_checks_all_members_and_policy(self):
+        with patch('providers.events.request_json') as control, patch.object(self.svc._executor, 'submit') as start:
+            for reason, options in [('EVENT_RECOVERED', {'recovered': True}),
+                                    ('EVENT_NOT_AUTHORIZED', {'mixed': True}),
+                                    ('EVENT_NOT_AUTHORIZED', {'total': 25}),
+                                    ('AUTHORIZATION_CHANGED', {})]:
+                with self.subTest(reason=reason, options=options):
+                    sample = self.linked(**options)
+                    control.return_value = sample
+                    if options.get('total'):
+                        # A hidden or previously escalated member cannot inherit the visible authorization.
+                        sample['rule_counts'][0]['severities'].append('critical')
+                        sample['peak_severity'] = 'critical'
+                    if reason == 'AUTHORIZATION_CHANGED':
+                        self.q.policies[next(iter(self.q.policies))] = self.policy
+                    self.assertFalse(self.q.tick())
+                    job = next(j for j in self.q.list(self.p) if j['incident_id'] == sample['incident_id'])
+                    self.assertEqual((job['reason'], job['state'], job['reserved'], job['run_id']),
+                                     (reason, 'skipped', 0, None))
+            self.assertEqual(control.call_count, 3)
+            start.assert_not_called()
+
+    def test_event_daily_budget_consumed_once_while_waiting(self):
+        from tests.event_support import deliver, event_sample
+        self.linked()
+        sample = event_sample(self.p, self.doc)
+        iid = deliver(self.svc, self.p, self.doc, sample)
+        rows = self.q.list(self.p)
+        self.assertEqual(len(rows), 2)
+        rejected = next(job for job in rows if job['incident_id'] == iid)
+        self.assertEqual((rejected['reason'], rejected['state'], rejected['reserved']), ('DAILY_BUDGET', 'skipped', 0))
+        self.assertEqual(sum(job['reserved'] for job in rows), 8)
+
+    def test_event_unknown_receipt_and_timeout_release_reservation(self):
+        from providers.fixtures import ProviderError
+        sample = self.linked()
+        errors = [ProviderError('EVENT_REVISION_CONFLICT')] + [ProviderError('NETWORK_ERROR', True)]*5
+        with patch('providers.events.request_json', side_effect=errors), patch.object(self.svc._executor, 'submit') as start:
+            for attempt in range(1, 7):
+                self.assertFalse(self.q.tick())
+                [job] = self.q.list(self.p)
+                self.assertEqual(job['attempts'], attempt)
+                self.assertEqual(job['reason'], 'DELIVERY_NOT_CONFIRMED' if attempt == 1 else 'EVENT_UPSTREAM_UNAVAILABLE')
+                self.assertEqual((job['state'], job['reserved']), ('waiting', 8) if attempt < 6 else ('skipped', 0))
+            start.assert_not_called()
+        self.assertIsNone(self.claim())
+        manual = self.q.submit(sample['incident_id'], self.p, self.req)
+        with patch('providers.events.request_json', return_value=dict(sample, source='another')):
+            self.assertFalse(self.q.tick())
+        row = next(j for j in self.q.list(self.p) if j['id'] == manual['id'])
+        self.assertEqual((row['state'], row['reason'], row['run_id']), ('failed', 'EVENT_SCOPE_DENIED', None))
+
+    def test_event_automatic_checkpoint_reuses_snapshot_budget_and_receipt(self):
+        from copy import deepcopy
+        from storage.recovery import RecoveryInterrupted
+        from tests.event_support import deliver
+        from workflow.recovery import execute, execution_request
+        from workflow.v2.scripted import ScriptedModel
+        self.store.setup_checkpoints()
+        self.svc.checkpoint_recovery = True
+        self.svc._base_config = TestConfig(api_key='offline-only')
+        self.svc._incident.model_factory = lambda *_: model
+        model = ScriptedModel(None)
+        sample = self.linked(total=25)
+        iid = sample['incident_id']
+
+        def interrupt(point, journal):
+            if point == 'after_response_saved':
+                raise RecoveryInterrupted('simulate process loss after durable response')
+
+        # Drive one worker synchronously. A second service must never own this database.
+        with patch.object(model, 'invoke', wraps=model.invoke) as calls, \
+                patch('providers.events.request_json', return_value=sample) as control:
+            with patch.object(self.store, '_recovery_fault', interrupt, create=True), \
+                    patch.object(self.svc._executor, 'submit', side_effect=lambda job, *args: job(*args)):
+                self.assertTrue(self.q.tick())
+            [job] = self.q.list(self.p)
+            self.assertEqual((job['state'], job['reserved'], calls.call_count), ('running', 8, 1))
+            rid = job['run_id']
+            self.addCleanup(self.clear_event_checkpoints, rid)
+            row = self.store.get(rid)
+            self.assertEqual(row['status'], 'running')
+            self.assertEqual(row['config']['incident_snapshot']['event_id'], sample['event_id'])
+            snapshot = deepcopy(row['config']['event_snapshot'])
+            sample['revision'] += 1
+            control.side_effect = AssertionError('a checkpoint replay cannot read fresh members')
+            request = execution_request(row, self.svc)
+            tampered = dict(request, event_snapshot=dict(snapshot, revision=0))
+            self.assertEqual(self.svc._incident.resume_error(tampered), 'EVENT_SNAPSHOT_MISMATCH')
+            result = execute(self.svc, rid, request)
+            self.assertEqual(result['event_snapshot'], snapshot)
+            self.assertEqual(result['recovery']['recoveries'], 1)
+            self.assertEqual(result['run_summary']['model_calls'], calls.call_count)
+            self.assertGreater(calls.call_count, 1)
+            self.assertLessEqual(calls.call_count, 8)
+            self.assertIn('快照省略 5 条', result['final'])
+            self.assertEqual(len(result['evidence']), 20)
+            self.assertEqual(self.svc.start_diagnosis(iid, job['execution'], self.p), (rid, True))
+            self.assertEqual(deliver(self.svc, self.p, self.doc, sample), iid)
+            self.assertIsNone(self.claim())
+            self.assertEqual(control.call_count, 1)
+            [done] = self.q.list(self.p)
+            self.assertEqual((done['attempts'], done['run_id']), (1, rid))
+            with self.store.pool.connection() as conn:
+                rows = conn.execute("SELECT status FROM run_operations WHERE run_id=%s AND kind='model'", (rid,)).fetchall()
+                self.assertEqual(len(rows), calls.call_count)
+                self.assertTrue(all(r['status'] == 'responded' for r in rows))
+            with self.assertRaisesRegex(IncidentError, 'EVENT_REPAIR_BLOCKED'):
+                self.store.repair_transaction(iid, self.p, lambda *_: self.fail('repair attempted'))
+
+    @staticmethod
+    def clear_event_checkpoints(rid):
+        from psycopg import connect
+        with connect(DSN) as conn:
+            for table in ('checkpoint_writes', 'checkpoint_blobs', 'checkpoints'):
+                conn.execute(f'DELETE FROM {table} WHERE thread_id=%s', (rid,))
+
+    def test_linked_delivery_never_inherits_single_alert_permission(self):
+        self.svc.bridge_routes = (('LOCAL_BRIDGE', dict(tenant_id=self.p.tenant_id, owner='alice', source='test',
+            service=self.doc['service'], environment=self.doc['environment'], rules=['Down'])),)
+        iid = str(uuid4())
+        ref = dict(event_id=str(uuid4()), event_revision=2, ticket_reason='threshold')
+        document = dict(self.doc, reported_severity='high', demo_case_id=None)
+
+        def deliver(_):
+            return self.svc.put_alert_incident(iid, document, 'e'*64, self.p, 'Down', ref)
+
+        with patch('storage.queue.record_initial_skip', side_effect=RuntimeError('rollback')):
+            with self.assertRaisesRegex(RuntimeError, 'rollback'):
+                deliver(0)
+        self.assertIsNone(self.store.event_link(iid, self.p))
+        self.assertIsNone(self.store.get_incident(iid, self.p))
+        with ThreadPoolExecutor(4) as pool:
+            self.assertEqual(list(pool.map(deliver, range(8))), [iid]*8)
+        [job] = self.q.list(self.p)
+        self.assertEqual((job['state'], job['reason'], job['reserved']), ('skipped', 'NOT_AUTHORIZED', 0))
+        self.assertEqual(self.store.event_link(iid, self.p)['event_id'], ref['event_id'])
+        self.assertIsNone(self.claim())
 
     def test_initial_skip_is_atomic_idempotent_and_does_not_lock_budget(self):
         iid = str(uuid4())

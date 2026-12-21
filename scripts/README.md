@@ -1,6 +1,6 @@
 # 脚本导航
 
-从仓库根目录执行命令。日常操作直接使用本目录的脚本，`v11/` 存放演练内部模块。项目入口见[根 README](../README.md)，架构见[代码导览](../examples/architecture.md)。
+从仓库根目录执行命令。日常操作直接使用本目录的脚本，`v11/` 和 `v12/` 存放演练内部模块。项目入口见[根 README](../README.md)，架构见[代码导览](../examples/architecture.md)。
 
 [平台启停](#平台运行与隔离验收) · [告警演练](#告警风暴演练) · [前端演示](#诊断与前端演示) · [服务接入](#服务接入与工程核验) · [实验复现](#实验计划运行与机制复现) · [离线统计](#裁决与离线统计)
 
@@ -30,7 +30,8 @@ $env:PYTHONPATH='app;.'
 
 ## 告警风暴演练
 
-- **跑新演练**　[rehearse_v11.py](rehearse_v11.py) 默认运行小样例，其他场景见 [V1.1 运行手册](../docs/runbooks/OpsPilot-V1.1运行手册.md#6-重放整套验收)。
+- **验证故障事件**　[rehearse_v12.py](rehearse_v12.py) 默认验证重投、阈值建单、恢复和两库对账。完整矩阵、性能对照及回退见 [V1.2 运行手册](../docs/runbooks/OpsPilot-V1.2运行手册.md)。
+- **重放 V1.1**　[rehearse_v11.py](rehearse_v11.py) 默认运行小样例，其他场景见 [V1.1 运行手册](../docs/runbooks/OpsPilot-V1.1运行手册.md#6-重放整套验收)。
 - **查已有结果**　[v11_report.py](v11_report.py) [离线复核](../docs/runbooks/OpsPilot-V1.1运行手册.md#7-离线复核归档)输入、请求、工单与延迟，无需启动服务。
 
 | 内部模块 | 职责 |

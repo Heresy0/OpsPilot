@@ -27,6 +27,8 @@ def capture(state, run):
         'counts': dict(context.counts), 'tokens': dict(context.tokens), 'errors': deepcopy(context.errors),
         'blocked_providers': sorted(context.blocked_providers), 'stop_reason': context.stop_reason,
         'root_span': context.root_span},
+        **({'event_snapshot': deepcopy(executor.provider.event_snapshot)}
+           if getattr(executor.provider, 'event_snapshot', None) else {}),
         'executor': {'evidence': [item.model_dump(mode='json') for item in executor.evidence.values()],
             'seen': sorted([list(key) for key in executor.seen]),
             'check_results': [[list(key), row] for key, row in executor.check_results.items()],
@@ -42,6 +44,9 @@ def restore(payload, run):
     if 'reviews' in state:
         state['reviews'] = ReviewBatch.model_validate_json(json.dumps(state['reviews']))
     context, executor = run.context, run.executor
+    if payload.get('event_snapshot') != getattr(executor.provider, 'event_snapshot', None):
+        from storage.recovery import RecoveryConflict
+        raise RecoveryConflict('Event snapshot changed since admission')
     data = payload['context']
     context.counts, context.tokens = dict(data['counts']), dict(data['tokens'])
     context.errors = deepcopy(data['errors'])

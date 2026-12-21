@@ -53,16 +53,16 @@ func TestRedisWindowAndHeartbeat(t *testing.T) {
 		}
 	}
 	data := []increment{
-		{counterKey{prefix, "Worker", end - windowSeconds}, counts{10, 1, 5}},
-		{counterKey{prefix, "Worker", end - bucketSeconds}, counts{8, 0, 0}},
-		{counterKey{prefix, "Worker", end}, counts{1, 0, 1}},
-		{counterKey{prefix, "Worker", end - windowSeconds - bucketSeconds}, counts{1, 0, 1}},
+		{counterKey{prefix, "Worker", end - windowSeconds}, counts{Firing: 10, Resolved: 1, NewJobs: 5, NewInstances: 7, NewMembers: 3, NewEvents: 2}},
+		{counterKey{prefix, "Worker", end - bucketSeconds}, counts{Firing: 8}},
+		{counterKey{prefix, "Worker", end}, counts{Firing: 1, NewJobs: 1}},
+		{counterKey{prefix, "Worker", end - windowSeconds - bucketSeconds}, counts{Firing: 1, NewJobs: 1}},
 	}
 	if err := b.write(ctx, data); err != nil {
 		t.Fatal(err)
 	}
 	got, ok, err := b.read(ctx, prefix, []string{"Worker", "Empty"}, end)
-	if err != nil || !ok || got["Worker"] != (counts{18, 1, 5}) || got["Empty"] != (counts{}) {
+	if err != nil || !ok || got["Worker"] != (counts{Firing: 18, Resolved: 1, NewJobs: 5, NewInstances: 7, NewMembers: 3, NewEvents: 2}) || got["Empty"] != (counts{}) {
 		t.Fatalf("bad window %v %v %v", got, ok, err)
 	}
 	for _, good := range []bool{false, true} {

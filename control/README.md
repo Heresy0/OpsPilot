@@ -13,7 +13,13 @@
 | 3. 领取 | [pool.go](pool.go) → [dispatch.go](dispatch.go) 的 `claimNext` | 配置共享池后按路由轮转。`claimJobSQL` 使用行锁和租约，过期任务可重新领取 |
 | 4. 交付 | [dispatch.go](dispatch.go) 的 `deliver` → [Python 建单接口](../app/api/control_bridge.py) | 派发 ID 同时作为工单 ID。收到一致的回执才标记交付成功 |
 
-手动重试和告警历史见 [routes.go](routes.go) 与 [alerts.go](alerts.go)。数据库结构见 [schema.sql](schema.sql) 和 [v2.sql](v2.sql)，升级逻辑在 [store.go](store.go)。
+手动重试和告警历史见 [routes.go](routes.go) 与 [alerts.go](alerts.go)。数据库结构见 [schema.sql](schema.sql)、[v2.sql](v2.sql) 和 [v3.sql](v3.sql)，升级逻辑在 [store.go](store.go)。
+
+## 故障事件
+
+`OPSPILOT_EVENT_MODE` 默认为 `off`。[规则解析](events.go) 绑定登记路由。[接收事务](event_store.go) 按稳定顺序加锁并在同一事务写成员、时间线和派发意图。派发仍使用原 ID、租约和原始触发载荷。[操作入口](event_api.go)、[分页查询](event_query.go) 和 [诊断快照](event_snapshot.go) 分别检查凭据及范围。即使本机启动时没有事件，关闭聚合后也会接管其他接收器创建的成员变更和到期补扫。独立路径只插入新实例，遇到冲突时整批改走加锁的成员检查。开关切换仍需先停写并统一所有接收器的配置。
+
+[运行手册](../docs/runbooks/OpsPilot-V1.2运行手册.md)包含配置、重放与双库回退。排查未建单时先区分未达阈值、仅记录、待确认和派发失败。人工与到期任务只计入派发总量及对应独立指标。
 
 ## 按现象排查
 

@@ -10,6 +10,7 @@ import (
 
 // Keep only bounded counters. Neither owner nor alert identity is a metric label.
 var (
+	newInstances, newMembers, newEvents, manualJobs, expiryJobs, firingJobs       atomic.Uint64
 	intakeLatency, deliveryLatency, waitLatency                                   latency
 	receivedBatches, failedBatches, incomingEntries, truncatedEntries             atomic.Uint64
 	delivered, newJobs, refused, storageErrors                                    atomic.Uint64
@@ -71,6 +72,8 @@ func (h *latency) render(w io.Writer, name string) {
 
 func renderMetrics(w http.ResponseWriter, s *PostgresStore) {
 	for name, c := range map[string]*atomic.Uint64{
+		"alert_instances": &newInstances, "event_members": &newMembers, "events_created": &newEvents,
+		"dispatch_manual": &manualJobs, "dispatch_expiry": &expiryJobs, "dispatch_firing": &firingJobs,
 		"alerts_accepted": &accepted, "alerts_ignored": &ignored, "dispatch_attempts": &deliveries,
 		"dispatch_failures": &rejected, "dispatch_completed": &delivered, "dispatch_created": &newJobs,
 		"intake_requests": &receivedBatches, "intake_failures": &failedBatches, "intake_entries": &incomingEntries,

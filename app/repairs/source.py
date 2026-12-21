@@ -33,6 +33,8 @@ def assess_manual_source(result):
 def _assess(result):
     denied = {'policy_version': POLICY_VERSION, 'eligible': False}
     snapshot, outcome = result['incident_snapshot'], result['run_outcome']
+    if snapshot.get('event_id') or result.get('event_snapshot'):
+        return denied
     if (result['engine_id'] != 'autonomous_v2' or result['status'] != 'completed'
             or result['review_status'] != 'passed' or result['purpose'] != 'diagnosis'
             or result['execution_mode'] != 'live' or snapshot.get('demo_case_id')

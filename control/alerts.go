@@ -18,19 +18,24 @@ type AlertFilter struct {
 }
 
 type AlertRecord struct {
-	ID          string     `json:"id"`
-	Name        string     `json:"name"`
-	Fingerprint string     `json:"fingerprint"`
-	Version     string     `json:"version"`
-	Severity    string     `json:"severity"`
-	Status      string     `json:"status"`
-	StartsAt    time.Time  `json:"starts_at"`
-	EndsAt      *time.Time `json:"ends_at"`
-	ReceivedAt  time.Time  `json:"received_at"`
-	Dispatch    string     `json:"dispatch"`
-	Attempts    int        `json:"attempts"`
-	LastError   *string    `json:"last_error"`
-	IncidentID  *string    `json:"incident_id"`
+	EventID      *string    `json:"event_id,omitempty"`
+	TicketReason *string    `json:"ticket_reason,omitempty"`
+	TicketMode   *string    `json:"ticket_mode,omitempty"`
+	ActiveCount  *int       `json:"active_count,omitempty"`
+	Minimum      *int       `json:"min_active_instances,omitempty"`
+	ID           string     `json:"id"`
+	Name         string     `json:"name"`
+	Fingerprint  string     `json:"fingerprint"`
+	Version      string     `json:"version"`
+	Severity     string     `json:"severity"`
+	Status       string     `json:"status"`
+	StartsAt     time.Time  `json:"starts_at"`
+	EndsAt       *time.Time `json:"ends_at"`
+	ReceivedAt   time.Time  `json:"received_at"`
+	Dispatch     string     `json:"dispatch"`
+	Attempts     int        `json:"attempts"`
+	LastError    *string    `json:"last_error"`
+	IncidentID   *string    `json:"incident_id"`
 }
 
 type AlertPage struct {
@@ -115,9 +120,13 @@ func (s *PostgresStore) ListAlerts(ctx context.Context, scope Scope, filter Aler
 		SELECT a.id::text, a.name, a.fingerprint, a.version, a.severity, a.status,
 		       a.starts_at, a.starts_at_ns, a.ends_at, a.ends_at_ns, a.received_at,
 		       COALESCE(j.state, 'none'), COALESCE(j.attempt, 0), j.last_error,
-		       CASE WHEN j.state = 'completed' THEN j.id::text END
+		       CASE WHEN j.state = 'completed' THEN j.id::text END,
+               e.id::text,j.ticket_reason,e.policy_snapshot->>'ticket_mode',e.active_count,
+               (e.policy_snapshot->>'min_active_instances')::int
 		FROM opspilot_control.alerts a
-		LEFT JOIN opspilot_control.incident_jobs j ON j.alert_id = a.id
+		LEFT JOIN opspilot_control.event_alerts m ON m.alert_id = a.id
+        LEFT JOIN opspilot_control.events e ON e.id=m.event_id
+        LEFT JOIN opspilot_control.incident_jobs j ON j.event_id=m.event_id OR (m.alert_id IS NULL AND j.alert_id=a.id)
 		WHERE a.source = $1 AND a.service = $2 AND a.environment = $3
 		  AND ($4 = '' OR a.status = $4)
 		  AND ($5 = '' OR COALESCE(j.state, 'none') = $5)
@@ -146,7 +155,7 @@ func (s *PostgresStore) ListAlerts(ctx context.Context, scope Scope, filter Aler
 		var endNS *int16
 		if err := rows.Scan(&row.ID, &row.Name, &row.Fingerprint, &row.Version, &row.Severity, &row.Status,
 			&row.StartsAt, &startNS, &row.EndsAt, &endNS, &row.ReceivedAt, &row.Dispatch,
-			&row.Attempts, &row.LastError, &row.IncidentID); err != nil {
+			&row.Attempts, &row.LastError, &row.IncidentID, &row.EventID, &row.TicketReason, &row.TicketMode, &row.ActiveCount, &row.Minimum); err != nil {
 			return AlertPage{}, err
 		}
 		row.StartsAt = row.StartsAt.UTC().Add(time.Duration(startNS))

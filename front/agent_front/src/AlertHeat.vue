@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 
-type Counts = { firing: number; new_jobs: number; resolved: number }
+type Counts = { firing: number; new_jobs: number; resolved: number
+  new_instances?: number; new_members?: number; new_events?: number }
 type Snapshot = {
   service: string; environment: string; version: string; source: string
   window_start: string; window_end: string; sampled_at: string
@@ -125,6 +126,10 @@ onUnmounted(() => {
             <dd>{{ snapshot.quality === 'complete' ? snapshot.backlog.toLocaleString() : '—' }}</dd>
           </div>
         </dl>
+        <p v-if="snapshot.total.new_events != null" class="event-counts">
+          新增实例 {{ snapshot.total.new_instances }} · 归入成员 {{ snapshot.total.new_members }} · 新增事件 {{ snapshot.total.new_events }}。
+          新增派发只计触发通知直接产生的任务，人工与到期建单另计。
+        </p>
         <div v-if="snapshot.rules.length" class="rules">
           <button v-for="r in snapshot.rules" :key="r.rule" class="secondary" type="button"
             :aria-pressed="selected === r.rule" :disabled="selected === r.rule" @click="emit('select', r.rule)">
@@ -149,6 +154,7 @@ h2 { margin: 0; font-size: 15px; color: var(--ink); }
 p { margin: 0; line-height: 1.6; }
 p[role=alert] { color: var(--danger); }
 header + p, .rules + p { margin-top: 10px; }
+.event-counts { margin-bottom: 12px; }
 dl { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 16px 0; }
 dd { margin: 3px 0 0; font-size: 21px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink); }
 .rules button { white-space: normal; min-height: 36px; height: auto; text-align: left; max-width: 100%; }

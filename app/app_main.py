@@ -11,6 +11,7 @@ from api.health import router as health_router
 from workflow.dependencies import get_workflow_service
 from api.auth import router as auth_router, get_current_principal, Principal
 from api.alerts import router as alert_router
+from api.events import router as event_router
 from api.operations import router as operations_router
 from api.control_bridge import router as control_bridge_router
 from api.incidents import router as incident_router
@@ -56,6 +57,7 @@ def create_app(settings=None) -> FastAPI:
     app.add_api_route('/api/v1/research/runs/{run_id}/events', run_events, methods=['GET'], include_in_schema=False)
     app.include_router(incident_router)
     app.include_router(alert_router)
+    app.include_router(event_router)
     app.include_router(operations_router)
     app.include_router(control_bridge_router)
     app.include_router(repair_router)

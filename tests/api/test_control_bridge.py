@@ -63,6 +63,36 @@ class ControlBridgeTests(unittest.TestCase):
         return self.client.put(f'/internal/v1/alert-incidents/{iid or self.iid}',
                                json=PAYLOAD if payload is None else payload, headers=headers)
 
+    def test_event_delivery_is_scoped_and_only_allows_non_routing_edits(self):
+        event = dict(PAYLOAD, event_id=str(uuid4()), event_revision=2, ticket_reason='threshold')
+        self.assertEqual(self.put(event).status_code, 403)
+        route = dict(tenant_id=self.principal.tenant_id, owner=self.principal.user_id, source='monitor',
+                     service=PAYLOAD['service'], environment=PAYLOAD['environment'], version=PAYLOAD['service_version'],
+                     rules=[PAYLOAD['alertname']])
+        self.service.bridge_routes = (('OPSPILOT_BRIDGE_TOKEN', route),)
+        for key in ('event_id', 'event_revision', 'ticket_reason'):
+            self.assertEqual(self.put({k: v for k, v in event.items() if k != key}).status_code, 422)
+            self.assertEqual(self.put({**event, key: None}).status_code, 422)
+        for bad in [dict(source='bad'), dict(event_revision=True), dict(event_revision=0),
+                    dict(ticket_reason='ignored'), dict(event_id='bad')]:
+            self.assertEqual(self.put(dict(event, **bad)).status_code, 422)
+        self.assertEqual(self.put(dict(event, alertname='unknown')).status_code, 403)
+        self.assertEqual(self.put(event).json(), {'incident_id': self.iid})
+        self.assertEqual(self.put(dict(event, event_revision=3)).status_code, 409)
+        self.assertEqual(self.put(PAYLOAD).status_code, 409)
+        self.assertEqual(self.put(event, iid=str(uuid4())).status_code, 409)
+        path = '/api/v1/incidents/' + self.iid
+        current = self.client.get(path).json()
+        self.assertEqual(current['event_id'], event['event_id'])
+        document = {k: current[k] for k in IncidentCreate.model_fields}
+        for patch_data in (dict(service='other'), dict(service_version='different'), dict(environment='staging')):
+            res = self.client.patch(path, json=dict(changes=dict(document, **patch_data), revision=1))
+            self.assertEqual((res.status_code, res.json()), (409, {'detail': 'EVENT_SCOPE_IMMUTABLE'}))
+        edited = self.client.patch(path, json=dict(changes=dict(document, title='值班核对'), revision=1))
+        self.assertEqual(edited.json()['revision'], 2)
+        self.assertEqual(self.put(event).json(), {'incident_id': self.iid})
+        self.assertEqual(self.client.get(path).json(), edited.json())
+
     def test_retry_preserves_edits_and_never_starts_diagnosis_or_repair(self):
         response = self.put()
         self.assertEqual(response.status_code, 200, response.text)

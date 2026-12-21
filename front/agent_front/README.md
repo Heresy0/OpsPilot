@@ -1,12 +1,13 @@
 # OpsPilot 故障工作台
 
-工作台使用 Vue 3、TypeScript 和 Vite。[App.vue](src/App.vue) 负责身份、导航和跨页面打开工单。连接真实后端并使用 operator 身份后，可进入告警中心和服务与诊断队列。
+工作台使用 Vue 3、TypeScript 和 Vite。[App.vue](src/App.vue) 负责身份、导航和跨页面打开工单。连接真实后端并使用 operator 身份后，可进入告警中心、故障事件和服务与诊断队列。
 
 ## 按页面查代码
 
 | 页面或功能 | 前端入口 | 后端接口 |
 | --- | --- | --- |
 | 告警中心、热点与规则筛选 | [AlertPanel](src/AlertPanel.vue) · [AlertHeat](src/AlertHeat.vue) | [alerts.py](../../app/api/alerts.py) |
+| 故障事件、成员与时间线 | [EventPanel](src/EventPanel.vue) · [EventView](src/EventView.vue) · [EventHistory](src/EventHistory.vue) | [events.py](../../app/api/events.py) |
 | 工单与诊断历史 | [IncidentPanel](src/IncidentPanel.vue) · [FollowupPanel](src/FollowupPanel.vue) | [incidents.py](../../app/api/incidents.py) |
 | 服务与诊断队列 | [OperationsPanel](src/OperationsPanel.vue) | [operations.py](../../app/api/operations.py) |
 | 实时进度与报告 | [sse.ts](src/sse.ts) · [ReportView](src/ReportView.vue) | [runs.py](../../app/api/runs.py) |

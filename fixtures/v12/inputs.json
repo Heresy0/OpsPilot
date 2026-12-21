@@ -1,0 +1,125 @@
+{
+  "route": {
+    "source": "qa-index",
+    "tenant_id": "qa",
+    "owner_id": "alice",
+    "service": "indexing",
+    "environment": "staging",
+    "service_version": "v1"
+  },
+  "registered_rules": [
+    "IndexingQueueBacklog",
+    "IndexingFailuresDetected",
+    "IndexingWorkerUnavailable"
+  ],
+  "policy": {
+    "policy": "indexing",
+    "revision": 1,
+    "rules": [
+      "IndexingQueueBacklog",
+      "IndexingFailuresDetected"
+    ],
+    "window_seconds": 300,
+    "ticket_mode": "threshold",
+    "min_active_instances": 2,
+    "on_expiry": "ticket_if_active"
+  },
+  "alerts": {
+    "A": {
+      "alertname": "IndexingQueueBacklog",
+      "fingerprint": "aaa",
+      "starts_at": "2026-12-20T10:00:00.123456789Z",
+      "severity": "medium"
+    },
+    "B": {
+      "alertname": "IndexingFailuresDetected",
+      "fingerprint": "bbb",
+      "starts_at": "2026-12-20T10:02:00.123456789Z",
+      "severity": "medium"
+    },
+    "C": {
+      "alertname": "IndexingQueueBacklog",
+      "fingerprint": "aaa",
+      "starts_at": "2026-12-20T10:05:00.123456789Z",
+      "severity": "medium"
+    },
+    "D": {
+      "alertname": "IndexingWorkerUnavailable",
+      "fingerprint": "ddd",
+      "starts_at": "2026-12-20T10:05:00.123456789Z",
+      "severity": "medium"
+    }
+  },
+  "notifications": [
+    {
+      "received_at": "2026-12-20T10:00:00.250Z",
+      "alert": "A",
+      "status": "firing",
+      "count": 1
+    },
+    {
+      "received_at": "2026-12-20T10:01:00.250Z",
+      "alert": "A",
+      "status": "firing",
+      "count": 20
+    },
+    {
+      "received_at": "2026-12-20T10:02:00.250Z",
+      "alert": "B",
+      "status": "firing",
+      "count": 1
+    },
+    {
+      "received_at": "2026-12-20T10:03:00.250Z",
+      "alert": "A",
+      "status": "resolved",
+      "count": 1,
+      "ends_at": "2026-12-20T10:03:00Z"
+    },
+    {
+      "received_at": "2026-12-20T10:04:00.250Z",
+      "alert": "B",
+      "status": "resolved",
+      "count": 1,
+      "ends_at": "2026-12-20T10:04:00Z"
+    },
+    {
+      "received_at": "2026-12-20T10:05:00.250Z",
+      "alert": "C",
+      "status": "firing",
+      "count": 1
+    },
+    {
+      "received_at": "2026-12-20T10:05:00.500Z",
+      "alert": "D",
+      "status": "firing",
+      "count": 1
+    }
+  ],
+  "legacy": [
+    {
+      "id": "00000004-0000-4000-8000-000000000001",
+      "state": "completed",
+      "business_status": "resolved",
+      "revision": 7,
+      "fingerprint": "closed",
+      "delivery_digest": "17a33b4fcbe0ddbf8e9587de1c398c9d476ca4a27235dabac6ffac56a0625f38"
+    },
+    {
+      "id": "00000004-0000-4000-8000-000000000002",
+      "state": "pending",
+      "business_status": null,
+      "revision": null,
+      "fingerprint": "pending",
+      "delivery_digest": "1a3e1e48aa84beafaffdd9a07347981bcd8eccc7d2b63afd506e8e043e48a1b6"
+    },
+    {
+      "id": "00000004-0000-4000-8000-000000000003",
+      "state": "running",
+      "business_status": "open",
+      "revision": 1,
+      "fingerprint": "lost",
+      "delivery_digest": "8b3e2a13dce517afcb009ee8a00b6ea5e2e7f649dee45e9e6f614cf9f3c6a6c1"
+    }
+  ]
+}

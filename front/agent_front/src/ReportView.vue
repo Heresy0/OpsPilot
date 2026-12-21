@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, h, type VNode } from 'vue'
+import { at, eventHref, levels, type EventDetail, type Snapshot } from './events'
 const headingTags = ['h2', 'h3', 'h4'] as const
 const conclusionHeadings = new Set(['当前结论', '诊断结论', '当前判断', '结论'])
 const legacySectionHeadings = new Set([
@@ -12,7 +13,7 @@ type ReportListBlock = { tag: 'ul' | 'ol'; items: ReportListItem[] }
 type ReportListItem = { text: string; number?: number; children: ReportListBlock[] }
 type ReportBlock = ReportTextBlock | ReportListBlock
 type ReportSection = { kind: 'body' | 'conclusion' | 'detail' | 'footer'; blocks: ReportBlock[] }
-const props = defineProps<{ text: string; tinted?: boolean; evidenceIds?: readonly string[] }>()
+const props = defineProps<{ snapshot?: Snapshot; currentEvent?: EventDetail; text: string; tinted?: boolean; evidenceIds?: readonly string[] }>()
 const knownEvidence = computed(() => new Set(props.evidenceIds))
 const indentation = (prefix: string) => prefix.replaceAll('\t', '    ').length
 // Stored legacy reports mark section headings with a trailing colon.
@@ -131,6 +132,16 @@ const ReportList = ({ block }: { block: ReportListBlock }): VNode =>
 
 <template>
   <article class="diagnosis-report" :class="{ 'tinted-report': tinted }" aria-label="诊断报告">
+    <aside v-if="snapshot" class="joint" aria-label="报告快照">
+      <strong>联合诊断 · 修订 {{ snapshot.revision }}</strong>
+      <span>观测于 {{ at(snapshot.observed_at) }} · 活动 {{ snapshot.active_count }}/{{ snapshot.total_count }}
+        · 最高 {{ levels[snapshot.peak_severity] }}<template v-if="snapshot.omitted_count"> · 省略 {{ snapshot.omitted_count }} 条明细</template></span>
+      <template v-if="currentEvent?.event_id === snapshot.event_id">
+        <strong v-if="currentEvent.revision > snapshot.revision" class="changed" role="status">事件有更新，当前修订 {{ currentEvent.revision }}。本轮报告保留原始快照。</strong>
+        <a :href="eventHref(snapshot, snapshot.event_id)">核对全部成员和时间线 ↗</a>
+      </template>
+      <span v-else>尚未核对最新修订，请查看事件关联状态。</span>
+    </aside>
     <div class="report-reading-column">
       <div v-for="(section, sectionIndex) in sections" :key="sectionIndex" class="report-section" :class="`report-section-${section.kind}`">
         <template v-for="(block, index) in section.blocks" :key="index">
@@ -146,6 +157,10 @@ const ReportList = ({ block }: { block: ReportListBlock }): VNode =>
 </template>
 
 <style scoped>
+.joint { display: grid; gap: 5px; margin-bottom: 18px; padding: 14px; border-left: 3px solid var(--lavender-ink);
+  background: var(--surface-lavender); font-size: 13px; overflow-wrap: anywhere; }
+.joint a { color: var(--lavender-ink); text-underline-offset: 3px; }
+.joint .changed { color: var(--danger); }
 .diagnosis-report {
   padding: 21px 24px;
   border-radius: 10px;

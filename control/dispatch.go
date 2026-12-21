@@ -19,7 +19,14 @@ type dispatchStore interface {
 	Fail(context.Context, string, string, string, *time.Time) error
 }
 
+type eventReference struct {
+	EventID       string `json:"event_id,omitempty"`
+	EventRevision int64  `json:"event_revision,omitempty"`
+	TicketReason  string `json:"ticket_reason,omitempty"`
+}
+
 type bridgeIncident struct {
+	eventReference
 	Service        string    `json:"service"`
 	Environment    string    `json:"environment"`
 	ServiceVersion string    `json:"service_version"`
@@ -46,7 +53,8 @@ func newBridgeClient(cfg config) bridgeClient {
 // A successful response proves that Python committed this exact incident ID.
 func (b bridgeClient) deliver(ctx context.Context, job Job) (reason string, permanent bool) {
 	body, err := json.Marshal(bridgeIncident{
-		Service: job.Scope.Service, Environment: job.Scope.Environment, ServiceVersion: job.Scope.Version,
+		eventReference: job.eventReference,
+		Service:        job.Scope.Service, Environment: job.Scope.Environment, ServiceVersion: job.Scope.Version,
 		AlertName: job.Alert.Name, Fingerprint: job.Alert.Fingerprint,
 		StartsAt: job.Alert.StartsAt, Severity: job.Alert.Severity,
 	})

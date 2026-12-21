@@ -5,8 +5,29 @@ from psycopg.types.json import Jsonb
 from incidents.support import IncidentError, same_owner, now
 
 
+SCOPE = ('service', 'environment', 'service_version')
+REFERENCE = ('event_id', 'event_revision', 'ticket_reason')
+LINKED = """SELECT i.*, l.event_id::text, l.event_revision, l.ticket_reason
+            FROM incidents i LEFT JOIN event_ticket_links l ON l.incident_id=i.id"""
+
+
+def check_link(link, document):
+    if link and any(link[key] != document.get(key) for key in SCOPE):
+        raise IncidentError('EVENT_SCOPE_IMMUTABLE')
+
+
+def check_event_run(link, metadata, revision):
+    snapshot = metadata.get('event_snapshot')
+    if not link and not snapshot:
+        return
+    if (not link or not snapshot or revision != metadata.pop('event_ticket_revision', None)
+            or any(link[k] != snapshot.get(k) for k in (*SCOPE, *REFERENCE, 'source', 'incident_id'))):
+        raise IncidentError('EVENT_LINK_OR_REVISION_CHANGED')
+
+
 def public_incident(row):
-    return {**row["document"], **{k: row[k] for k in ("id", "tenant_id", "user_id", "business_status", "revision", "latest_run_id")},
+    return {**row["document"], **({k: row[k] for k in REFERENCE} if row.get("event_id") else {}),
+            **{k: row[k] for k in ("id", "tenant_id", "user_id", "business_status", "revision", "latest_run_id")},
             **{k: row[k].isoformat() if hasattr(row[k], "isoformat") else row[k] for k in ("created_at", "updated_at")}}
 
 
@@ -26,13 +47,22 @@ class PostgresIncidents:
                     raise IncidentError('INCIDENT_NOT_FOUND', 404)
         return public_incident(row)
 
-    def put_alert_incident(self, iid, document, delivery_digest, principal, *, version_matches, on_created=None):
+    def put_alert_incident(self, iid, document, delivery_digest, principal, *, version_matches, on_created=None, event=None):
         with self.pool.connection() as conn:
             if version_matches:
                 inserted = conn.execute('''INSERT INTO incidents(id,tenant_id,user_id,document,alert_delivery_digest)
                     VALUES (%s,%s,%s,%s,%s) ON CONFLICT(id) DO NOTHING RETURNING revision''',
                     (iid, principal.tenant_id, principal.user_id, Jsonb(document), delivery_digest)).fetchone()
                 if inserted:
+                    if event:
+                        linked = conn.execute("""INSERT INTO event_ticket_links
+                            (incident_id,tenant_id,user_id,source,service,environment,service_version,
+                             event_id,event_revision,ticket_reason) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                            ON CONFLICT DO NOTHING RETURNING incident_id""",
+                            (iid, principal.tenant_id, principal.user_id, event['source'],
+                             *(document[k] for k in SCOPE), *(event[k] for k in REFERENCE))).fetchone()
+                        if not linked:
+                            raise IncidentError('ALERT_INCIDENT_DELIVERY_CONFLICT')
                     if on_created:
                         on_created(conn, inserted['revision'])
                     return iid
@@ -46,15 +76,36 @@ class PostgresIncidents:
                 raise IncidentError('ALERT_INCIDENT_DELIVERY_CONFLICT')
         return iid
 
+    def event_statuses(self, ids, principal):
+        if not ids:
+            return {}
+        with self.pool.connection() as conn:
+            rows = conn.execute("""SELECT i.id, i.business_status, l.event_id::text, l.source, l.service,
+                l.environment,l.service_version FROM incidents i JOIN event_ticket_links l ON i.id=l.incident_id
+                WHERE i.id=ANY(%s) AND i.tenant_id=%s AND i.user_id=%s""",
+                (ids, principal.tenant_id, principal.user_id)).fetchall()
+            return {r['id']: r for r in rows}
+
+    def event_link(self, iid, principal):
+        with self.pool.connection() as conn:
+            return self._link(conn, iid, principal)
+
+    @staticmethod
+    def _link(conn, iid, principal):
+        return conn.execute("""SELECT incident_id, source, service, environment, service_version,
+                            event_id::text,event_revision,ticket_reason FROM event_ticket_links
+                            WHERE incident_id=%s AND tenant_id=%s AND user_id=%s""",
+                            (iid, principal.tenant_id, principal.user_id)).fetchone()
+
     def get_incident(self, iid, principal):
         with self.pool.connection() as conn:
-            row = conn.execute("SELECT * FROM incidents WHERE id=%s AND tenant_id=%s AND user_id=%s",
+            row = conn.execute(LINKED+" WHERE i.id=%s AND i.tenant_id=%s AND i.user_id=%s",
                                (iid, principal.tenant_id, principal.user_id)).fetchone()
         return public_incident(row) if row else None
 
     def list_incidents(self, principal, offset=0, limit=20):
         with self.pool.connection() as conn:
-            rows = conn.execute("SELECT * FROM incidents WHERE tenant_id=%s AND user_id=%s ORDER BY created_at DESC,id LIMIT %s OFFSET %s",
+            rows = conn.execute(LINKED+" WHERE i.tenant_id=%s AND i.user_id=%s ORDER BY i.created_at DESC,i.id LIMIT %s OFFSET %s",
                                 (principal.tenant_id, principal.user_id, limit, offset)).fetchall()
         return [public_incident(r) for r in rows]
 
@@ -74,9 +125,11 @@ class PostgresIncidents:
                 raise IncidentError("INCIDENT_LOCKED")
             if row["revision"] != revision:
                 raise IncidentError("REVISION_CONFLICT")
+            link = self._link(conn, iid, principal)
+            check_link(link, document)
             row = conn.execute("UPDATE incidents SET document=%s,revision=revision+1,business_status='open',updated_at=NOW() WHERE id=%s RETURNING *",
                                (Jsonb(document), iid)).fetchone()
-        return public_incident(row)
+        return public_incident({**row, **(link or {})})
 
     def find_diagnosis(self, iid, key, principal):
         with self.pool.connection() as conn:
@@ -99,7 +152,9 @@ class PostgresIncidents:
                   metadata.pop('service_limit', None))
             if row["business_status"] in {"investigating", "resolved"}:
                 raise IncidentError("INCIDENT_LOCKED")
-            snapshot = public_incident(row)
+            link = self._link(conn, iid, principal)
+            check_event_run(link, metadata, row['revision'])
+            snapshot = public_incident({**row, **(link or {})})
             followup = execution.get('followup')
             parent = conn.execute('SELECT * FROM research_runs WHERE run_id=%s AND tenant_id=%s AND user_id=%s',
                 (followup['parent_run_id'], principal.tenant_id, principal.user_id)).fetchone() if followup else None
@@ -179,10 +234,17 @@ class MemoryIncidents:
             self.incidents[iid] = row
             return deepcopy(row)
 
-    def put_alert_incident(self, iid, document, delivery_digest, principal, *, version_matches):
+    def put_alert_incident(self, iid, document, delivery_digest, principal, *, version_matches, event=None):
         with self.lock:
             existing = self.incidents.get(iid)
             if existing is None and version_matches:
+                if event:
+                    if any(same_owner(self.incidents[key], principal) and link['event_id'] == event['event_id']
+                           and link['source'] == event['source'] and link['service'] == document['service']
+                           and link['environment'] == document['environment'] for key, link in self.event_links.items()):
+                        raise IncidentError('ALERT_INCIDENT_DELIVERY_CONFLICT')
+                    self.event_links[iid] = dict(event, incident_id=iid, **{k: document[k] for k in SCOPE})
+                    document = {**document, **{k: event[k] for k in REFERENCE}}
                 self.create_incident(document, principal, incident_id=iid)
                 self.alert_delivery_digests[iid] = delivery_digest
             elif not same_owner(existing, principal):
@@ -192,6 +254,16 @@ class MemoryIncidents:
             elif self.alert_delivery_digests.get(iid) != delivery_digest:
                 raise IncidentError('ALERT_INCIDENT_DELIVERY_CONFLICT')
         return iid
+
+    def event_statuses(self, ids, principal):
+        with self.lock:
+            return {iid: dict(self.event_links[iid], business_status=self.incidents[iid]['business_status'])
+                    for iid in ids if iid in self.event_links and same_owner(self.incidents[iid], principal)}
+
+    def event_link(self, iid, principal):
+        with self.lock:
+            if same_owner(self.incidents.get(iid), principal):
+                return deepcopy(self.event_links.get(iid))
 
     def get_incident(self, iid, principal):
         with self.lock:
@@ -219,6 +291,7 @@ class MemoryIncidents:
                 raise IncidentError("INCIDENT_LOCKED")
             if row["revision"] != revision:
                 raise IncidentError("REVISION_CONFLICT")
+            check_link(self.event_links.get(iid), document)
             row.update(deepcopy(document), revision=revision+1, business_status="open", updated_at=now())
             return deepcopy(row)
 
@@ -240,6 +313,7 @@ class MemoryIncidents:
             if row["business_status"] in {"investigating", "resolved"}:
                 raise IncidentError("INCIDENT_LOCKED")
             followup = execution.get('followup')
+            check_event_run(self.event_links.get(iid), metadata, row['revision'])
             parent = self.get(followup['parent_run_id'], principal) if followup else None
             from incidents.followups import prepare_followup
             snapshot, context = prepare_followup(row, parent, execution, principal,

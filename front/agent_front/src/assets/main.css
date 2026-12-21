@@ -233,6 +233,8 @@ textarea { resize: vertical; }
   transform-origin: left center;
 }
 .icon-book::before { inset: 3px 1px 2px; }
+.icon-events::before { inset: 2px 4px 4px 1px; border-radius: 3px; }
+.icon-events::after { inset: 6px 1px 1px 5px; height: auto; background: transparent; border: solid currentColor; border-width: 0 1px 1px 0; border-radius: 0 0 3px; box-shadow: none; }
 .icon-bell::before { inset: 2px 2px 4px; border-radius: 8px 8px 2px 2px; }
 .icon-bell::after { inset: auto 7px 1px; height: 2px; box-shadow: none; border-radius: 0 0 4px 4px; }
 .icon-book::after { inset: 3px auto 2px 8px; width: 1px; height: auto; box-shadow: none; }

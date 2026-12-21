@@ -11,11 +11,12 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from api.auth import IDENTIFIER, Principal
 from api.incidents import call
 from incidents.contracts import IncidentCreate
+from providers.events import TicketReason
 from workflow.dependencies import WorkflowService, get_workflow_service
 
 
@@ -41,6 +42,23 @@ class AlertIncident(BaseModel):
     fingerprint: str = Field(min_length=1, max_length=128)
     starts_at: str = Field(min_length=20, max_length=35)
     severity: Literal['unknown', 'low', 'medium', 'high', 'critical']
+
+    event_id: str | None = Field(default=None, pattern=r'^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$',
+                                 exclude_if=lambda value: value is None)
+    event_revision: int | None = Field(default=None, ge=1, le=2**63-1, exclude_if=lambda value: value is None)
+    ticket_reason: TicketReason | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode='after')
+    def validate_reference(self):
+        keys = {'event_id', 'event_revision', 'ticket_reason'}
+        if keys & self.model_fields_set and any(getattr(self, key) is None for key in keys):
+            raise ValueError('event reference must be complete')
+        return self
+
+    def reference(self):
+        if self.event_id:
+            return self.model_dump(include={'event_id', 'event_revision', 'ticket_reason'})
+        return None
 
     @field_validator('service_version', 'alertname', 'fingerprint')
     @classmethod
@@ -81,8 +99,10 @@ class AlertIncident(BaseModel):
         return hashlib.sha256(payload.encode()).hexdigest()
 
 
-def authorized_bridge(credentials: HTTPAuthorizationCredentials | None = Depends(bridge_bearer),
-                      service_backend: WorkflowService = Depends(get_workflow_service)):
+# Auth reads only the in-memory route table and process environment. Avoid
+# scheduling a thread for it on every delivery. Storage still runs via call().
+async def authorized_bridge(credentials: HTTPAuthorizationCredentials | None = Depends(bridge_bearer),
+                            service_backend: WorkflowService = Depends(get_workflow_service)):
     routes = getattr(service_backend, 'bridge_routes', ())
     if routes:
         for env, route in routes:
@@ -114,5 +134,5 @@ async def put_alert_incident(incident_id: UUID, payload: AlertIncident,
     if (payload.service, payload.environment) != (allowed_service, allowed_environment):
         raise HTTPException(403, 'CONTROL_BRIDGE_SCOPE_FORBIDDEN')
     delivered_id = await call(service.put_alert_incident, str(incident_id), payload.incident_document(),
-                              payload.delivery_digest(), principal, payload.alertname)
+                              payload.delivery_digest(), principal, payload.alertname, payload.reference())
     return {'incident_id': delivered_id}

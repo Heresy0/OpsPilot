@@ -1,0 +1,360 @@
+{
+  "legacy": {
+    "incident_id": "00000004-0000-4000-8000-000000000003",
+    "request": {
+      "service": "indexing",
+      "environment": "staging",
+      "service_version": "v1",
+      "alertname": "IndexingWorkerUnavailable",
+      "fingerprint": "lost",
+      "starts_at": "2026-12-20T10:05:00.123456789Z",
+      "severity": "medium"
+    },
+    "receipt": {
+      "incident_id": "00000004-0000-4000-8000-000000000003"
+    },
+    "canonical": "{\"alertname\":\"IndexingWorkerUnavailable\",\"environment\":\"staging\",\"fingerprint\":\"lost\",\"service\":\"indexing\",\"service_version\":\"v1\",\"severity\":\"medium\",\"starts_at\":\"2026-12-20T10:05:00.123456789Z\"}",
+    "delivery_digest": "8b3e2a13dce517afcb009ee8a00b6ea5e2e7f649dee45e9e6f614cf9f3c6a6c1"
+  },
+  "event": {
+    "incident_id": "00000003-0000-4000-8000-000000000001",
+    "request": {
+      "service": "indexing",
+      "environment": "staging",
+      "service_version": "v1",
+      "alertname": "IndexingFailuresDetected",
+      "fingerprint": "bbb",
+      "starts_at": "2026-12-20T10:02:00.123456789Z",
+      "severity": "medium",
+      "event_id": "00000001-0000-4000-8000-000000000001",
+      "event_revision": 2,
+      "ticket_reason": "threshold"
+    },
+    "receipt": {
+      "incident_id": "00000003-0000-4000-8000-000000000001"
+    }
+  },
+  "events": {
+    "items": [
+      {
+        "event_id": "00000001-0000-4000-8000-000000000002",
+        "service": "indexing",
+        "environment": "staging",
+        "service_version": "v1",
+        "policy": "indexing",
+        "policy_revision": 1,
+        "revision": 1,
+        "status": "firing",
+        "severity": "medium",
+        "peak_severity": "medium",
+        "active_count": 1,
+        "total_count": 1,
+        "opened_at": "2026-12-20T10:05:00.250Z",
+        "accept_until": "2026-12-20T10:10:00.250Z",
+        "sealed_at": null,
+        "seal_reason": null,
+        "resolved_at": null,
+        "updated_at": "2026-12-20T10:05:00.250Z",
+        "dispatch": "none",
+        "job_id": null,
+        "incident_id": null,
+        "business_status": null,
+        "ticket_reason": null
+      },
+      {
+        "event_id": "00000001-0000-4000-8000-000000000001",
+        "service": "indexing",
+        "environment": "staging",
+        "service_version": "v1",
+        "policy": "indexing",
+        "policy_revision": 1,
+        "revision": 5,
+        "status": "resolved",
+        "severity": "medium",
+        "peak_severity": "medium",
+        "active_count": 0,
+        "total_count": 2,
+        "opened_at": "2026-12-20T10:00:00.250Z",
+        "accept_until": "2026-12-20T10:05:00.250Z",
+        "sealed_at": "2026-12-20T10:04:00.250Z",
+        "seal_reason": "resolved",
+        "resolved_at": "2026-12-20T10:04:00.250Z",
+        "updated_at": "2026-12-20T10:04:00.250Z",
+        "dispatch": "completed",
+        "job_id": "00000003-0000-4000-8000-000000000001",
+        "incident_id": "00000003-0000-4000-8000-000000000001",
+        "business_status": "open",
+        "ticket_reason": "threshold"
+      }
+    ],
+    "next": null
+  },
+  "detail": {
+    "event_id": "00000001-0000-4000-8000-000000000001",
+    "service": "indexing",
+    "environment": "staging",
+    "service_version": "v1",
+    "policy": "indexing",
+    "policy_revision": 1,
+    "revision": 5,
+    "status": "resolved",
+    "severity": "medium",
+    "peak_severity": "medium",
+    "active_count": 0,
+    "total_count": 2,
+    "opened_at": "2026-12-20T10:00:00.250Z",
+    "accept_until": "2026-12-20T10:05:00.250Z",
+    "sealed_at": "2026-12-20T10:04:00.250Z",
+    "seal_reason": "resolved",
+    "resolved_at": "2026-12-20T10:04:00.250Z",
+    "updated_at": "2026-12-20T10:04:00.250Z",
+    "dispatch": "completed",
+    "job_id": "00000003-0000-4000-8000-000000000001",
+    "incident_id": "00000003-0000-4000-8000-000000000001",
+    "business_status": "open",
+    "ticket_reason": "threshold",
+    "observed_at": "2026-12-20T10:05:00Z",
+    "policy_snapshot": {
+      "policy": "indexing",
+      "revision": 1,
+      "rules": [
+        "IndexingQueueBacklog",
+        "IndexingFailuresDetected"
+      ],
+      "window_seconds": 300,
+      "ticket_mode": "threshold",
+      "min_active_instances": 2,
+      "on_expiry": "ticket_if_active"
+    },
+    "primary_alert_id": "00000002-0000-4000-8000-000000000001",
+    "trigger_alert_id": "00000002-0000-4000-8000-000000000002",
+    "event_revision": 2
+  },
+  "members": {
+    "items": [
+      {
+        "alert_id": "00000002-0000-4000-8000-000000000001",
+        "event_id": "00000001-0000-4000-8000-000000000001",
+        "alertname": "IndexingQueueBacklog",
+        "fingerprint": "aaa",
+        "starts_at": "2026-12-20T10:00:00.123456789Z",
+        "severity": "medium",
+        "status": "resolved",
+        "ends_at": "2026-12-20T10:03:00Z",
+        "joined_at": "2026-12-20T10:00:00.250Z",
+        "join_reason": "first_firing"
+      },
+      {
+        "alert_id": "00000002-0000-4000-8000-000000000002",
+        "event_id": "00000001-0000-4000-8000-000000000001",
+        "alertname": "IndexingFailuresDetected",
+        "fingerprint": "bbb",
+        "starts_at": "2026-12-20T10:02:00.123456789Z",
+        "severity": "medium",
+        "status": "resolved",
+        "ends_at": "2026-12-20T10:04:00Z",
+        "joined_at": "2026-12-20T10:02:00.250Z",
+        "join_reason": "policy_match"
+      }
+    ],
+    "next": null
+  },
+  "timeline": {
+    "items": [
+      {
+        "seq": 1,
+        "event_id": "00000001-0000-4000-8000-000000000001",
+        "revision": 1,
+        "action": "member_added",
+        "alert_id": "00000002-0000-4000-8000-000000000001",
+        "job_id": null,
+        "actor": null,
+        "reason": "first_firing",
+        "occurred_at": "2026-12-20T10:00:00.123456789Z",
+        "received_at": "2026-12-20T10:00:00.250Z"
+      },
+      {
+        "seq": 2,
+        "event_id": "00000001-0000-4000-8000-000000000001",
+        "revision": 2,
+        "action": "member_added",
+        "alert_id": "00000002-0000-4000-8000-000000000002",
+        "job_id": null,
+        "actor": null,
+        "reason": "policy_match",
+        "occurred_at": "2026-12-20T10:02:00.123456789Z",
+        "received_at": "2026-12-20T10:02:00.250Z"
+      },
+      {
+        "seq": 3,
+        "event_id": "00000001-0000-4000-8000-000000000001",
+        "revision": 2,
+        "action": "ticket_requested",
+        "alert_id": null,
+        "job_id": "00000003-0000-4000-8000-000000000001",
+        "actor": null,
+        "reason": "threshold",
+        "occurred_at": "2026-12-20T10:02:00.250Z",
+        "received_at": "2026-12-20T10:02:00.250Z"
+      },
+      {
+        "seq": 4,
+        "event_id": "00000001-0000-4000-8000-000000000001",
+        "revision": 3,
+        "action": "ticket_delivered",
+        "alert_id": null,
+        "job_id": "00000003-0000-4000-8000-000000000001",
+        "actor": null,
+        "reason": "receipt_confirmed",
+        "occurred_at": "2026-12-20T10:02:00.500Z",
+        "received_at": "2026-12-20T10:02:00.500Z"
+      },
+      {
+        "seq": 5,
+        "event_id": "00000001-0000-4000-8000-000000000001",
+        "revision": 4,
+        "action": "member_resolved",
+        "alert_id": "00000002-0000-4000-8000-000000000001",
+        "job_id": null,
+        "actor": null,
+        "reason": "resolved",
+        "occurred_at": "2026-12-20T10:03:00Z",
+        "received_at": "2026-12-20T10:03:00.250Z"
+      },
+      {
+        "seq": 6,
+        "event_id": "00000001-0000-4000-8000-000000000001",
+        "revision": 5,
+        "action": "member_resolved",
+        "alert_id": "00000002-0000-4000-8000-000000000002",
+        "job_id": null,
+        "actor": null,
+        "reason": "resolved",
+        "occurred_at": "2026-12-20T10:04:00Z",
+        "received_at": "2026-12-20T10:04:00.250Z"
+      },
+      {
+        "seq": 7,
+        "event_id": "00000001-0000-4000-8000-000000000001",
+        "revision": 5,
+        "action": "sealed",
+        "alert_id": null,
+        "job_id": null,
+        "actor": null,
+        "reason": "resolved",
+        "occurred_at": "2026-12-20T10:04:00.250Z",
+        "received_at": "2026-12-20T10:04:00.250Z"
+      }
+    ],
+    "next": null
+  },
+  "errors": [
+    {
+      "status": 403,
+      "body": {
+        "detail": "CONTROL_BRIDGE_SCOPE_FORBIDDEN"
+      }
+    },
+    {
+      "status": 409,
+      "body": {
+        "detail": "ALERT_INCIDENT_DELIVERY_CONFLICT"
+      }
+    },
+    {
+      "status": 404,
+      "body": {
+        "detail": "EVENT_NOT_FOUND"
+      }
+    },
+    {
+      "status": 409,
+      "body": {
+        "detail": "EVENT_REVISION_CONFLICT"
+      }
+    },
+    {
+      "status": 503,
+      "body": {
+        "detail": "EVENT_UPSTREAM_UNAVAILABLE"
+      }
+    }
+  ],
+  "enums": {
+    "status": [
+      "firing",
+      "resolved"
+    ],
+    "severity": [
+      "unknown",
+      "low",
+      "medium",
+      "high",
+      "critical"
+    ],
+    "dispatch": [
+      "none",
+      "pending",
+      "running",
+      "completed",
+      "failed"
+    ],
+    "business_status": [
+      "open",
+      "investigating",
+      "awaiting_confirmation",
+      "resolved"
+    ],
+    "ticket_mode": [
+      "immediate",
+      "threshold",
+      "record_only"
+    ],
+    "ticket_reason": [
+      "critical",
+      "high",
+      "unknown",
+      "immediate",
+      "threshold",
+      "expiry",
+      "manual"
+    ],
+    "action": [
+      "member_added",
+      "member_excluded",
+      "member_resolved",
+      "severity_changed",
+      "ticket_requested",
+      "ticket_delivered",
+      "ticket_failed",
+      "ticket_retried",
+      "sealed",
+      "misgrouped"
+    ]
+  },
+  "unconfirmed": {
+    "event_id": "00000001-0000-4000-8000-000000000001",
+    "service": "indexing",
+    "environment": "staging",
+    "service_version": "v1",
+    "policy": "indexing",
+    "policy_revision": 1,
+    "revision": 2,
+    "status": "firing",
+    "severity": "medium",
+    "peak_severity": "medium",
+    "active_count": 2,
+    "total_count": 2,
+    "opened_at": "2026-12-20T10:00:00.250Z",
+    "accept_until": "2026-12-20T10:05:00.250Z",
+    "sealed_at": null,
+    "seal_reason": null,
+    "resolved_at": null,
+    "updated_at": "2026-12-20T10:02:00.250Z",
+    "dispatch": "running",
+    "job_id": "00000003-0000-4000-8000-000000000001",
+    "incident_id": null,
+    "business_status": null,
+    "ticket_reason": "threshold"
+  }
+}

@@ -30,6 +30,16 @@ SCRAPE_METRICS = frozenset({'worker_up', 'scrape_up', 'index_worker_up', 'vector
                             'api_up', 'alertmanager_up', 'alert_gateway_up'})
 
 
+def only_event_signals(claim, evidence):
+    if claim.level != 'mechanism':
+        return False
+    sources = [evidence[r.evidence_id] for r in claim.refs if r.evidence_id in evidence]
+    return (any(e.payload.get('source_type') == 'event_member' for e in sources)
+            and not any(e.kind == 'observation' and e.payload.get('source_type') not in {'event_member', 'user_submission'}
+                        and e.locator.split('/')[0] in {'get_service_metrics', 'get_service_logs', 'get_recent_changes'}
+                        for e in sources))
+
+
 def only_scrape_failure(claim, evidence):
     """Repeated failed scrapes are one signal, not independent mechanism evidence."""
     if claim.level != 'mechanism' or not claim.refs:
@@ -37,7 +47,8 @@ def only_scrape_failure(claim, evidence):
     payloads = [evidence[r.evidence_id].payload for r in claim.refs if r.evidence_id in evidence]
     return (len(payloads) == len(claim.refs)
             and any(p.get('metric') in SCRAPE_METRICS and p.get('value') == 0 for p in payloads)
-            and all(p.get('metric') in SCRAPE_METRICS or p.get('metric') == 'workers_active' for p in payloads))
+            and all(p.get('metric') in SCRAPE_METRICS or p.get('metric') == 'workers_active'
+                    or p.get('source_type') == 'event_member' for p in payloads))
 
 
 def classify_outcome(draft, reviews, executor, failures, collection_stop, ticket, *, collection=None):
@@ -60,7 +71,8 @@ def classify_outcome(draft, reviews, executor, failures, collection_stop, ticket
                and review_matches(item, targets[item.target_id], reviews.evidence_pack_version)}
     valid = {key: item for key, item in current.items() if item.protocol_status == 'valid'}
     accepted_claims = {claim.id for claim in draft.claims if claim.id in valid
-                       and not (valid[claim.id].relation == 'supported' and only_scrape_failure(claim,executor.evidence))
+                       and not (valid[claim.id].relation == 'supported' and (only_scrape_failure(claim, executor.evidence)
+                                or only_event_signals(claim, executor.evidence)))
                        and valid[claim.id].relation in {'supported', 'contradicted'}}
     accepted_checks = {check.id for check in draft.next_steps if check.id in valid
                        and valid[check.id].relation == 'supported'
@@ -89,6 +101,7 @@ def classify_outcome(draft, reviews, executor, failures, collection_stop, ticket
     independent_count = sum(item.payload.get('source_type') != 'user_submission'
         and item.locator.split('/')[0] in {'get_service_metrics', 'get_service_logs', 'get_recent_changes'}
         for item in observations)
+    event_only = independent_count == 0 and any(item.payload.get('source_type') == 'event_member' for item in observations)
     user_only = bool(user_count) and independent_count == 0
     status_check = ticket.purpose == 'status_check'
     blockers = []
@@ -98,6 +111,8 @@ def classify_outcome(draft, reviews, executor, failures, collection_stop, ticket
         blockers.append('SOURCE_LIMITED')
     if not facts_available:
         blockers.append('NO_CURRENT_OBSERVATIONS')
+    if event_only:
+        blockers.append('EVENT_SIGNALS_ONLY')
     if user_only:
         blockers.append('USER_SOURCES_UNVERIFIED')
     if not status_check:
@@ -112,6 +127,8 @@ def classify_outcome(draft, reviews, executor, failures, collection_stop, ticket
         reason = 'SOURCE_UNAVAILABLE' if any(row['status'] == 'error' for row in source_limits) else 'SOURCE_TRUNCATED'
     elif not facts_available:
         reason = 'NO_CURRENT_OBSERVATIONS'
+    elif event_only:
+        reason = 'EVENT_SIGNALS_ONLY'
     elif user_only:
         reason = 'USER_SOURCES_UNVERIFIED'
     elif not status_check and not all_reviewed:

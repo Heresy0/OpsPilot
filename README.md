@@ -1,10 +1,10 @@
-# OpsPilot V1.1
+# OpsPilot V1.2 · 故障事件与联合诊断
 
-**面向单团队的 AIOps 故障诊断与受控修复平台。** OpsPilot 接收 Alertmanager 告警并自动建单。值班员可以发起只读诊断，核对报告引用的指标、日志和变更，再决定是否补查、审批修复或结案。
+**面向单团队的 AIOps 故障诊断与受控修复平台。** OpsPilot 接收 Alertmanager 告警，按服务端规则归组和建单。值班员可以发起只读诊断，核对报告引用的指标、日志和变更，再决定是否补查、审批修复或结案。
 
-**V1.1 聚焦告警风暴。** Go 支持批量写入和跨服务派发，Redis 可选，Python 可限制每个服务的自动诊断积压。工作台分别展示通知量、新增派发和排队情况。
+**V1.2 让相关告警共享一张主工单。** 例如，索引队列积压和索引失败可以按同一策略归组。值班员从任意成员进入故障事件，核对时间线和建单依据，再对整组信号发起一次联合诊断。聚合默认关闭，启用范围由服务端登记决定。
 
-[快速体验](#快速体验) · [目录导览](#目录导览) · [工作流程](#工作流程) · [告警演练](#告警风暴演练) · [压测数据](#v11-隔离压测) · [本地运行](#本地完整运行) · [文档导航](#文档导航)
+[快速体验](#快速体验) · [目录导览](#目录导览) · [工作流程](#工作流程) · [建单策略](#从告警查到主工单) · [告警演练](#告警风暴演练) · [验收数据](#v12-隔离验收) · [本地运行](#本地完整运行) · [文档导航](#文档导航)
 
 ## 快速体验
 
@@ -23,6 +23,7 @@ $env:PYTHONUTF8 = '1'
 | --- | --- |
 | 在浏览器浏览工单、报告和手册 | 安装 Node.js 20.19+（20.x）或 22.12+，运行下方两条命令后打开 `output/incident-demo.html` |
 | 验证告警触发、双服务建单、诊断和恢复 | [隔离演练](docs/runbooks/OpsPilot-V1.0运行手册.md#先跑隔离验证)，需要 Go、Docker Desktop 和本机镜像 |
+| 重放两条相关告警，核对成员与主工单 | [V1.2 隔离演练](docs/runbooks/OpsPilot-V1.2运行手册.md#1-重放一组告警) · [复验结果](docs/plans/OpsPilot-V1.2主会话验收记录.md) |
 | 重放告警风暴、验证 Redis 降级和跨服务派发 | [V1.1 演练与运行手册](docs/runbooks/OpsPilot-V1.1运行手册.md) · [开发计划与验收记录](docs/plans/OpsPilot-V1.1开发计划.md) |
 | 部署带队列的完整工作台 | [单机运行手册](docs/runbooks/OpsPilot-V1.0运行手册.md)，需要独立的工单库、控制库和服务登记 |
 | 维护已配置的 Windows 常驻实例 | [先检查实例状态](README_LOCAL.md#常驻实例)，避免重复启动后端 |
@@ -34,7 +35,7 @@ npm.cmd --prefix front/agent_front run build:demo
 
 ## 目录导览
 
-第一次读代码，可以跟着一条告警走。先看 [Go 如何接收](control/server.go)，再看 [Python 如何建单](app/api/control_bridge.py)，最后看[工作台如何展示工单](front/agent_front/src/IncidentPanel.vue)。诊断从 [LangGraph 节点编排](app/workflow/v2/graph.py)读起。
+跟着一条告警读代码，从 [Go 接收](control/server.go) 到[归组与派发决策](control/event_store.go)，再到 [Python 幂等建单](app/api/control_bridge.py) 和[工作台事件详情](front/agent_front/src/EventView.vue)。联合诊断从[事件上下文](app/workflow/event_context.py)和 [LangGraph 节点编排](app/workflow/v2/graph.py)读起。
 
 | 用途 | 目录与入口 |
 | --- | --- |
@@ -58,7 +59,7 @@ Go 测试和源码放在一起，文件名以 `_test.go` 结尾。修改前可�
 ```mermaid
 flowchart LR
     AM[Alertmanager] --> Go[Go 接收器]
-    Go -->|事务写入| DB[(PostgreSQL 控制库)]
+    Go -->|实例、可选事件和建单决策| DB[(PostgreSQL 控制库)]
     DB -->|领取任务| D[Go 派发器]
     D -->|幂等建单| T[Python 工单服务]
     Go -.->|提交后统计| Redis[(可选 Redis)]
@@ -67,7 +68,33 @@ flowchart LR
     UI -->|人工登记| T
 ```
 
-Webhook 返回 `202` 时，接收器已提交匹配的条目。看响应里的 `accepted`、`ignored` 和 `truncated`，再到告警中心核对派发状态及关联工单。来源、服务、环境、指纹和触发时间相同的 `firing` 重投会增加通知计数，但只产生一个派发任务。`resolved` 先到时不会建单，恢复通知也不会自动结案。
+Webhook 返回 `202` 时，接收器已提交匹配的条目。看响应里的 `accepted`、`ignored` 和 `truncated`，再到告警中心核对派发状态及关联工单。来源、服务、环境、指纹和触发时间相同的 `firing` 重投会增加通知计数，同一实例或事件至多创建一个派发任务。`resolved` 先到时不会建单，恢复通知也不会自动结案。
+
+### 从告警查到主工单
+
+设置 `OPSPILOT_EVENT_MODE=active` 并通过 `OPSPILOT_EVENT_RULES_FILE` 指定[事件规则](examples/opspilot-v12-events.json)后，只有命中策略的新实例才会归组。重投同一实例不会增加成员数。告警聚合与 Redis 热点统计可独立开关。
+
+| 建单策略 | 什么时候派发 |
+| --- | --- |
+| `immediate` | 事件首次触发时 |
+| `threshold` | 不同的活动实例数量达到阈值时，或到期时仍有活动成员 |
+| `record_only` | 默认只记录事件，值班员可人工提单 |
+
+三种策略都优先处理 `critical`、`high` 和 `unknown`。事件还没有派发任务时，这些等级会在本次事务中创建任务。已有任务始终复用原 ID。关闭聚合后，历史事件成员仍能更新和恢复，未决阈值事件仍会到期检查。
+
+1. 打开告警中心，选择登记的服务和环境。未命中策略的告警仍独立建单，事件成员共享同一派发 ID。
+2. 打开“故障事件”，核对策略版本、活动数、截止时间和时间线。阈值事件到期仍有活动信号时兜底建单。标记误合并会封窗，既有成员与历史报告保留。
+3. 收到回执后，从任一成员进入主工单。联合诊断冻结当时的修订与最多 20 条明细，报告列明省略项和新变化。关联工单固定服务、环境与版本，监控恢复和人工结案单独记录。
+
+准备好前端生产构建、Go 和本地 PostgreSQL 镜像后，用以下命令在隔离库重放告警。[演练手册](docs/runbooks/OpsPilot-V1.2运行手册.md#1-重放一组告警)也提供了使用本机 PostgreSQL 工具的步骤。
+
+```powershell
+$env:PYTHONPATH = (Resolve-Path -LiteralPath 'app').Path
+$env:PYTHONUTF8 = '1'
+.\.venv\Scripts\python.exe scripts/rehearse_v12.py --scenario smoke --seed 42
+```
+
+查看命令输出目录中的 `summary.json`。预期 22 条触发和 2 条恢复对应 2 个实例、1 个事件、1 张已确认工单和 0 次自动诊断。监控已恢复，工单仍待人工核查。
 
 ### 诊断与处置
 
@@ -97,7 +124,7 @@ flowchart LR
 | 中断恢复 | [检查点与调用账本](examples/checkpoint-recovery.md) 记录运行进度和已消耗的预算。外部响应不明确时转人工核查，避免重复扣费。 |
 | 人工处置 | [Vue 3 工作台](front/agent_front/) 通过 SSE 展示进度，支持追加证据、关联诊断和回放。符合条件的报告可提交[受控修复提案](examples/controlled-repair.md)，审批、执行、验证和结案分开记录。 |
 
-V1.1 沿用 `autonomous_v2` 诊断引擎。单机部署使用一个 Python 后端进程，每个工单库只运行一个调度实例。自动诊断默认关闭，开启时按服务、规则、严重度、有效期、冷却时间和预算授权。真实模型和向量化请求可能计费。独立的[预发 Worker 规则](README_LOCAL.md#预发-worker-规则路径)可执行预授权动作，默认关闭。
+V1.2 沿用 `autonomous_v2` 诊断引擎。事件自动准入还要求 `allow_events` 和同一规则覆盖全部成员，事件来源工单禁止执行修复。单机部署使用一个 Python 后端进程，每个工单库只运行一个调度实例。自动诊断默认关闭，开启时按服务、规则、严重度、有效期、冷却时间和预算授权。真实模型和向量化请求可能计费。独立的[预发 Worker 规则](README_LOCAL.md#预发-worker-规则路径)可执行预授权动作，默认关闭。
 
 ## 告警风暴演练
 
@@ -123,19 +150,24 @@ npm.cmd --prefix front/agent_front run build
 
 批写、共享派发池和单服务自动诊断积压上限可独立启用。详见[配置与默认值](docs/runbooks/OpsPilot-V1.1运行手册.md#2-分步启用)和 [Grafana 看板](monitoring/opspilot-v11.json)。
 
-## V1.1 隔离压测
+## V1.2 隔离验收
 
-本机用合成告警重放，Go 开启批写和 4 个派发 Worker，Redis 关闭，工单写入真实隔离 PostgreSQL，自动诊断未授权。突发和稳态共 18 个窗口、30 万条通知、162,003 张工单，逐项核对未发现漏单或重复建单。下表只展示独立告警，数值取三轮中位数。
+**降噪样本**　在 100 组已标注的合成故障中，10,000 条触发通知包含 1,000 个不同实例。关闭聚合时确认 1,000 张工单，开启后确认 100 张，建单量减少 90%。逐组核对了成员、恢复状态和工单关联。实际降噪率取决于规则和故障分布。
 
-| 负载 | 接收 P95 | 实际建单速度 | 停发后排空 |
+**性能对照**　同机串行运行 45 轮，使用独立 PostgreSQL、批写和 4 个派发 Worker，关闭 Redis。共处理 137,700 次 HTTP 请求、479,700 条触发和 411,609 张工单，首投错误与对账差异均为 0。
+
+| 负载与口径 | V1.1 基线 | V1.2 关闭聚合 | V1.2 开启聚合 |
 | --- | ---: | ---: | ---: |
-| 每秒 100 条，每批 20 条，持续 5 分钟 | 10.94 ms | 100 张/秒 | 0.18 秒 |
-| 每秒 1,000 条，单条请求，持续 10 秒 | 5.18 ms | 246 张/秒 | 31.05 秒 |
-| 每秒 1,000 条，每批 20 条，持续 10 秒 | 10.45 ms | 255 张/秒 | 29.97 秒 |
+| 1,000 条/秒，单条请求，接收 P95 最慢一轮 | 3.460 ms | 3.494 ms | 11.032 ms |
+| 1,000 条/秒，每批 20 条，接收 P95 最慢一轮 | 6.852 ms | 4.640 ms | 14.312 ms |
+| 100 条/秒，独立告警持续 5 分钟，建单 P95 三轮中位数 | 69.114 ms | 56.672 ms | 59.402 ms |
+| 冷服务混跑与单跑的建单 P95 比值，取最高值 | 2.5345 | 1.5539 | 0.9938 |
 
-以每秒 1,000 条、每批 20 条为例，接收 P95 为 10.45 ms，停止发送后还需约 30 秒才能完成建单。表中数字仅适用于上述隔离场景，不能推算付费诊断吞吐或东京实际流量。详见[完整数据与取舍](docs/plans/OpsPilot-V1.1开发计划.md#6-交付记录)和[复现步骤](docs/runbooks/OpsPilot-V1.1运行手册.md#6-重放整套验收)。
+T01～T12 功能验收通过。V1.2 的 30 轮性能测试达标，V1.1 基线两轮冷服务比值超过 2，整套保留 `performance_missed`。突发测试测量接收延迟，工单异步交付，最长排空 19.916 秒。这些结果仅适用于本次隔离负载。详见[验收标准](docs/plans/OpsPilot-V1.2开发计划.md#63-性能与放行)、[复验记录](docs/plans/OpsPilot-V1.2主会话验收记录.md)与[复现步骤](docs/runbooks/OpsPilot-V1.2运行手册.md#2-按场景验收)。
 
 ## 本地完整运行
+
+**从 V1.1 升级前请先备份控制库和工单库。** V1.2 会升级控制库到版本 3。关闭聚合仍保留新版库结构，回到旧制品需要恢复升级前的备份并核对增量。多接收器切换时先停写、统一配置，再恢复接入。详见 [V1.2 升级与回退手册](docs/runbooks/OpsPilot-V1.2运行手册.md)。
 
 先按用途选一条路径。通用启动器与已部署实例都可能使用 `tmp/opspilot-v1/`，并行开发时应分开运行目录、数据库和端口。
 
@@ -169,7 +201,8 @@ npm.cmd --prefix front/agent_front ci
 | --- | --- |
 | 部署与恢复 | [Windows 本地启动](README_LOCAL.md) · [基础部署与备份](docs/runbooks/OpsPilot-V1.0运行手册.md) · [热点、限流与回退](docs/runbooks/OpsPilot-V1.1运行手册.md) |
 | 计划与验收 | [生产试点方案](docs/plans/AIOps生产试点实施方案.md) · [V1.0 双服务验收](docs/plans/OpsPilot-V1.0开发计划.md) · [V1.1 告警风暴治理](docs/plans/OpsPilot-V1.1开发计划.md) |
-| 下一版计划 | [V1.2 告警降噪与故障事件聚合](docs/plans/OpsPilot-V1.2开发计划.md) · [A 阶段任务书](docs/tasks/OpsPilot-V1.2-A.md) · [多会话协作](AGENTS.md#多会话协作) |
+| V1.2 开发与验证 | [运行手册](docs/runbooks/OpsPilot-V1.2运行手册.md) · [开发计划](docs/plans/OpsPilot-V1.2开发计划.md) · [实施记录](docs/plans/OpsPilot-V1.2实施记录.md) · [主会话复验](docs/plans/OpsPilot-V1.2主会话验收记录.md) · [事件看板](monitoring/opspilot-v12.json) |
+| 多会话协作 | [协作规范](AGENTS.md#多会话协作) · [A 阶段任务书](docs/tasks/OpsPilot-V1.2-A.md) · [A 阶段验收](docs/plans/OpsPilot-V1.2-A验收记录.md) |
 | 工程结构 | [架构与代码导览](examples/architecture.md) · [脚本导航](scripts/README.md) · [归档说明](archive/legacy/README.md) |
 | 业务接入 | [服务登记模板](examples/services.example.json) · [Grafana 与工单图表](front/agent_front/README.md#grafana-监控与工单观测图表) · [MCP 只读工具](examples/mcp-tools.md) |
 | 诊断与知识 | [补充信息与关联诊断](examples/followup-diagnosis.md) · [手册与 pgvector](examples/runbook-rag.md) · [LangGraph 迁移](examples/langgraph-migration.md) |

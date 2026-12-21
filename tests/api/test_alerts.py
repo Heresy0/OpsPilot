@@ -130,7 +130,11 @@ class AlertTests(unittest.TestCase):
         read.assert_called_once_with(SOURCE['url'], 'GET', '/internal/v1/alert-hotspots',
             params=dict(service='worker', environment='staging', source=SOURCE['source']),
             bearer_env=SOURCE['authorization_env'])
-        for invalid in [dict(source='private'), dict(service='private'), dict(version='private'),
+        total.update(new_instances=6, new_members=5, new_events=1)
+        data['rules'][0].update(total)
+        self.assertEqual(self.client.get(HOT).json(), data)
+        for invalid in [dict(total=dict(total, new_events=6)), dict(total=dict(total, new_members=3)),
+                        dict(source='private'), dict(service='private'), dict(version='private'),
                         dict(rules=[dict(total,rule='private')]), dict(quality='warming'),
                         dict(total=dict(total, firing=0)), dict(window_end='2026-12-12T00:01:01Z'),
                         dict(lease_token='private'), dict(total=dict(total, resolved=True))]:

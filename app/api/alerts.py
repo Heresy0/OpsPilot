@@ -7,6 +7,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Res
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from api.auth import Principal, get_current_principal
+from providers.events import Count, Mode, TicketReason
 from providers.fixtures import ProviderError
 from providers.http import request_json
 from workflow.dependencies import WorkflowService, get_workflow_service
@@ -31,9 +32,19 @@ class AlertRecord(BaseModel):
     attempts: int = Field(strict=True, ge=0)
     last_error: str | None = Field(pattern=r'^BRIDGE_[A-Z_]{1,64}$')
     incident_id: UUID | None
+    event_id: UUID | None = None
+    ticket_reason: TicketReason | None = None
+    ticket_mode: Mode | None = None
+    active_count: Count | None = None
+    min_active_instances: int | None = Field(default=None, strict=True, ge=2, le=100)
 
     @model_validator(mode='after')
     def validate_links(self):
+        if ((self.event_id is None) != (self.ticket_mode is None)
+                or (self.event_id is None) != (self.active_count is None)
+                or (self.ticket_mode == 'threshold') != (self.min_active_instances is not None)
+                or bool(self.ticket_reason) != (bool(self.event_id) and self.dispatch != 'none')):
+            raise ValueError('Inconsistent event link')
         if (self.dispatch == 'completed') != (self.incident_id is not None):
             raise ValueError('Inconsistent dispatch receipt')
         if (self.status == 'resolved') != (self.ends_at is not None):
@@ -51,10 +62,14 @@ class Totals(BaseModel):
     firing: int = Field(strict=True, ge=0)
     resolved: int = Field(strict=True, ge=0)
     new_jobs: int = Field(strict=True, ge=0)
+    new_instances: int = Field(default=0, strict=True, ge=0)
+    new_members: int = Field(default=0, strict=True, ge=0)
+    new_events: int = Field(default=0, strict=True, ge=0)
 
     @model_validator(mode='after')
     def validate_jobs(self):
-        if self.new_jobs > self.firing:
+        if (self.new_jobs > self.firing or self.new_instances > self.firing + self.resolved
+                or self.new_events > self.new_members or self.new_members > min(self.firing, self.new_instances)):
             raise ValueError('Inconsistent dispatch count')
         return self
 
@@ -87,7 +102,7 @@ class HotspotSummary(BaseModel):
             raise ValueError('Invalid time window')
         if (len({r.rule for r in self.rules}) != len(self.rules)
                 or any(sum(getattr(r, key) for r in self.rules) != getattr(self.total, key)
-                       for key in ('firing', 'new_jobs', 'resolved'))):
+                       for key in ('firing', 'new_jobs', 'resolved', 'new_instances', 'new_members', 'new_events'))):
             raise ValueError('Invalid rule totals')
         if ((self.quality == 'complete') != (self.state != 'UNKNOWN')
                 or (self.quality == 'disabled') != (self.mode == 'off')
@@ -110,7 +125,7 @@ def _source(workflow, principal, service, environment):
     return endpoint, route
 
 
-@router.get('/alert-hotspots')
+@router.get('/alert-hotspots', response_model_exclude_unset=True)
 def alert_hotspots(request: Request, response: Response, service: str = Query(min_length=1, max_length=80),
                    environment: Literal['production', 'staging'] = Query(),
                    principal: Principal = Depends(get_current_principal),
@@ -135,7 +150,7 @@ def alert_hotspots(request: Request, response: Response, service: str = Query(mi
     return snapshot
 
 
-@router.get('/alerts')
+@router.get('/alerts', response_model_exclude_unset=True)
 def list_alerts(response: Response, service: str = Query(min_length=1, max_length=80),
                 environment: Literal['production', 'staging'] = Query(),
                 status: AlertStatus | None = None, dispatch: DispatchStatus | None = None,

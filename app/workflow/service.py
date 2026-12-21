@@ -194,7 +194,7 @@ class WorkflowService:
         validate_demo(document, principal)
         return self._store.create_incident(document, principal)
 
-    def put_alert_incident(self, iid, document, delivery_digest, principal, rule=None):
+    def put_alert_incident(self, iid, document, delivery_digest, principal, rule=None, event=None):
         from incidents.support import IncidentError
         binding = next((entry for entry in self.services.catalog(principal)
                         if (entry['service'], entry['environment']) == (document['service'], document['environment'])), None)
@@ -202,15 +202,23 @@ class WorkflowService:
             raise IncidentError('CONTROL_BRIDGE_SCOPE_FORBIDDEN', 403)
         self.start()
         opts = {}
-        previous = any(r['service'] == document['service'] and r['tenant_id'] == principal.tenant_id
-                       and r['environment'] == document['environment'] and r['owner'] == principal.user_id
-                       and document['service_version'] in r.get('previous_versions', [])
-                       for _, r in self.bridge_routes)
+        route = next((r for _, r in self.bridge_routes
+                      if (r['tenant_id'], r['owner'], r['service'], r['environment']) ==
+                      (principal.tenant_id, principal.user_id, document['service'], document['environment'])), None)
+        previous = bool(route and document['service_version'] in route.get('previous_versions', []))
+        if event:
+            if not route or rule not in route['rules']:
+                raise IncidentError('CONTROL_BRIDGE_SCOPE_FORBIDDEN', 403)
+            opts['event'] = {**event, 'source': route['source']}
         if self.queue and rule and not previous:
             opts['on_created'] = lambda conn, revision: self.queue.automatic(
-                conn, iid, principal, document, rule, inserted_revision=revision)
+                conn, iid, principal, document, rule, inserted_revision=revision, event=bool(event))
         return self._store.put_alert_incident(iid, document, delivery_digest, principal,
                                               version_matches=previous or binding['service_version'] == document['service_version'], **opts)
+
+    def event_statuses(self, ids, principal):
+        self.start()
+        return self._store.event_statuses(ids, principal)
 
     def list_incidents(self, principal, offset=0, limit=20):
         self.start()
@@ -232,18 +240,34 @@ class WorkflowService:
 
     def start_diagnosis(self, iid, execution, principal, *, queue_claim=None):
         from incidents.support import IncidentError
+
+        def replay():
+            old = self._store.find_diagnosis(iid, execution["request_key"], principal)
+            if old and old["config"]["execution"] != execution:
+                raise IncidentError("REQUEST_KEY_REUSED")
+            return (old["run_id"], True) if old else None
+
         with self._admission_lock:
             if self._closed:
                 raise CapacityExceeded("诊断服务正在关闭。")
             incident = self.get_incident(iid, principal)
-            old = self._store.find_diagnosis(iid, execution["request_key"], principal)
-            if old:
-                if old["config"]["execution"] != execution:
-                    raise IncidentError("REQUEST_KEY_REUSED")
-                return old["run_id"], True
+            if existing := replay():
+                return existing
             if incident["business_status"] in {"investigating", "resolved"}:
                 raise IncidentError("INCIDENT_LOCKED")
+        # Control-plane I/O must not hold the process-wide admission lock or
+        # a ticket transaction. The store rechecks the incident revision.
+        event_snapshot = None
+        if incident.get('event_id'):
+            from workflow.event_context import freeze_event
+            event_snapshot = freeze_event(self, principal, incident, queue_claim)
+        with self._admission_lock:
+            if self._closed:
+                raise CapacityExceeded("诊断服务正在关闭。")
             if not self._capacity.acquire(blocking=False):
+                # Another caller may have admitted the same key during the snapshot read.
+                if existing := replay():
+                    return existing
                 raise CapacityExceeded("执行池已满，请稍后重试。")
             run_id, created, active = str(uuid4()), False, False
             try:
@@ -257,6 +281,10 @@ class WorkflowService:
                         raise IncidentError('SERVICE_DISABLED_OR_CHANGED') from None
                 metadata = self._incident.metadata(execution, incident=incident, principal=principal,
                                                    registry=provider_registry, config=model_config)
+                if event_snapshot:
+                    from storage.recovery import digest
+                    metadata.update(event_snapshot=event_snapshot, event_ticket_revision=incident['revision'])
+                    metadata['run_spec']['event_snapshot_sha256'] = digest(event_snapshot)
                 if execution.get('followup'):
                     scope = self._incident.scope({'incident_snapshot': incident,
                         'tenant_id': principal.tenant_id, 'user_id': principal.user_id,
@@ -274,6 +302,7 @@ class WorkflowService:
                     "query": config["incident_snapshot"]["symptoms"], "thread_id": iid,
                     "tenant_id": principal.tenant_id, "user_id": principal.user_id,
                     "run_spec": config.get('run_spec', {}),
+                    **({'event_snapshot': config['event_snapshot']} if 'event_snapshot' in config else {}),
                     **({'followup_context': config['followup_context']} if 'followup_context' in config else {}),
                     # 凭据仅保存在进程内存中，持久化和公开的运行配置均不包含凭据。
                     "_model_config": model_config, "_provider_registry": provider_registry}
@@ -312,9 +341,20 @@ class WorkflowService:
         from incidents.support import IncidentError
         if principal.role != "operator":
             raise IncidentError("OPERATOR_REQUIRED", 403)
-        if self.get_incident(iid, principal).get('purpose') == 'status_check':
+        incident = self.get_incident(iid, principal)
+        if incident.get('purpose') == 'status_check':
             raise IncidentError('STATUS_CHECK_NOT_RESOLVABLE', 422)
         self.start()
+        if incident.get('event_id') and incident['business_status'] != 'resolved':
+            from providers.events import seal_for_resolution
+            if incident['business_status'] == 'investigating':
+                raise IncidentError('INCIDENT_LOCKED')
+            if incident['revision'] != payload['revision'] or incident['latest_run_id'] != payload['run_id']:
+                raise IncidentError('REVISION_OR_RUN_CONFLICT')
+            link = self._store.event_link(iid, principal)
+            if not link:
+                raise IncidentError('EVENT_LINK_MISMATCH')
+            seal_for_resolution(self, principal, link, payload['request_key'])
         return self._store.confirm_incident(iid, payload, principal)
 
     async def wait_result(self, run_id, principal=None):

@@ -15,7 +15,7 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-func run(ctx context.Context, routes []config, t tuning, hot hotspotConfig) error {
+func run(ctx context.Context, routes []config, t tuning, hot hotspotConfig, policies eventConfig) error {
 	cfg := routes[0]
 	startupCtx, cancelStartup := context.WithTimeout(ctx, 15*time.Second)
 	store, err := openStore(startupCtx, cfg.dsn)
@@ -28,6 +28,9 @@ func run(ctx context.Context, routes []config, t tuning, hot hotspotConfig) erro
 	}
 	defer store.Close()
 	if err := store.bindRoutes(ctx, routes); err != nil {
+		return err
+	}
+	if err := store.configureEvents(ctx, routes, policies); err != nil {
 		return err
 	}
 	workerCtx, stopWorker := context.WithCancel(ctx)
@@ -53,6 +56,9 @@ func run(ctx context.Context, routes []config, t tuning, hot hotspotConfig) erro
 		for _, route := range routes {
 			workers.Go(func() { dispatchLoop(workerCtx, store, route.scope, newBridgeClient(route), gate) })
 		}
+	}
+	if len(store.events) > 0 {
+		workers.Go(func() { store.sweepEvents(workerCtx) })
 	}
 	server := &http.Server{
 		Addr: cfg.address, Handler: routedAPI(routes, store),
@@ -106,13 +112,18 @@ func main() {
 		slog.Error("invalid hotspot configuration", "error", err)
 		os.Exit(1)
 	}
+	policies, err := loadEvents(cfg)
+	if err != nil {
+		slog.Error("invalid event configuration", "error", err)
+		os.Exit(1)
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--check-config" {
 		slog.Info("configuration validated", "routes", len(cfg))
 		return
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, cfg, t, hot); err != nil {
+	if err := run(ctx, cfg, t, hot, policies); err != nil {
 		slog.Error("control service stopped", "error", err)
 		os.Exit(1)
 	}
