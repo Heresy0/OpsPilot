@@ -35,7 +35,7 @@ npm.cmd --prefix front/agent_front run build:demo
 
 ## 目录导览
 
-跟着一条告警读代码，从 [Go 接收](control/server.go) 到[归组与派发决策](control/event_store.go)，再到 [Python 幂等建单](app/api/control_bridge.py) 和[工作台事件详情](front/agent_front/src/EventView.vue)。联合诊断从[事件上下文](app/workflow/event_context.py)和 [LangGraph 节点编排](app/workflow/v2/graph.py)读起。
+跟着一条告警读代码，从 [Go 接收](control/internal/httpapi/server.go) 到[归组策略](control/internal/event/policy.go)、[事务写入](control/internal/postgres/event_store.go)与[工单派发](control/internal/dispatch/bridge.go)，再到 [Python 幂等建单](app/api/control_bridge.py) 和[工作台事件详情](front/agent_front/src/EventView.vue)。联合诊断从[事件上下文](app/workflow/event_context.py)和 [LangGraph 节点编排](app/workflow/v2/graph.py)读起。
 
 | 用途 | 目录与入口 |
 | --- | --- |
@@ -116,7 +116,7 @@ flowchart LR
 | 环节 | 实现与边界 |
 | --- | --- |
 | 告警与变更 | [Go 控制服务](control/) 按来源凭据和标签匹配服务。相同告警实例重复投递时复用派发 ID，恢复先到时保留恢复记录。永久失败可人工重试并记录原因。 |
-| 热点治理 | [共享派发池](control/pool.go) 按路由轮转。[Redis 统计与限流](control/hotspot.go) 可选，按服务统计最近一分钟的触发、恢复与新增派发。工作台按登记规则跨页筛选。Redis 中断时保留 PostgreSQL 持久化和派发。 |
+| 热点治理 | [共享派发池](control/internal/dispatch/pool.go) 按路由轮转。[Redis 统计与限流](control/internal/hotspot/tracker.go) 可选，按服务统计最近一分钟的触发、恢复与新增派发。工作台按登记规则跨页筛选。Redis 中断时保留 PostgreSQL 持久化和派发。 |
 | 服务与队列 | [FastAPI](app/api/) 校验身份和工单归属。[PostgreSQL 队列](app/storage/queue.py) 保存请求键、工单修订、租约和预算，限制全局并发、单服务并发及积压量。 |
 | 诊断与审阅 | [LangGraph 诊断引擎](app/workflow/v2/) 编排调查、诊断、审阅和质疑四个角色。工具只读取已登记的观测源，结论绑定字段级引用。最多返工一轮，共用原预算。 |
 | 中断恢复 | [检查点与调用账本](examples/checkpoint-recovery.md) 记录运行进度和已消耗的预算。外部响应不明确时转人工核查，避免重复扣费。 |

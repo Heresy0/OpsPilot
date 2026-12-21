@@ -12,63 +12,67 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/redis/go-redis/v9"
+	"opspilot/control/internal/dispatch"
+	"opspilot/control/internal/event"
+	"opspilot/control/internal/hotspot"
+	"opspilot/control/internal/httpapi"
+	"opspilot/control/internal/postgres"
+	"opspilot/control/internal/routing"
 )
 
-func run(ctx context.Context, routes []config, t tuning, hot hotspotConfig, policies eventConfig) error {
+func run(ctx context.Context, routes []routing.Route, t dispatch.Tuning, hot hotspot.Config, policies event.Config) error {
 	cfg := routes[0]
 	startupCtx, cancelStartup := context.WithTimeout(ctx, 15*time.Second)
-	store, err := openStore(startupCtx, cfg.dsn)
+	store, err := postgres.Open(startupCtx, cfg.DSN)
 	cancelStartup()
 	if err != nil {
-		if errors.Is(err, ErrSchemaVersion) {
+		if errors.Is(err, postgres.ErrSchemaVersion) {
 			return err
 		}
 		return fmt.Errorf("control database initialization failed")
 	}
 	defer store.Close()
-	if err := store.bindRoutes(ctx, routes); err != nil {
+	if err := store.BindRoutes(ctx, routes); err != nil {
 		return err
 	}
-	if err := store.configureEvents(ctx, routes, policies); err != nil {
+	if err := store.ConfigureEvents(ctx, routes, policies); err != nil {
 		return err
 	}
 	workerCtx, stopWorker := context.WithCancel(ctx)
 	defer stopWorker()
 	var workers sync.WaitGroup
-	store.batchWrite = t.batch
-	var gate dispatchGate
-	if hot.mode != "off" {
-		backend := redisBackend{client: redis.NewClient(hot.options)}
-		defer backend.client.Close()
-		store.heat = newHotspots(hot, routes, backend, backend, store, time.Now())
-		store.afterCommit = store.heat.record
-		gate = store.heat
-		workers.Go(func() { store.heat.run(workerCtx) })
+	store.BatchWrite = t.Batch
+	var gate dispatch.Gate
+	heat := hotspot.Open(hot, routes, store)
+	if heat != nil {
+		defer heat.Close()
+		store.AfterCommit = heat.Record
+		gate = heat
+		workers.Go(func() { heat.Run(workerCtx) })
 	}
-	if t.workers > 0 {
-		pool := newPool(routes, t, store, gate)
-		store.wake = pool.notify
-		for range t.workers {
-			workers.Go(func() { pool.worker(workerCtx) })
+	if t.Workers > 0 {
+		pool := dispatch.NewPool(routes, t, store, gate)
+		store.Wake = pool.Notify
+		for range t.Workers {
+			workers.Go(func() { pool.Worker(workerCtx) })
 		}
 	} else {
 		for _, route := range routes {
-			workers.Go(func() { dispatchLoop(workerCtx, store, route.scope, newBridgeClient(route), gate) })
+			workers.Go(func() { dispatch.RunRoute(workerCtx, store, route, gate) })
 		}
 	}
-	if len(store.events) > 0 {
-		workers.Go(func() { store.sweepEvents(workerCtx) })
+	if store.HasEventRoutes() {
+		workers.Go(func() { store.SweepEvents(workerCtx) })
 	}
 	server := &http.Server{
-		Addr: cfg.address, Handler: routedAPI(routes, store),
+		Addr: cfg.Address, Handler: httpapi.New(routes, store, heat),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 15 * time.Second, IdleTimeout: time.Minute,
 		MaxHeaderBytes: 16 << 10,
 	}
 	serverError := make(chan error, 1)
 	go func() {
-		slog.Info("control API listening", "address", cfg.address)
+		slog.Info("control API listening", "address", cfg.Address)
 		serverError <- server.ListenAndServe()
 	}()
 
@@ -86,9 +90,9 @@ func run(ctx context.Context, routes []config, t tuning, hot hotspotConfig, poli
 		}
 	}
 	workers.Wait()
-	if store.heat != nil {
+	if heat != nil {
 		// Include requests which committed during graceful HTTP shutdown.
-		store.heat.flush(context.Background(), time.Now())
+		heat.Flush(context.Background(), time.Now())
 	}
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
@@ -97,22 +101,22 @@ func run(ctx context.Context, routes []config, t tuning, hot hotspotConfig, poli
 }
 
 func main() {
-	cfg, err := loadRoutes()
+	cfg, err := routing.Load()
 	if err != nil {
 		slog.Error("invalid control configuration", "error", err)
 		os.Exit(1)
 	}
-	t, err := parseTuning(os.Getenv)
+	t, err := dispatch.ParseTuning(os.Getenv)
 	if err != nil {
 		slog.Error("invalid control configuration", "error", err)
 		os.Exit(1)
 	}
-	hot, err := parseHotspots(os.Getenv, cfg)
+	hot, err := hotspot.ParseConfig(os.Getenv, cfg)
 	if err != nil {
 		slog.Error("invalid hotspot configuration", "error", err)
 		os.Exit(1)
 	}
-	policies, err := loadEvents(cfg)
+	policies, err := event.Load(cfg)
 	if err != nil {
 		slog.Error("invalid event configuration", "error", err)
 		os.Exit(1)

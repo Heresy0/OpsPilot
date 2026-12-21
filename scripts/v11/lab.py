@@ -330,7 +330,11 @@ class Lab:
                     if slow and not (self.out/'claim-plan.json').exists():
                         # EXPLAIN only, never execute or claim from the sampler.
                         base = self.exe.parent if (self.exe.parent/'control').is_dir() else ROOT
-                        sql_text = (base/'control/store.go').read_text(encoding='utf-8')
+                        # The V1.1 baseline still embeds the claim in the root package.
+                        source = base/'control/internal/postgres/dispatch.go'
+                        if not source.is_file():
+                            source = base/'control/store.go'
+                        sql_text = source.read_text(encoding='utf-8')
                         claim = sql_text.split('const claimJobSQL = `',1)[1].split('`',1)[0]
                         with conn.transaction():
                             conn.execute('SET LOCAL plan_cache_mode=force_generic_plan')

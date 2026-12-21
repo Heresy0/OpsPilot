@@ -20,10 +20,10 @@
 
 | 任务 | 主要入口 | 对应测试 |
 | --- | --- | --- |
-| 接收告警、批写、发布记录与派发 | `control/server.go`、`control/store.go`、`control/dispatch.go`、`control/pool.go`、`app/api/control_bridge.py` | `control/*_test.go`、`tests/api/test_control_bridge.py` |
-| 事件归组、建单与查询 | `control/event*.go`、`app/api/events.py`、`app/providers/events.py`、`app/storage/incidents.py` | `control/*event*_test.go`、`control/v12_test.go`、`tests/api/test_events.py`、`tests/storage/test_event_migrations.py` |
+| 接收告警、批写、发布记录与派发 | [Go 代码导览](control/README.md)，`control/internal/` 下的 `routing/`、`httpapi/`、`intake/`、`postgres/`、`dispatch/`，`app/api/control_bridge.py` | 各包的 `*_test.go`、`tests/api/test_control_bridge.py` |
+| 事件归组、建单与查询 | `control/internal/event/`、`control/internal/postgres/event*.go`、`control/internal/httpapi/events.go`、`app/api/events.py`、`app/providers/events.py`、`app/storage/incidents.py` | `control/internal/postgres/*_test.go`、`control/internal/event/policy_test.go`、`tests/api/test_events.py`、`tests/storage/test_event_migrations.py` |
 | 联合诊断与事件演练 | `app/workflow/event_context.py`、`app/workflow/queueing.py`、`scripts/rehearse_v12.py`、`scripts/v12/` | `tests/workflow/test_event_context.py`、`tests/storage/test_operations.py`、`tests/tools/test_v12_replay.py` |
-| 热点、配额、指标与告警查询 | `control/hotspot*.go`、`control/metrics.go`、`app/api/alerts.py`、`app/observability/telemetry.py`、`monitoring/opspilot-v11.json` | `control/hotspot_test.go`、`control/redis_test.go`、`tests/api/test_alerts.py` |
+| 热点、配额、指标与告警查询 | `control/internal/hotspot/`、`control/internal/metrics/`、`app/api/alerts.py`、`app/observability/telemetry.py`、`monitoring/opspilot-v11.json` | `control/internal/hotspot/*_test.go`、`control/internal/httpapi/server_test.go`、`tests/api/test_alerts.py` |
 | 服务登记、自动授权和队列 | `app/providers/operations.py`、`app/api/operations.py`、`app/workflow/queueing.py`、`app/storage/queue.py` | `tests/api/test_operations.py`、`tests/storage/test_operations.py` |
 | 诊断、证据、调用预算与恢复 | `app/workflow/v2/`、`app/providers/`、`app/tools/`、`app/evidence/`、`app/runtime/`、`app/storage/` | `tests/workflow/`、`tests/tools/`、`tests/storage/` |
 | 修复、审批与执行 | `app/repairs/`、`app/api/repairs.py`、`app/api/rule_path.py` | `tests/workflow/test_symptom_verification.py`、`tests/workflow/test_worker_rule_path.py`、`tests/workflow/test_v2_manual_repair.py`、`tests/storage/test_v2_manual_repair.py` |
@@ -37,7 +37,7 @@
 2. 从服务端身份和登记配置取得租户、用户、数据源和可执行目标。前端和模型只提交允许的参数。新增入口要覆盖越权、重复提交和上游失败。热点查询与历史筛选使用相同的服务、环境和规则范围。
 3. 保留模型与工具预算、检查点、证据引用和信息缺口。外部响应未知时保留调用账本，先核查再决定是否重试。采集失败、业务故障、根因确认和人工结案分别判断。
 4. 诊断只读。平台修复默认关闭，只有服务端 `OPSPILOT_REPAIRS_ENABLED=1` 才允许人工修复流程或预发 Worker 规则。关闭时保留建议、核查、结案和历史查询。启用后仍需登记、授权、执行前复核及恢复验证，人工审批和执行分开。证据缺失、过期或无法解析时阻断动作。涉及付费模型、向量化、部署或真实服务写入时按已获授权的对象、次数和预算执行。普通开发使用免费路径。
-5. 数据库结构有变更时检查两条迁移链。工单库见 `app/storage/migrations/` 与 `app/storage/runs.py`，控制库见 `control/schema.sql`、`control/v2.sql`、`control/v3.sql` 和 `control/store.go`。保留旧迁移，验证新库初始化与旧库升级。
+5. 数据库结构有变更时检查两条迁移链。工单库见 `app/storage/migrations/` 与 `app/storage/runs.py`，控制库见 `control/internal/postgres/` 下的 `schema.sql`、`v2.sql`、`v3.sql` 和 `store.go`。保留旧迁移，验证新库初始化与旧库升级。
 6. `app/runtime/version.py` 按应用源码字节生成版本指纹。运行检查点恢复测试时避免同时改写 `app/`。`archive/`、冻结案例和评估结果有哈希或换行约束，尊重 `.gitattributes`，避免全仓格式化或批量换行转换。
 7. PostgreSQL 保存告警、事件、派发和工单。事务提交后才更新热点计数。`OPSPILOT_HOTSPOT_MODE` 独立控制 Redis，`off` 不访问 Redis，`observe` 只记录预计限流，`enforce` 才能延后派发。保留 Redis 降级路径、路由公平性、重试和租约恢复。Windows 观察站点只支持 `off` 和 `observe`。
 8. 区分 HTTP 请求、匹配的告警条目、新增派发、实际建单和诊断准入。`OPSPILOT_SERVICE_MAX_AUTO_PENDING` 按租户、服务和环境统计 `waiting` 与 `leased` 自动任务，保留全局上限和人工入口。调整并发后同时验证重复投递、跨服务派发和两库对账。

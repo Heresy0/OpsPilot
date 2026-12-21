@@ -8,8 +8,8 @@
 
 | 业务问题 | 建议阅读顺序 |
 | --- | --- |
-| 谁把告警交给平台？ | [本机同步](../scripts/sopilot_relay.py) → [Go 路由](../control/routes.go) → [Webhook](../control/server.go)。通用部署也能直接接收 Alertmanager 通知 |
-| 重投为什么不重复建单？ | [控制库](../control/store.go) → [派发器](../control/dispatch.go) → [建单接口](../app/api/control_bridge.py) → [工单持久化](../app/storage/incidents.py)。派发 ID 对应同一个工单 ID |
+| 谁把告警交给平台？ | [本机同步](../scripts/sopilot_relay.py) → [Go 路由](../control/internal/httpapi/routes.go) → [Webhook](../control/internal/httpapi/server.go)。通用部署也能直接接收 Alertmanager 通知 |
+| 重投为什么不重复建单？ | [控制库](../control/internal/postgres/alerts.go) → [派发器](../control/internal/dispatch/dispatch.go) → [建单接口](../app/api/control_bridge.py) → [工单持久化](../app/storage/incidents.py)。派发 ID 对应同一个工单 ID |
 | 工单已创建，为什么没有开始诊断？ | [工作流服务](../app/workflow/service.py) → [授权与调度](../app/workflow/queueing.py) → [队列](../app/storage/queue.py)。核对自动授权、排队状态和跳过原因 |
 | 如何核查报告？ | [诊断图](../app/workflow/v2/graph.py) → [证据引用](../app/evidence/) → [报告页面](../front/agent_front/src/ReportView.vue)。区分采集失败、业务故障和根因判断 |
 | 谁能执行修复？ | [服务端开关](../app/repairs/__init__.py)默认关闭。启用后仍需通过[修复接口](../app/api/repairs.py)、[审批和执行](../app/repairs/service.py)及[验证](../app/repairs/verification.py)。业务恢复由值班员核实后结案 |
