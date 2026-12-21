@@ -69,30 +69,29 @@ func dispatchClaimed(ctx context.Context, store Store, job *Job, bridge Client) 
 	}
 	updateCtx, cancelUpdate := context.WithTimeout(ctx, 5*time.Second)
 	defer cancelUpdate()
+	var err error
 	if reason == "" {
-		err := store.Complete(updateCtx, job.ID, job.LeaseToken)
-		if err == nil {
-			metrics.Delivered.Add(1)
-		} else {
-			metrics.StorageErrors.Add(1)
-		}
-		return err
+		err = store.Complete(updateCtx, job.ID, job.LeaseToken)
+	} else {
+		err = store.Fail(updateCtx, job.ID, job.LeaseToken, reason, retryTime(job.Attempt, permanent))
 	}
-	var retryAt *time.Time
-	if !permanent {
-		next := time.Now().Add(time.Second * time.Duration(1<<clampAttempt(job.Attempt)))
-		retryAt = &next
-	}
-	if err := store.Fail(updateCtx, job.ID, job.LeaseToken, reason, retryAt); err != nil {
+	if err != nil {
 		metrics.StorageErrors.Add(1)
-		return err
+	} else if reason == "" {
+		metrics.Delivered.Add(1)
+	} else {
+		slog.Warn("incident dispatch deferred or rejected", "job_id", job.ID, "reason", reason, "permanent", permanent)
 	}
-	slog.Warn("incident dispatch deferred or rejected", "job_id", job.ID, "reason", reason, "permanent", permanent)
-	return nil
+	return err
 }
 
-func clampAttempt(attempt int) int {
-	return min(max(attempt, 0), 6)
+// 永久失败只能人工重试。临时失败按尝试次数退避，最多等待 64 秒。
+func retryTime(attempt int, permanent bool) *time.Time {
+	if permanent {
+		return nil
+	}
+	delay := time.Second << min(max(attempt, 0), 6)
+	return new(time.Now().Add(delay))
 }
 
 // Log only a stable error class, never the DSN or raw database text.
@@ -109,31 +108,5 @@ func ErrorCode(err error) string {
 		return "TIMEOUT"
 	default:
 		return "STORAGE_UNAVAILABLE"
-	}
-}
-
-func RunRoute(ctx context.Context, store Store, route routing.Route, gate Gate) {
-	scope, bridge := route.Scope, NewClient(route)
-	for ctx.Err() == nil {
-		job, delay, err := claimNext(ctx, store, scope, gate)
-		if job != nil {
-			err = dispatchClaimed(ctx, store, job, bridge)
-		}
-		if err != nil && !errors.Is(err, context.Canceled) {
-			slog.Warn("incident dispatch storage operation failed", "code", ErrorCode(err))
-		}
-		if job != nil && err == nil {
-			continue
-		}
-		if delay <= 0 || err != nil {
-			delay = time.Second
-		}
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
 	}
 }

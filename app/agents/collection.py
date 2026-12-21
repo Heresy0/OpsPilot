@@ -69,6 +69,19 @@ def collection_view(executor):
             for row in executor.check_results.values()]
 
 
+def investigation_context(executor, questions):
+    """取证和起草报告时，向模型提供相同范围的事件与追问上下文。"""
+    payload = {}
+    if getattr(executor.provider, 'event_snapshot', None):
+        from evidence.events import model_context
+        payload['event_context'] = model_context(executor.provider.event_snapshot)
+    if getattr(executor.provider, 'followup_context', None):
+        payload['user_followup'] = executor.provider.followup_context
+    if questions is not None:
+        payload['investigation_questions'] = questions.context(executor)
+    return payload
+
+
 def _can_collect(context, repairs, reserve_models=None):
     if reserve_models is None:
         return can_explore(context, correction_available=repairs['repairs'] == 0)
@@ -92,13 +105,7 @@ def collect(model, executor, context, failures, repairs, *, review_feedback=None
                    'capabilities': executor.capabilities(generic=True), 'tools': tools,
                    'observations': state, 'collection': collection_view(executor),
                    'feedback': feedback, 'review_feedback': review_feedback, 'budget': remaining(context).__dict__}
-        if getattr(executor.provider, 'event_snapshot', None):
-            from evidence.events import model_context
-            payload['event_context'] = model_context(executor.provider.event_snapshot)
-        if getattr(executor.provider, 'followup_context', None):
-            payload['user_followup'] = executor.provider.followup_context
-        if questions is not None:
-            payload['investigation_questions'] = questions.context(executor)
+        payload.update(investigation_context(executor, questions))
         try:
             response = inference.call_model(model_for(model, 'investigation'), context, 'investigate', STEP_PROMPT, payload, Step.model_json_schema())
             decisions += 1

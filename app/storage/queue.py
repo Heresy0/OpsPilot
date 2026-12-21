@@ -1,7 +1,9 @@
 """PostgreSQL queue. A lease permits admission, never a second model invocation."""
 from threading import Lock
 from time import perf_counter
+
 from psycopg.types.json import Jsonb
+
 from incidents.support import IncidentError
 from storage.incidents import public_incident
 
@@ -56,11 +58,11 @@ def admit(conn, iid, row, claim, limit):
     if row['revision'] != job['revision']:
         raise IncidentError('REVISION_CHANGED')
     if job['policy']:
-        if paused(conn,scope):
+        if paused(conn, scope):
             raise IncidentError('AUTOMATION_PAUSED')
         if not conn.execute("""SELECT 1 WHERE clock_timestamp() < %s::timestamptz
                 AND (clock_timestamp() AT TIME ZONE 'UTC')::date=%s""",
-                (job['policy']['expires_at'],job['budget_day'])).fetchone():
+                (job['policy']['expires_at'], job['budget_day'])).fetchone():
             raise IncidentError('AUTHORIZATION_EXPIRED')
     # FK to research_runs is assigned immediately after inserting the run.
     if not conn.execute("""UPDATE diagnosis_queue SET state='running',lease=NULL,expires_at=NULL,updated_at=now()
@@ -74,8 +76,9 @@ def enqueue(conn, store, iid, actor, execution, max_pending, policy=None, rule=N
     incident = public_incident(row)
     lock(conn)
     key = execution['request_key']
+    # 重放已受理的请求优先于工单状态和容量检查。
     existing = conn.execute(f'SELECT {FIELDS} FROM diagnosis_queue WHERE incident_id=%s AND request_key=%s',
-                            (iid,key)).fetchone()
+                            (iid, key)).fetchone()
     if existing:
         if execution != existing['execution']:
             raise IncidentError('REQUEST_KEY_REUSED')
@@ -83,63 +86,71 @@ def enqueue(conn, store, iid, actor, execution, max_pending, policy=None, rule=N
     if row['business_status'] in ('investigating','resolved'):
         raise IncidentError('INCIDENT_LOCKED')
     if conn.execute("""SELECT 1 FROM research_runs WHERE thread_id=%s AND config->>'request_key'=%s""",
-                    (iid,key)).fetchone():
+                    (iid, key)).fetchone():
         raise IncidentError('REQUEST_KEY_REUSED')
     if conn.execute("""SELECT 1 FROM diagnosis_queue WHERE incident_id=%s AND state IN
-            ('waiting','leased','running')""",(iid,)).fetchone():
+            ('waiting','leased','running')""", (iid,)).fetchone():
         raise IncidentError('DIAGNOSIS_ALREADY_QUEUED')
-    size = conn.execute("SELECT count(*) AS n FROM diagnosis_queue WHERE state IN ('waiting','leased')").fetchone()['n']
-    if size >= max_pending:
-        if not rule:
-            raise IncidentError('QUEUE_FULL',429)
-        skip = skip or 'QUEUE_FULL'
     scope = actor.tenant_id, incident['service'], incident['environment']
-    reserved = 0
-    if rule and not skip and max_auto_pending:
-        # The advisory lock covers both this count and the insert. Leased work
-        # has not started yet. Manual requests still obey the global limit.
-        pending = conn.execute("""SELECT count(*) AS n FROM diagnosis_queue
-            WHERE tenant_id=%s AND service=%s AND environment=%s AND rule IS NOT NULL
-              AND state IN ('waiting','leased')""", scope).fetchone()['n']
-        if pending >= max_auto_pending:
-            skip = 'SERVICE_AUTO_QUEUE_FULL'
+    limit_reason = _queue_limit(conn, scope, rule, max_pending, max_auto_pending)
+    skip = skip or limit_reason
     if policy and not skip:
-        stats = conn.execute("""SELECT COALESCE(sum(reserved) FILTER (WHERE budget_day=(now() AT TIME ZONE 'UTC')::date),0) AS used,
-            max(created_at) > clock_timestamp() - %s * interval '1 second' AS recent
-            FROM diagnosis_queue WHERE tenant_id=%s AND service=%s AND environment=%s AND rule=%s AND reserved>0""",
-            (policy['cooldown_seconds'], *scope, rule)).fetchone()
-        if paused(conn, scope):
-            skip = 'AUTOMATION_PAUSED'
-        # A clock correction can put a previous reservation in the future.
-        # A zero cooldown disables this check, but never the daily budget.
-        elif policy['cooldown_seconds'] and stats['recent']:
-            skip = 'COOLDOWN'
-        elif stats['used'] + execution['model_budget'] > policy['daily_calls']:
-            skip = 'DAILY_BUDGET'
-        else:
-            reserved = execution['model_budget']
-    return _insert(conn, iid, actor, incident, row['revision'], execution, policy, rule, skip, reserved)
+        skip = _budget_limit(conn, scope, rule, policy, execution['model_budget'])
+    return _insert(conn, iid, actor, incident, row['revision'], execution, policy, rule, skip)
+
+
+def _queue_limit(conn, scope, rule, max_pending, max_auto_pending):
+    """在入队锁内统计。已领取但尚未执行的任务仍占用等待名额。"""
+    counts = conn.execute("""
+        SELECT count(*) AS total,
+               count(*) FILTER (WHERE tenant_id=%s AND service=%s AND environment=%s
+                                AND rule IS NOT NULL) AS service_auto
+        FROM diagnosis_queue WHERE state IN ('waiting', 'leased')
+    """, scope).fetchone()
+    if counts['total'] >= max_pending:
+        if not rule:
+            raise IncidentError('QUEUE_FULL', 429)
+        return 'QUEUE_FULL'
+    if rule and max_auto_pending and counts['service_auto'] >= max_auto_pending:
+        return 'SERVICE_AUTO_QUEUE_FULL'
+    return None
+
+
+def _budget_limit(conn, scope, rule, policy, model_budget):
+    cooldown = policy['cooldown_seconds']
+    stats = conn.execute("""
+        SELECT coalesce(sum(reserved) FILTER (WHERE budget_day=(now() AT TIME ZONE 'UTC')::date), 0) AS used,
+               max(created_at) > clock_timestamp() - %s * interval '1 second' AS recent
+        FROM diagnosis_queue
+        WHERE tenant_id=%s AND service=%s AND environment=%s AND rule=%s AND reserved>0
+    """, (cooldown, *scope, rule)).fetchone()
+    if paused(conn, scope):
+        return 'AUTOMATION_PAUSED'
+    # 即使系统时钟回拨，冷却为 0 时也只检查每日预算。
+    if cooldown and stats['recent']:
+        return 'COOLDOWN'
+    if stats['used'] + model_budget > policy['daily_calls']:
+        return 'DAILY_BUDGET'
+    return None
 
 
 def record_initial_skip(conn, iid, actor, document, revision, execution, policy, rule, reason):
-    # Only invoked from INSERT ... RETURNING, before the incident is visible.
-    # A terminal skip neither occupies a slot nor reserves any budget.
+    """只在新建工单的同一事务中调用。跳过的任务不占队列名额，也不预留预算。"""
     if not rule or reason not in ('NOT_AUTHORIZED', 'AUTHORIZATION_EXPIRED'):
         raise ValueError('initial skip requires a rejected automatic request')
-    # No caller consumes the terminal row. Keep it in the same transaction
-    # without sending its JSON, timestamps and queue metadata back to Python.
-    _insert(conn, iid, actor, document, revision, execution, policy, rule, reason, 0, return_job=False)
+    _insert(conn, iid, actor, document, revision, execution, policy, rule, reason, return_job=False)
 
 
-def _insert(conn, iid, actor, incident, revision, execution, policy, rule, skip, reserved, *, return_job=True):
+def _insert(conn, iid, actor, incident, revision, execution, policy, rule, skip, *, return_job=True):
     scope = actor.tenant_id, incident['service'], incident['environment']
-    priority = {'critical':4,'high':3,'medium':2,'low':1}.get(incident['reported_severity'],0)
+    priority = {'critical': 4, 'high': 3, 'medium': 2, 'low': 1}.get(incident['reported_severity'], 0)
+    reserved = execution['model_budget'] if policy and not skip else 0
     returning = f' RETURNING {FIELDS}' if return_job else ''
     cursor = conn.execute(f"""INSERT INTO diagnosis_queue(incident_id,tenant_id,service,environment,user_id,revision,
         request_key,execution,priority,rule,policy,state,reason,reserved,budget_day)
         VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,(now() AT TIME ZONE 'UTC')::date){returning}""",
-        (iid,*scope,actor.user_id,revision,execution['request_key'],Jsonb(execution),priority,rule,Jsonb(policy) if policy else None,
-         'skipped' if skip else 'waiting',skip,reserved))
+        (iid, *scope, actor.user_id, revision, execution['request_key'], Jsonb(execution), priority,
+         rule, Jsonb(policy) if policy else None, 'skipped' if skip else 'waiting', skip, reserved))
     if return_job:
         return cursor.fetchone()
 
@@ -173,7 +184,7 @@ def claim(conn, limit, total):
         ORDER BY created_at - priority * interval '2 minutes',id LIMIT 1 FOR UPDATE SKIP LOCKED)
         UPDATE diagnosis_queue q SET state='leased',lease=gen_random_uuid(),attempts=attempts+1,
         expires_at=clock_timestamp()+interval '30 seconds',updated_at=now()
-        FROM candidate c WHERE q.id=c.id RETURNING q.*""", (total,limit)).fetchone()
+        FROM candidate c WHERE q.id=c.id RETURNING q.*""", (total, limit)).fetchone()
 
 
 def cancel(conn, job_id, actor):
@@ -183,9 +194,9 @@ def cancel(conn, job_id, actor):
         state=CASE WHEN state='running' THEN state ELSE 'cancelled' END,
         reserved=CASE WHEN state='running' THEN reserved ELSE 0 END,updated_at=now()
         WHERE id=%s AND tenant_id=%s AND user_id=%s AND state IN ('waiting','leased','running')
-        RETURNING {FIELDS}""",(job_id,actor.tenant_id,actor.user_id)).fetchone()
+        RETURNING {FIELDS}""",(job_id, actor.tenant_id, actor.user_id)).fetchone()
     if not row:
-        raise IncidentError('JOB_NOT_ACTIVE',409)
+        raise IncidentError('JOB_NOT_ACTIVE', 409)
     return row
 
 
@@ -195,12 +206,12 @@ def cancel_requested(conn, run_id):
     ).fetchone())
 
 
-def release_claim(conn, job, *, state, reason, retry):
+def release_claim(conn, job, *, state, reason):
     """只释放本次领取的租约，重试时保留已预留的预算。"""
     conn.execute("""UPDATE diagnosis_queue SET state=%s,reason=%s,lease=NULL,expires_at=NULL,
         reserved=CASE WHEN %s THEN reserved ELSE 0 END,updated_at=now()
         WHERE id=%s AND lease=%s AND state='leased'""",
-        (state, reason, retry, job['id'], job['lease']))
+        (state, reason, state == 'waiting', job['id'], job['lease']))
 
 
 def list_jobs(conn, actor):

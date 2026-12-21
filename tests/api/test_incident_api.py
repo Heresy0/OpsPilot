@@ -17,6 +17,7 @@ from app_main import create_app
 from workflow.dependencies import get_workflow_service
 from providers.bound import catalog, BoundIncidentProvider
 from incidents.support import IncidentError
+from observability.telemetry import METRICS
 from storage.runs import MemoryRunStore
 from workflow.admission import CapacityExceeded
 from workflow.service import WorkflowService
@@ -210,8 +211,11 @@ class IncidentAPITests(unittest.TestCase):
 
     def test_submission_failure_releases_capacity_and_terminalizes(self):
         incident = self.create()
+        active = METRICS.active
         with patch.object(self.service._executor, 'submit', side_effect=RuntimeError('submit failed')):
             self.assertEqual(self.req('POST', f'incidents/{incident["id"]}/diagnoses', json={'request_key': 'fail'}).status_code, 503)
+        self.assertEqual(METRICS.active, active)
+        self.assertFalse(self.service._scheduled)
         failed = next(iter(self.store.runs.values()))
         self.assertEqual(failed['status'], 'failed')
         self.assertEqual(sum(e['type'] == 'final' for e in self.store.events(failed['run_id'])), 1)

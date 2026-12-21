@@ -65,13 +65,37 @@ type Pool struct {
 	mu          sync.Mutex
 	routes      []dispatchRoute
 	next, limit int
+	idlePoll    time.Duration
 	wake        chan struct{}
 	gate        Gate
 	store       Store
 }
 
+// Start 启动派发并返回提交后的唤醒函数。未配置共享池时，每条路由
+// 独占一个 worker，仍按秒轮询，不订阅本机提交。
+func Start(ctx context.Context, workers *sync.WaitGroup, routes []routing.Route, t Tuning, store Store, gate Gate) func(routing.Scope, uint64) {
+	if t.Workers == 0 {
+		for _, route := range routes {
+			p := &Pool{
+				store: store, gate: gate, limit: 1, idlePoll: time.Second,
+				routes: []dispatchRoute{{scope: route.Scope, client: NewClient(route)}},
+			}
+			workers.Go(func() { p.Worker(ctx) })
+		}
+		return nil
+	}
+	p := NewPool(routes, t, store, gate)
+	for range t.Workers {
+		workers.Go(func() { p.Worker(ctx) })
+	}
+	return p.Notify
+}
+
 func NewPool(routes []routing.Route, t Tuning, store Store, gate Gate) *Pool {
-	p := &Pool{store: store, limit: t.PerRoute, gate: gate, wake: make(chan struct{}, t.Workers)}
+	p := &Pool{
+		store: store, gate: gate, limit: t.PerRoute,
+		idlePoll: 250 * time.Millisecond, wake: make(chan struct{}, t.Workers),
+	}
 	if p.limit == 0 {
 		p.limit = t.Workers
 		if len(routes) > 1 {
@@ -175,7 +199,7 @@ func (p *Pool) release(r *dispatchRoute, gen uint64, worked bool, delay time.Dur
 	case gen == r.generation:
 		// Poll as well as waking on local commits to discover remote work,
 		// expired leases, manual retries and scheduled backoff.
-		r.idleUntil = now.Add(250 * time.Millisecond)
+		r.idleUntil = now.Add(p.idlePoll)
 	}
 	p.signal()
 }

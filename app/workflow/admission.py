@@ -3,7 +3,6 @@ from copy import deepcopy
 from uuid import uuid4
 
 from incidents.support import IncidentError
-from observability.telemetry import METRICS
 from providers.errors import ProviderError
 from runtime.context import RunContext
 from storage.recovery import digest
@@ -69,7 +68,7 @@ def admit(service, iid, execution, principal, *, queue_claim=None):
             if existing := replay():
                 return existing
             raise CapacityExceeded("执行池已满，请稍后重试。")
-        run_id, created, active = str(uuid4()), False, False
+        run_id, created = str(uuid4()), False
         try:
             metadata, model_config, provider_registry = _prepare(
                 service, incident, execution, principal, event_snapshot, queue_claim)
@@ -85,18 +84,12 @@ def admit(service, iid, execution, principal, *, queue_claim=None):
                 **({'followup_context': config['followup_context']} if 'followup_context' in config else {}),
                 # 凭据仅保存在进程内存中，持久化和公开的运行配置均不包含凭据。
                 "_model_config": model_config, "_provider_registry": provider_registry}
-            with METRICS.lock:
-                METRICS.active += 1
-                active = True
             with service._scheduled_lock:
                 service._scheduled.add(run_id)
-            service._executor.submit(service._execute, run_id, request)
+            service._submit(run_id, request)
         except Exception:
             with service._scheduled_lock:
                 service._scheduled.discard(run_id)
-            if active:
-                with METRICS.lock:
-                    METRICS.active -= 1
             try:
                 if created:
                     adapter = service._incident

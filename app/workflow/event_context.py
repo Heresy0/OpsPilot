@@ -92,8 +92,7 @@ def freeze_event(workflow, principal, incident, claim):
             or not {r.rule for r in snapshot.rule_counts}.issubset(route['rules'])):
         raise IncidentError('EVENT_SCOPE_DENIED', 403)
     if claim and claim.get('rule'):
-        policy = workflow.queue.policies.get((principal.tenant_id, principal.user_id,
-                                               incident['service'], incident['environment'], claim['rule']))
+        policy = workflow.queue.policy_for(principal, incident, claim['rule'])
         verify_automatic(snapshot, claim, policy)
     # Membership and observations are copied once. Do not expose routing identity
     # or opaque alert fingerprints to the diagnostic model.

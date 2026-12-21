@@ -106,19 +106,34 @@ class WorkflowService:
         if self._store:
             self._store.close()
 
+    def _submit(self, run_id, request):
+        """新任务和恢复任务共用执行计数。提交成功后由 _execute 负责扣减。"""
+        with METRICS.lock:
+            METRICS.active += 1
+        try:
+            self._executor.submit(self._execute, run_id, request)
+        except Exception:
+            with METRICS.lock:
+                METRICS.active -= 1
+            raise
+
     def _execute(self, run_id, request):
         adapter = self._incident
-        context = RunContext(run_id, limits=adapter.limits(request))
+        recoverable = False
+        context = None
         try:
-            from workflow.recovery import enabled, execute
-            if enabled(request):
-                result = execute(self, run_id, request)
+            from workflow import recovery
+            recoverable = recovery.enabled(request)
+            if recoverable:
+                result = recovery.execute(self, run_id, request)
                 if result is not None:
                     METRICS.finish_run(result['status'], result.get('run_summary', {}))
                 return
             events = self._store.events(run_id)
+
             def emit(event):
                 events.append(self._store.append(run_id, event))
+
             context = RunContext(run_id, limits=adapter.limits(request), emit=emit, scope=adapter.scope(request))
             if self.queue:
                 context.cancelled = lambda: self.queue.cancelled(run_id)
@@ -132,12 +147,13 @@ class WorkflowService:
                 self._store.finish(run_id, result)
                 METRICS.finish_run(result["status"], result.get("run_summary", {}))
         except Exception as exc:
-            from workflow.recovery import enabled
-            if enabled(request):
+            if recoverable:
                 logger.error('recoverable_run_paused | run_id=%s exception_type=%s', run_id, type(exc).__name__)
                 return
             logger.error("run_finish_storage_failed | run_id=%s exception_type=%s", run_id, type(exc).__name__)
             try:
+                if context is None:
+                    context = RunContext(run_id, limits=adapter.limits(request))
                 self._store.finish(run_id, adapter.failure(request, context, "INTERNAL_ERROR"))
             except Exception:
                 logger.error("run_recovery_storage_failed | run_id=%s", run_id)
@@ -155,25 +171,18 @@ class WorkflowService:
                 return
             try:
                 for row in self._store.recoverable():
+                    run_id = row['run_id']
                     with self._scheduled_lock:
-                        if row['run_id'] in self._scheduled or self._closed:
+                        if run_id in self._scheduled or self._closed:
                             continue
                         if not self._capacity.acquire(blocking=False):
                             break
-                        self._scheduled.add(row['run_id'])
-                    active = False
+                        self._scheduled.add(run_id)
                     try:
-                        request = execution_request(row, self)
-                        with METRICS.lock:
-                            METRICS.active += 1
-                            active = True
-                        self._executor.submit(self._execute, row['run_id'], request)
+                        self._submit(run_id, execution_request(row, self))
                     except Exception:
-                        if active:
-                            with METRICS.lock:
-                                METRICS.active -= 1
                         with self._scheduled_lock:
-                            self._scheduled.discard(row['run_id'])
+                            self._scheduled.discard(run_id)
                         self._capacity.release()
                         raise
             except Exception as exc:

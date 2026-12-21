@@ -50,17 +50,7 @@ func run(ctx context.Context, routes []routing.Route, t dispatch.Tuning, hot hot
 		gate = heat
 		workers.Go(func() { heat.Run(workerCtx) })
 	}
-	if t.Workers > 0 {
-		pool := dispatch.NewPool(routes, t, store, gate)
-		store.Wake = pool.Notify
-		for range t.Workers {
-			workers.Go(func() { pool.Worker(workerCtx) })
-		}
-	} else {
-		for _, route := range routes {
-			workers.Go(func() { dispatch.RunRoute(workerCtx, store, route, gate) })
-		}
-	}
+	store.Wake = dispatch.Start(workerCtx, &workers, routes, t, store, gate)
 	if store.HasEventRoutes() {
 		workers.Go(func() { store.SweepEvents(workerCtx) })
 	}

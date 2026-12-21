@@ -72,6 +72,23 @@ class OperationsTests(unittest.TestCase):
         self.assertEqual(self.q.cancel(rows[0]['id'],self.p)['state'],'cancelled')
         self.assertIsNone(self.claim())
 
+    def test_full_queue_preserves_rejection_reason_and_manual_error(self):
+        self.q.maximum = self.q.max_auto_pending = 1
+
+        def automatic(rule):
+            iid = self.create(reported_severity='high')
+            with self.store.pool.connection() as conn:
+                self.q.automatic(conn, iid, self.p, dict(self.doc, reported_severity='high'), rule)
+            return next(job for job in self.q.list(self.p) if job['incident_id'] == iid)
+
+        self.assertEqual(automatic('Down')['state'], 'waiting')
+        for rule, reason in [('Down', 'QUEUE_FULL'), ('Other', 'NOT_AUTHORIZED')]:
+            job = automatic(rule)
+            self.assertEqual((job['state'], job['reason'], job['reserved']), ('skipped', reason, 0))
+        with self.assertRaisesRegex(IncidentError, 'QUEUE_FULL') as error:
+            self.q.submit(self.create(), self.p, self.req)
+        self.assertEqual(error.exception.status, 429)
+
     def test_claim_race_service_cap_and_recovery(self):
         for name,priority in [('same','low'),('same','critical'),('other','high')]:
             self.q.submit(self.create(service=name,reported_severity=priority),self.p,self.req)

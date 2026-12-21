@@ -2,12 +2,68 @@ package dispatch
 
 import (
 	"context"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"opspilot/control/internal/routing"
 	"opspilot/control/internal/testkit"
 )
+
+type idleStore struct {
+	Store
+	polls atomic.Int32
+}
+
+func (s *idleStore) Claim(context.Context, routing.Scope, time.Duration) (*Job, error) {
+	s.polls.Add(1)
+	return nil, nil
+}
+
+func TestIdlePollingAndLocalWake(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		workers  int
+		interval time.Duration
+	}{
+		{"dedicated", 0, time.Second},
+		{"shared", 1, 250 * time.Millisecond},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				var workers sync.WaitGroup
+				var store idleStore
+				route := testkit.Route()
+				wake := Start(ctx, &workers, []routing.Route{route}, Tuning{Workers: test.workers}, &store, nil)
+				check := func(want int32) {
+					t.Helper()
+					synctest.Wait()
+					if got := store.polls.Load(); got != want {
+						t.Fatalf("got %d claims, want %d", got, want)
+					}
+				}
+				check(1)
+				time.Sleep(test.interval - time.Millisecond)
+				check(1)
+				time.Sleep(time.Millisecond)
+				check(2)
+				if (wake != nil) != (test.workers > 0) {
+					t.Fatal("only the shared pool subscribes to commits")
+				}
+				if wake != nil {
+					wake(route.Scope, 1)
+					check(3)
+				}
+				cancel()
+				workers.Wait()
+			})
+		})
+	}
+}
 
 func TestTuningAndRoundRobin(t *testing.T) {
 	for _, env := range []map[string]string{

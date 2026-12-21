@@ -1,6 +1,6 @@
 """将取证结果整理成带有可核查引用的诊断草稿。"""
 from agents import inference
-from agents.collection import collection_view
+from agents.collection import collection_view, investigation_context
 from agents.inference import model_for
 from agents.policy import can_finalize, remaining
 from agents.schemas import draft_correction_targets, draft_input, draft_schema, merge_drafts, parse_draft
@@ -24,13 +24,7 @@ def make_draft(model, executor, context, failures, repairs, stop, *, questions=N
     if can_finalize(context):
         payload = {'ticket': ticket.model_dump(mode='json', exclude={'scope': {'tenant_id', 'user_id'}}),
                    **draft_input(executor), 'collection': collection_view(executor), 'collection_stop': stop}
-        if getattr(executor.provider, 'event_snapshot', None):
-            from evidence.events import model_context
-            payload['event_context'] = model_context(executor.provider.event_snapshot)
-        if getattr(executor.provider, 'followup_context', None):
-            payload['user_followup'] = executor.provider.followup_context
-        if questions is not None:
-            payload['investigation_questions'] = questions.context(executor)
+        payload.update(investigation_context(executor, questions))
         for attempt in range(2):
             try:
                 response = inference.call_model(model_for(model, 'diagnosis'), context, 'draft', DRAFT_PROMPT, payload, draft_schema())

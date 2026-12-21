@@ -31,6 +31,28 @@ def public_incident(row):
             **{k: row[k].isoformat() if hasattr(row[k], "isoformat") else row[k] for k in ("created_at", "updated_at")}}
 
 
+def _diagnosis_config(incident, parent, execution, principal, metadata):
+    """数据库和内存运行共用同一份工单快照与追问上下文。"""
+    from incidents.followups import prepare_followup
+
+    config = dict(metadata)
+    allowed = config.pop('followup_allowed_services', ())
+    snapshot, context = prepare_followup(incident, parent, execution, principal, allowed)
+    config.update(task_type='incident', incident_id=incident['id'], request_key=execution['request_key'],
+                  execution=execution, incident_snapshot=snapshot, memory_enabled=False)
+    if context is not None:
+        config['followup_context'] = context
+    return config
+
+
+def _find_diagnosis(conn, iid, key, principal):
+    return conn.execute("""
+        SELECT run_id, config FROM research_runs
+        WHERE tenant_id=%s AND user_id=%s AND config->>'task_type'='incident'
+          AND config->>'incident_id'=%s AND config->>'request_key'=%s
+    """, (principal.tenant_id, principal.user_id, iid, key)).fetchone()
+
+
 class PostgresIncidents:
     def create_incident(self, document, principal, *, incident_id=None):
         iid = str(uuid4()) if incident_id is None else incident_id
@@ -133,15 +155,12 @@ class PostgresIncidents:
 
     def find_diagnosis(self, iid, key, principal):
         with self.pool.connection() as conn:
-            row = conn.execute("SELECT run_id,config FROM research_runs WHERE tenant_id=%s AND user_id=%s AND config->>'task_type'='incident' AND config->>'incident_id'=%s AND config->>'request_key'=%s",
-                               (principal.tenant_id, principal.user_id, iid, key)).fetchone()
-        return row
+            return _find_diagnosis(conn, iid, key, principal)
 
     def begin_diagnosis(self, iid, run_id, execution, principal, metadata):
         with self.pool.connection() as conn:
             row = self._incident_lock(conn, iid, principal)
-            old = conn.execute("SELECT run_id,config FROM research_runs WHERE tenant_id=%s AND user_id=%s AND config->>'task_type'='incident' AND config->>'incident_id'=%s AND config->>'request_key'=%s",
-                               (principal.tenant_id, principal.user_id, iid, execution["request_key"])).fetchone()
+            old = _find_diagnosis(conn, iid, execution['request_key'], principal)
             if old:
                 if old["config"]["execution"] != execution:
                     raise IncidentError("REQUEST_KEY_REUSED")
@@ -154,18 +173,13 @@ class PostgresIncidents:
                 raise IncidentError("INCIDENT_LOCKED")
             link = self._link(conn, iid, principal)
             check_event_run(link, metadata, row['revision'])
-            snapshot = public_incident({**row, **(link or {})})
-            followup = execution.get('followup')
-            parent = conn.execute('SELECT * FROM research_runs WHERE run_id=%s AND tenant_id=%s AND user_id=%s',
-                (followup['parent_run_id'], principal.tenant_id, principal.user_id)).fetchone() if followup else None
-            from incidents.followups import prepare_followup
-            snapshot, context = prepare_followup(snapshot, parent, execution, principal,
-                metadata.get('followup_allowed_services', ()))
-            metadata = {key: value for key, value in metadata.items() if key != 'followup_allowed_services'}
-            config = {**metadata, "task_type": "incident", "incident_id": iid, "request_key": execution["request_key"],
-                      "execution": execution, "incident_snapshot": snapshot, "memory_enabled": False}
-            if context is not None:
-                config['followup_context'] = context
+            incident = public_incident({**row, **(link or {})})
+            parent = None
+            if followup := execution.get('followup'):
+                parent = conn.execute('SELECT * FROM research_runs WHERE run_id=%s AND tenant_id=%s AND user_id=%s',
+                                      (followup['parent_run_id'], principal.tenant_id, principal.user_id)).fetchone()
+            config = _diagnosis_config(incident, parent, execution, principal, metadata)
+            snapshot = config['incident_snapshot']
             conn.execute("INSERT INTO research_runs(run_id,checkpoint_thread_id,query,user_id,thread_id,tenant_id,status,config) VALUES (%s,%s,%s,%s,%s,%s,'running',%s)",
                          (run_id, run_id, snapshot["symptoms"], principal.user_id, iid, principal.tenant_id, Jsonb(config)))
             if claim:
@@ -315,14 +329,8 @@ class MemoryIncidents:
             followup = execution.get('followup')
             check_event_run(self.event_links.get(iid), metadata, row['revision'])
             parent = self.get(followup['parent_run_id'], principal) if followup else None
-            from incidents.followups import prepare_followup
-            snapshot, context = prepare_followup(row, parent, execution, principal,
-                metadata.get('followup_allowed_services', ()))
-            metadata = {key: value for key, value in metadata.items() if key != 'followup_allowed_services'}
-            cfg = {**metadata, "task_type": "incident", "incident_id": iid, "request_key": execution["request_key"],
-                   "execution": deepcopy(execution), "incident_snapshot": snapshot, "memory_enabled": False}
-            if context is not None:
-                cfg['followup_context'] = context
+            cfg = _diagnosis_config(row, parent, deepcopy(execution), principal, metadata)
+            snapshot = cfg['incident_snapshot']
             self.create(run_id, {"query": row["symptoms"], "thread_id": iid, "tenant_id": principal.tenant_id, "user_id": principal.user_id}, cfg)
             row.update(latest_run_id=run_id, revision=snapshot['revision'], business_status="investigating", updated_at=now())
             self.append(run_id, {"type": "status", "task_type": "incident", "incident_id": iid, "status": "running", "message": "诊断已接收"})
