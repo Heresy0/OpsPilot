@@ -39,9 +39,9 @@
 
 模型承担调查、诊断、审阅和条件触发的质疑职责；取证执行、查询台账、权限、预算、发布与终止条件由程序负责。服务登记提供可查询能力和数据语义，具体取证路径由模型选择，不为每个服务预写故障决策树。
 
-旧版 [Coordinator](../archive/legacy/app/workflow/coordinator.py)、单 Agent 基线和关联测试已归档，恢复完整旧版见[回滚说明](../archive/legacy/README.md)。v2 使用独立的 [schema 工具](../app/runtime/schema.py)和[证据引用工具](../app/evidence/references.py)，不再依赖旧版 Agent 或编排器。
+旧版 [Coordinator](https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/archive/legacy/app/workflow/coordinator.py)、单 Agent 基线和关联测试已归档，恢复完整旧版见[回滚说明](https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/archive/legacy/README.md)。v2 使用独立的 [schema 工具](../app/runtime/schema.py)和[证据引用工具](../app/evidence/references.py)，不再依赖旧版 Agent 或编排器。
 
-2026-10-19 的剩余旧代码清理移除了无调用者的任务分支、证据适配、日志补查和历史评估辅助；原文件快照见[剩余旧版归档](../archive/legacy/residual-20261019/README.md)。该次清理后的应用指纹为 `0d58da1f8b5285f4`，655 项免费测试通过（含 PostgreSQL / pgvector）；9 个既有工单、报告、SSE 与首页内容哈希保持一致，账本为 47/55。该次清理保持提示词、v2 引擎与审阅代码原字节，未新增真实模型运行。以上属于图迁移前的验收时点，详见[清理验收](../evals/residual-cleanup-validation-20261019.json)。
+2026-10-19 的剩余旧代码清理移除了无调用者的任务分支、证据适配、日志补查和历史评估辅助；原文件快照见[剩余旧版归档](https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/archive/legacy/residual-20261019/README.md)。该次清理后的应用指纹为 `0d58da1f8b5285f4`，655 项免费测试通过（含 PostgreSQL / pgvector）；9 个既有工单、报告、SSE 与首页内容哈希保持一致，账本为 47/55。该次清理保持提示词、v2 引擎与审阅代码原字节，未新增真实模型运行。以上属于图迁移前的验收时点，详见[清理验收](../evals/residual-cleanup-validation-20261019.json)。
 
 ## 只读核验现有演示
 
@@ -77,4 +77,4 @@
 
 跨案例端到端严格根因内容正确为 21/24，关键证据取得为 24/24；后者只表示证据进入存储。仍有证据整合与语义审阅问题。两项比例来自开发案例和 AI 裁决，不能外推为生产准确率，也不能与不同预算的旧版实验相减。
 
-原报告、消息、事件、查询结果、运行账本和冻结源码保持原路径。`evals/` 中的已提交摘要可用于定位本机 `output/` 原档；缺少原档时不能声称已重新核验哈希。历史实验见[归档索引](../archive/experiments/README.md)。
+原报告、消息、事件、查询结果、运行账本和冻结源码保持原路径。`evals/` 中的已提交摘要可用于定位本机 `output/` 原档；缺少原档时不能声称已重新核验哈希。历史实验见[归档索引](https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/archive/experiments/README.md)。

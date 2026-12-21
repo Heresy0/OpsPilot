@@ -22,10 +22,10 @@ $env:PYTHONUTF8 = '1'
 | 想做什么 | 入口 |
 | --- | --- |
 | 在浏览器浏览工单、报告和手册 | 安装 Node.js 20.19+（20.x）或 22.12+，运行下方两条命令后打开 `output/incident-demo.html` |
-| 验证告警触发、双服务建单、诊断和恢复 | [隔离演练](docs/runbooks/OpsPilot-V1.0运行手册.md#先跑隔离验证)，需要 Go、Docker Desktop 和本机镜像 |
-| 重放两条相关告警，核对成员与主工单 | [V1.2 隔离演练](docs/runbooks/OpsPilot-V1.2运行手册.md#1-重放一组告警) · [复验结果](docs/plans/OpsPilot-V1.2主会话验收记录.md) |
-| 重放告警风暴、验证 Redis 降级和跨服务派发 | [V1.1 演练与运行手册](docs/runbooks/OpsPilot-V1.1运行手册.md) · [开发计划与验收记录](docs/plans/OpsPilot-V1.1开发计划.md) |
-| 部署带队列的完整工作台 | [单机运行手册](docs/runbooks/OpsPilot-V1.0运行手册.md)，需要独立的工单库、控制库和服务登记 |
+| 验证告警触发、双服务建单、诊断和恢复 | [隔离演练][V1.0运行手册-先跑隔离验证]，需要 Go、Docker Desktop 和本机镜像 |
+| 重放两条相关告警，核对成员与主工单 | [V1.2 隔离演练][V1.2运行手册-1-重放一组告警] · [复验结果][V1.2主会话验收记录] |
+| 重放告警风暴、验证 Redis 降级和跨服务派发 | [V1.1 演练与运行手册][V1.1运行手册] · [开发计划与验收记录][V1.1开发计划] |
+| 部署带队列的完整工作台 | [单机运行手册][V1.0运行手册]，需要独立的工单库、控制库和服务登记 |
 | 维护已配置的 Windows 常驻实例 | [先检查实例状态](README_LOCAL.md#常驻实例)，避免重复启动后端 |
 
 ```powershell
@@ -45,8 +45,6 @@ npm.cmd --prefix front/agent_front run build:demo
 | 启动与运维 | [scripts/](scripts/README.md) · 启停、服务登记、隔离演练与报告复核 |
 | 监控与接入 | [monitoring/](monitoring/) · Grafana 看板　[examples/](examples/README.md) · 配置模板和专题说明 |
 | 回归与评估 | [tests/](tests/) · Python 回归　[fixtures/](fixtures/) · 案例输入　[evals/](evals/README.md) · 评估方法与结果 |
-| 运行与版本 | [docs/runbooks/](docs/runbooks/) · 操作手册　[docs/plans/](docs/plans/) · 计划与验收 |
-| 历史资料 | [archive/](archive/) · 退役源码与实验记录，不参与当前运行 |
 
 根目录保留三个 Python 入口。[main.py](main.py) 运行单次诊断，[local_run.py](local_run.py) 启动分离开发环境，[mcp_server.py](mcp_server.py) 提供只读工具。常驻部署另见[本地完整运行](#本地完整运行)。
 
@@ -86,7 +84,7 @@ Webhook 返回 `202` 时，接收器已提交匹配的条目。看响应里的 `
 2. 打开“故障事件”，核对策略版本、活动数、截止时间和时间线。阈值事件到期仍有活动信号时兜底建单。标记误合并会封窗，既有成员与历史报告保留。
 3. 收到回执后，从任一成员进入主工单。联合诊断冻结当时的修订与最多 20 条明细，报告列明省略项和新变化。关联工单固定服务、环境与版本，监控恢复和人工结案单独记录。
 
-准备好前端生产构建、Go 和本地 PostgreSQL 镜像后，用以下命令在隔离库重放告警。[演练手册](docs/runbooks/OpsPilot-V1.2运行手册.md#1-重放一组告警)也提供了使用本机 PostgreSQL 工具的步骤。
+准备好前端生产构建、Go 和本地 PostgreSQL 镜像后，用以下命令在隔离库重放告警。[演练手册][V1.2运行手册-1-重放一组告警]也提供了使用本机 PostgreSQL 工具的步骤。
 
 ```powershell
 $env:PYTHONPATH = (Resolve-Path -LiteralPath 'app').Path
@@ -128,7 +126,7 @@ V1.2 沿用 `autonomous_v2` 诊断引擎。事件自动准入还要求 `allow_ev
 
 ## 告警风暴演练
 
-完成上面的 Python 依赖安装后，准备 Go 1.26+、Node.js、Docker 和[手册列出的本地镜像](docs/runbooks/OpsPilot-V1.1运行手册.md#1-先跑一次小规模对账)。下面的命令使用随机回环端口、临时数据库和离线模型，不连接业务服务。
+完成上面的 Python 依赖安装后，准备 Go 1.26+、Node.js、Docker 和[手册列出的本地镜像][V1.1运行手册-1-先跑一次小规模对账]。下面的命令使用随机回环端口、临时数据库和离线模型，不连接业务服务。
 
 ```powershell
 npm.cmd --prefix front/agent_front ci
@@ -148,7 +146,7 @@ npm.cmd --prefix front/agent_front run build
 | `observe` | 统计热点和预计限流次数，照常派发。已配置的 [Windows 常驻站点](README_LOCAL.md#v11-常驻观察模式)使用此模式。 |
 | `enforce` | 按服务配额延后派发。Redis 异常时使用进程内保守配额，待派发任务仍保存在 PostgreSQL。 |
 
-批写、共享派发池和单服务自动诊断积压上限可独立启用。详见[配置与默认值](docs/runbooks/OpsPilot-V1.1运行手册.md#2-分步启用)和 [Grafana 看板](monitoring/opspilot-v11.json)。
+批写、共享派发池和单服务自动诊断积压上限可独立启用。详见[配置与默认值][V1.1运行手册-2-分步启用]和 [Grafana 看板](monitoring/opspilot-v11.json)。
 
 ## V1.2 隔离验收
 
@@ -163,11 +161,11 @@ npm.cmd --prefix front/agent_front run build
 | 100 条/秒，独立告警持续 5 分钟，建单 P95 三轮中位数 | 69.114 ms | 56.672 ms | 59.402 ms |
 | 冷服务混跑与单跑的建单 P95 比值，取最高值 | 2.5345 | 1.5539 | 0.9938 |
 
-T01～T12 功能验收通过。V1.2 的 30 轮性能测试达标，V1.1 基线两轮冷服务比值超过 2，整套保留 `performance_missed`。突发测试测量接收延迟，工单异步交付，最长排空 19.916 秒。这些结果仅适用于本次隔离负载。详见[验收标准](docs/plans/OpsPilot-V1.2开发计划.md#63-性能与放行)、[复验记录](docs/plans/OpsPilot-V1.2主会话验收记录.md)与[复现步骤](docs/runbooks/OpsPilot-V1.2运行手册.md#2-按场景验收)。
+T01～T12 功能验收通过。V1.2 的 30 轮性能测试达标，V1.1 基线两轮冷服务比值超过 2，整套保留 `performance_missed`。突发测试测量接收延迟，工单异步交付，最长排空 19.916 秒。这些结果仅适用于本次隔离负载。详见[验收标准][V1.2开发计划-63-性能与放行]、[复验记录][V1.2主会话验收记录]与[复现步骤][V1.2运行手册-2-按场景验收]。
 
 ## 本地完整运行
 
-**从 V1.1 升级前请先备份控制库和工单库。** V1.2 会升级控制库到版本 3。关闭聚合仍保留新版库结构，回到旧制品需要恢复升级前的备份并核对增量。多接收器切换时先停写、统一配置，再恢复接入。详见 [V1.2 升级与回退手册](docs/runbooks/OpsPilot-V1.2运行手册.md)。
+**从 V1.1 升级前请先备份控制库和工单库。** V1.2 会升级控制库到版本 3。关闭聚合仍保留新版库结构，回到旧制品需要恢复升级前的备份并核对增量。多接收器切换时先停写、统一配置，再恢复接入。详见 [V1.2 升级与回退手册][V1.2运行手册]。
 
 先按用途选一条路径。通用启动器与已部署实例都可能使用 `tmp/opspilot-v1/`，并行开发时应分开运行目录、数据库和端口。
 
@@ -177,7 +175,7 @@ T01～T12 功能验收通过。V1.2 的 30 轮性能测试达标，V1.1 基线�
 | 已配置的 Windows 实例 | 同源 `5174` | `8091` | [scripts/opspilot_site.py](scripts/opspilot_site.py) 和登录任务 |
 | 前后端分离开发 | Vite `5174`，API 默认 `8003` | 另行配置 | [local_run.py](local_run.py) |
 
-从当前源码构建需要 Python 3.12、Go 1.26+、Node.js 和 PostgreSQL。先准备[运行手册](docs/runbooks/OpsPilot-V1.0运行手册.md#常驻实例准备)里的数据库、身份、路由和环境变量。Redis 默认关闭。并发、批量写入与热点统计的配置见 [V1.1 运行手册](docs/runbooks/OpsPilot-V1.1运行手册.md)。新建实例可使用以下命令，`OPSPILOT_HOME` 需指向独立目录。
+从当前源码构建需要 Python 3.12、Go 1.26+、Node.js 和 PostgreSQL。先准备[运行手册][V1.0运行手册-常驻实例准备]里的数据库、身份、路由和环境变量。Redis 默认关闭。并发、批量写入与热点统计的配置见 [V1.1 运行手册][V1.1运行手册]。新建实例可使用以下命令，`OPSPILOT_HOME` 需指向独立目录。
 
 ```powershell
 $env:OPSPILOT_HOME = Join-Path $PWD 'tmp/opspilot-dev'
@@ -192,20 +190,42 @@ npm.cmd --prefix front/agent_front ci
 ## 验证与评估
 
 - **日常开发**　[AGENTS.md](AGENTS.md) 列出按改动选择的验证命令。[CI](.github/workflows/checks.yml) 覆盖 Go 竞态检测、Python、MCP、前端和隔离 PostgreSQL、Redis 集成测试。
-- **版本验收**　[V1.1 记录](docs/plans/OpsPilot-V1.1开发计划.md#6-交付记录)包含重复投递、跨服务派发、Redis 降级和回退演练。[V1.0 记录](docs/plans/OpsPilot-V1.0开发计划.md)保留双服务演练、重启续派、备份恢复和一次真实模型人工复核。模型审阅通过仍需核对业务证据。
+- **版本验收**　[V1.1 记录][V1.1开发计划-6-交付记录]包含重复投递、跨服务派发、Redis 降级和回退演练。[V1.0 记录][V1.0开发计划]保留双服务演练、重启续派、备份恢复和一次真实模型人工复核。模型审阅通过仍需核对业务证据。
 - **诊断质量**　2026 年 10 月的[冻结配对实验](evals/frozen-version-validation-20261018.json)中，v2 在 22 次运行中未出现最终结构、引用或审阅契约中断。另一次[跨案例评测](evals/rca-cross-case-scorecard-20261018.json)覆盖 8 个合成案例，每例重复 3 次，24 次中有 21 次根因内容被判正确。该结果采用非盲 AI 裁决，不能据此推算生产准确率。详见[评分口径与复现](examples/evaluation-guide.md)。
 
 ## 文档导航
 
+运行手册和验收记录链接指向 V1.2 已发布的历史版本。本地维护的文档与退役源码不随新检出分发。
+
 | 主题 | 文档 |
 | --- | --- |
-| 部署与恢复 | [Windows 本地启动](README_LOCAL.md) · [基础部署与备份](docs/runbooks/OpsPilot-V1.0运行手册.md) · [热点、限流与回退](docs/runbooks/OpsPilot-V1.1运行手册.md) |
-| 计划与验收 | [生产试点方案](docs/plans/AIOps生产试点实施方案.md) · [V1.0 双服务验收](docs/plans/OpsPilot-V1.0开发计划.md) · [V1.1 告警风暴治理](docs/plans/OpsPilot-V1.1开发计划.md) |
-| V1.2 开发与验证 | [运行手册](docs/runbooks/OpsPilot-V1.2运行手册.md) · [开发计划](docs/plans/OpsPilot-V1.2开发计划.md) · [实施记录](docs/plans/OpsPilot-V1.2实施记录.md) · [主会话复验](docs/plans/OpsPilot-V1.2主会话验收记录.md) · [事件看板](monitoring/opspilot-v12.json) |
-| 多会话协作 | [协作规范](AGENTS.md#多会话协作) · [A 阶段任务书](docs/tasks/OpsPilot-V1.2-A.md) · [A 阶段验收](docs/plans/OpsPilot-V1.2-A验收记录.md) |
-| 工程结构 | [架构与代码导览](examples/architecture.md) · [脚本导航](scripts/README.md) · [归档说明](archive/legacy/README.md) |
+| 部署与恢复 | [Windows 本地启动](README_LOCAL.md) · [基础部署与备份][V1.0运行手册] · [热点、限流与回退][V1.1运行手册] |
+| 计划与验收 | [生产试点方案][AIOps生产试点实施方案] · [V1.0 双服务验收][V1.0开发计划] · [V1.1 告警风暴治理][V1.1开发计划] |
+| V1.2 开发与验证 | [运行手册][V1.2运行手册] · [开发计划][V1.2开发计划] · [实施记录][V1.2实施记录] · [主会话复验][V1.2主会话验收记录] · [事件看板](monitoring/opspilot-v12.json) |
+| 多会话协作 | [协作规范](AGENTS.md#多会话协作) · [A 阶段任务书][V1.2-A] · [A 阶段验收][V1.2-A验收记录] |
+| 工程结构 | [架构与代码导览](examples/architecture.md) · [脚本导航](scripts/README.md) |
 | 业务接入 | [服务登记模板](examples/services.example.json) · [Grafana 与工单图表](front/agent_front/README.md#grafana-监控与工单观测图表) · [MCP 只读工具](examples/mcp-tools.md) |
 | 诊断与知识 | [补充信息与关联诊断](examples/followup-diagnosis.md) · [手册与 pgvector](examples/runbook-rag.md) · [LangGraph 迁移](examples/langgraph-migration.md) |
 | 结果复核 | [实验设计与复现](evals/rca-cross-case-validation-20261018.json) · [历史演示与验收记录](examples/current-v2.md) |
 
 本机的 `tmp/opspilot-v1/` 存放常驻制品、配置和备份，`output/` 存放原始报告，`logs/` 存放日志。这些目录和本机凭据不随仓库分发。
+
+[V1.0运行手册-先跑隔离验证]: https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/runbooks/OpsPilot-V1.0运行手册.md#先跑隔离验证
+[V1.2运行手册-1-重放一组告警]: https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/runbooks/OpsPilot-V1.2运行手册.md#1-重放一组告警
+[V1.2主会话验收记录]: https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/plans/OpsPilot-V1.2主会话验收记录.md
+[V1.1运行手册]: https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/runbooks/OpsPilot-V1.1运行手册.md
+[V1.1开发计划]: https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/plans/OpsPilot-V1.1开发计划.md
+[V1.0运行手册]: https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/runbooks/OpsPilot-V1.0运行手册.md
+[V1.1运行手册-1-先跑一次小规模对账]: https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/runbooks/OpsPilot-V1.1运行手册.md#1-先跑一次小规模对账
+[V1.1运行手册-2-分步启用]: https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/runbooks/OpsPilot-V1.1运行手册.md#2-分步启用
+[V1.2开发计划-63-性能与放行]: https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/plans/OpsPilot-V1.2开发计划.md#63-性能与放行
+[V1.2运行手册-2-按场景验收]: https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/runbooks/OpsPilot-V1.2运行手册.md#2-按场景验收
+[V1.2运行手册]: https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/runbooks/OpsPilot-V1.2运行手册.md
+[V1.0运行手册-常驻实例准备]: https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/runbooks/OpsPilot-V1.0运行手册.md#常驻实例准备
+[V1.1开发计划-6-交付记录]: https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/plans/OpsPilot-V1.1开发计划.md#6-交付记录
+[V1.0开发计划]: https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/plans/OpsPilot-V1.0开发计划.md
+[AIOps生产试点实施方案]: https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/plans/AIOps生产试点实施方案.md
+[V1.2开发计划]: https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/plans/OpsPilot-V1.2开发计划.md
+[V1.2实施记录]: https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/plans/OpsPilot-V1.2实施记录.md
+[V1.2-A]: https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/tasks/OpsPilot-V1.2-A.md
+[V1.2-A验收记录]: https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/plans/OpsPilot-V1.2-A验收记录.md

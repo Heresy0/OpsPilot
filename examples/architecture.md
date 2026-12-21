@@ -35,7 +35,6 @@
 | [scripts/](../scripts/README.md) | 诊断、接入、演示、实验与统计入口 |
 | [tests/](../tests/) | 控制逻辑、权限、工具、发布及存储等回归验证 |
 | [evals/](../evals/README.md)、[fixtures/](../fixtures/) | 评估协议与结果、Agent 可见观测；答案与输入分离 |
-| [archive/](../archive/) | 已退役源码和历史索引；不进入当前运行导入链 |
 
 `.venv/`、`build/`、`*.egg-info/`、前端 `dist/` 是环境或生成物；`output/`、日志和本机凭据由 Git 忽略。正在使用的构建产物、账本与数据库仍有运行用途，不能仅因被忽略而删除。
 

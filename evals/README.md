@@ -22,6 +22,6 @@
 
 ## 历史材料
 
-[独立合成集](independent/README.md)、[专项集](targeted/README.md)、[定向展示集](showcase_live/README.md)和工单修订集的原始数据、答案、冻结哈希及记录继续保留。它们对应的旧版比较器已退役；文档中的历史命令需要恢复完整旧版。剩余的 `provider.py` / `suite.py` 及失效的 `evaluate_showcase_live.py` 入口已移至[剩余旧版归档](../archive/legacy/residual-20261019/README.md)。
+[独立合成集](independent/README.md)、[专项集](targeted/README.md)、[定向展示集](showcase_live/README.md)和工单修订集的原始数据、答案、冻结哈希及记录继续保留。它们对应的旧版比较器已退役；文档中的历史命令需要恢复完整旧版。剩余的 `provider.py` / `suite.py` 及失效的 `evaluate_showcase_live.py` 入口已移至[剩余旧版归档](https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/archive/legacy/residual-20261019/README.md)。
 
-所有历史实验的统一入口是[归档索引](../archive/experiments/README.md)。旧研究系统的评估代码在 `archive/research/evals/`；其分数不计入当前 IT 诊断系统成绩。原始失败、partial、待审核项和调用证据保持原路径，不因代码清理重写。
+所有历史实验的统一入口是[归档索引](https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/archive/experiments/README.md)。旧研究系统的评估代码在 `archive/research/evals/`；其分数不计入当前 IT 诊断系统成绩。原始失败、partial、待审核项和调用证据保持原路径，不因代码清理重写。

@@ -1,6 +1,6 @@
 # 配置示例与专题指南
 
-[项目首页](../README.md) · [本地启动](../README_LOCAL.md) · [脚本导航](../scripts/README.md) · [版本运行手册](../docs/runbooks/)
+[项目首页](../README.md) · [本地启动](../README_LOCAL.md) · [脚本导航](../scripts/README.md) · [版本运行手册](../README.md#文档导航)
 
 ## 选择配置模板
 
@@ -29,6 +29,6 @@
 
 ## 历史材料
 
-`showcase/` 保存重构前及各次实验时点的说明，阅读入口为[历史实验索引](../archive/experiments/README.md)。其中的“当前”“最新”和成绩属于原版本，不代表当前 v2。历史正文及冻结引用保持原路径。
+`showcase/` 保存重构前及各次实验时点的说明，阅读入口为[历史实验索引](https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/archive/experiments/README.md)。其中的“当前”“最新”和成绩属于原版本，不代表当前 v2。历史正文及冻结引用保持原路径。
 
-历史演示复核需要对应时点的本机数据库或运行档案。早期 8176 演示的只读核验见[历史整理记录](../archive/experiments/navigation-tidy-20261019.json)。
+历史演示复核需要对应时点的本机数据库或运行档案。早期 8176 演示的只读核验见[历史整理记录](https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/archive/experiments/navigation-tidy-20261019.json)。

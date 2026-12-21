@@ -22,7 +22,7 @@ $env:PYTHONPATH='app;.'
 | 文件 | 用途与执行边界 |
 | --- | --- |
 | [opspilot.py](opspilot.py) | 构建、校验、运行和回退一个独立安装。先检查安装目录和数据库 |
-| [opspilot_site.py](opspilot_site.py) · [start_opspilot_local.ps1](start_opspilot_local.ps1) | Windows 站点配置与登录启动，含 [Redis 观察配置](../docs/runbooks/OpsPilot-V1.1运行手册.md#8-windows-站点配置) |
+| [opspilot_site.py](opspilot_site.py) · [start_opspilot_local.ps1](start_opspilot_local.ps1) | Windows 站点配置与登录启动，含 [Redis 观察配置](https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/runbooks/OpsPilot-V1.1运行手册.md#8-windows-站点配置) |
 | [sopilot_relay.py](sopilot_relay.py) | 管理只读隧道，读取东京告警并向本机接收器同步触发和恢复 |
 | [start_tokyo_prometheus_tunnel.ps1](start_tokyo_prometheus_tunnel.ps1) | 单独转发 Prometheus。常驻同步已管理此端口时不要重复启动 |
 | [opspilot_state.py](opspilot_state.py) | 守护进程和同步程序共享的本机状态读写。Windows 文件占用时短暂重试，随同步程序打包 |
@@ -30,9 +30,9 @@ $env:PYTHONPATH='app;.'
 
 ## 告警风暴演练
 
-- **验证故障事件**　[rehearse_v12.py](rehearse_v12.py) 默认验证重投、阈值建单、恢复和两库对账。完整矩阵、性能对照及回退见 [V1.2 运行手册](../docs/runbooks/OpsPilot-V1.2运行手册.md)。
-- **重放 V1.1**　[rehearse_v11.py](rehearse_v11.py) 默认运行小样例，其他场景见 [V1.1 运行手册](../docs/runbooks/OpsPilot-V1.1运行手册.md#6-重放整套验收)。
-- **查已有结果**　[v11_report.py](v11_report.py) [离线复核](../docs/runbooks/OpsPilot-V1.1运行手册.md#7-离线复核归档)输入、请求、工单与延迟，无需启动服务。
+- **验证故障事件**　[rehearse_v12.py](rehearse_v12.py) 默认验证重投、阈值建单、恢复和两库对账。完整矩阵、性能对照及回退见 [V1.2 运行手册](https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/runbooks/OpsPilot-V1.2运行手册.md)。
+- **重放 V1.1**　[rehearse_v11.py](rehearse_v11.py) 默认运行小样例，其他场景见 [V1.1 运行手册](https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/runbooks/OpsPilot-V1.1运行手册.md#6-重放整套验收)。
+- **查已有结果**　[v11_report.py](v11_report.py) [离线复核](https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/runbooks/OpsPilot-V1.1运行手册.md#7-离线复核归档)输入、请求、工单与延迟，无需启动服务。
 
 | 内部模块 | 职责 |
 | --- | --- |
@@ -100,4 +100,4 @@ $env:PYTHONPATH='app;.'
 | [summarize_runs.py](summarize_runs.py) | 已保存报告的执行、资源及显式评审统计 |
 | [summarize_agent_iterations.py](summarize_agent_iterations.py) | 归纳运行中的角色活动；角色活动次数不代表根因判断正确 |
 
-这些入口读取已保存材料，不重新调用诊断模型。正式质量数字需核对报告哈希、裁决来源、源码、案例、阶段和预算，具体口径见[评估阅读指南](../examples/evaluation-guide.md)。旧版已退役命令见[归档说明](../archive/legacy/README.md)。
+这些入口读取已保存材料，不重新调用诊断模型。正式质量数字需核对报告哈希、裁决来源、源码、案例、阶段和预算，具体口径见[评估阅读指南](../examples/evaluation-guide.md)。旧版已退役命令见[归档说明](https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/archive/legacy/README.md)。

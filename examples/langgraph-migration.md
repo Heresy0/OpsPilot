@@ -49,6 +49,6 @@ flowchart LR
 
 ## 回滚与效果边界
 
-恢复图迁移前基线时，在独立目录检出 `rollback/pre-langgraph-migration-20261019`，按对应文档使用原数据库及账本；不要覆盖当前工作目录或重置模型调用记录。更早的旧版恢复仍按[旧版归档说明](../archive/legacy/README.md)执行。
+恢复图迁移前基线时，在独立目录检出 `rollback/pre-langgraph-migration-20261019`，按对应文档使用原数据库及账本；不要覆盖当前工作目录或重置模型调用记录。更早的旧版恢复仍按[旧版归档说明](https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/archive/legacy/README.md)执行。
 
 本轮目标是明确编排边界并保持既有行为。LangGraph 本身不修复证据整合、语义误判或错误因果判断；之前的根因数字继续按[评估阅读指南](evaluation-guide.md)解释。后续若增加恢复、并行或图级重试，需另行验证调用幂等、预算账本及事件去重，不沿用本轮等价性结论。

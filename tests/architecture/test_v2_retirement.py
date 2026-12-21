@@ -21,9 +21,12 @@ from workflow.service import WorkflowService
 
 ROOT = Path(__file__).resolve().parents[2]
 ARCHIVE = ROOT / 'archive/legacy'
+# Python 3.12 AST hashes from the last published snapshots. Fresh checkouts
+# verify active code without importing or executing files from the local archive.
+BASELINE = json.loads(Path(__file__).with_name('retirement_baseline.json').read_text(encoding='utf-8'))
 
 
-def helper_ast(node):
+def helper_sha256(node):
     """比较辅助函数实现，忽略可以翻译的说明文字。"""
     if ast.get_docstring(node, clean=False) is not None:
         node.body.pop(0)
@@ -34,20 +37,27 @@ def helper_ast(node):
             if (isinstance(part, ast.Constant) and isinstance(part.value, str)
                     and (' ' in part.value or any('\u4e00' <= char <= '\u9fff' for char in part.value))):
                 part.value = '<description>'
-    return ast.dump(node, include_attributes=False)
+    return hashlib.sha256(ast.dump(node, include_attributes=False).encode('utf-8')).hexdigest()
 
 
 class RetirementTests(unittest.TestCase):
-    def test_residual_archive_preserves_original_bytes_and_removed_module_boundary(self):
-        archive = ARCHIVE / 'residual-20261019'
-        manifest = json.loads((archive / 'manifest.json').read_text(encoding='utf-8'))
-        for row in manifest['items']:
-            self.assertEqual(hashlib.sha256((archive / row['archive_path']).read_bytes()).hexdigest(), row['sha256'])
-            if row['action'] == 'archive_module':
-                self.assertFalse((ROOT / row['original_path']).exists(), row['original_path'])
+    def test_retired_paths_stay_absent(self):
+        for path in BASELINE['retired_paths']:
+            self.assertFalse((ROOT / path).exists(), path)
+
+    @unittest.skipUnless(ARCHIVE.is_dir(), 'local legacy archive not present')
+    def test_local_archive_preserves_original_bytes_and_retired_paths(self):
+        retired = []
+        for archive in (ARCHIVE, ARCHIVE / 'residual-20261019'):
+            manifest = json.loads((archive / 'manifest.json').read_text(encoding='utf-8'))
+            for row in manifest['items']:
+                path = archive / row['archive_path']
+                self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), row['sha256'], path)
+                if archive == ARCHIVE or row['action'] == 'archive_module':
+                    retired.append(row['original_path'])
+        self.assertEqual(sorted(retired), BASELINE['retired_paths'])
 
     def test_residual_cleanup_preserves_used_helpers_and_correction_allowances(self):
-        archive = ARCHIVE / 'residual-20261019'
         for relative, names in (
             ('app/evidence/model_view.py', ['substantive', 'evidence_view']),
             ('app/evidence/ownership.py', ['observed_owner_team']),
@@ -57,10 +67,10 @@ class RetirementTests(unittest.TestCase):
                                        'prepare_snapshot', 'register_snapshot']),
             ('app/runtime/context.py', ['reserve', 'add_usage', 'error', 'summary', 'span', 'invoke_chat_model']),
         ):
-            def functions(path):
-                return {n.name: helper_ast(n) for n in ast.walk(
-                    ast.parse(path.read_text(encoding='utf-8'))) if isinstance(n, ast.FunctionDef)}
-            before, after = functions(archive / relative), functions(ROOT / relative)
+            before = BASELINE['helper_sha256'][relative]
+            source = (ROOT / relative).read_text(encoding='utf-8')
+            after = {n.name: helper_sha256(n) for n in ast.walk(ast.parse(source))
+                     if isinstance(n, ast.FunctionDef) and n.name in names}
             # Checkpoint recovery intentionally wraps reservations and uses a
             # restored retrieval timestamp/elapsed clock. Compare the original
             # non-durable branches after removing only those explicit adapters;
@@ -111,42 +121,33 @@ if payload.get('source_type') == 'event_member' and path == 'summary':
                     if ast.dump(node.orelse, include_attributes=False) == ast.dump(original_clock, include_attributes=False):
                         return node.orelse
                     return self.generic_visit(node)
-            current = ast.parse((ROOT / relative).read_text(encoding='utf-8'))
+            current = ast.parse(source)
             normalized = WithoutRecoveryAdapters().visit(current)
             normalized_functions = {node.name: node for node in ast.walk(normalized) if isinstance(node, ast.FunctionDef)}
             for name in ('prepare_snapshot', 'summary', 'evidence_view', 'source_statement'):
                 if name in names:
-                    after[name] = helper_ast(normalized_functions[name])
+                    after[name] = helper_sha256(normalized_functions[name])
             if 'reserve' in names:
                 memory_reserve = normalized_functions['_reserve_memory']
                 memory_reserve.name = 'reserve'
-                after['reserve'] = helper_ast(memory_reserve)
+                after['reserve'] = helper_sha256(memory_reserve)
             for name in names:
                 self.assertEqual(before[name], after[name], f'{relative}:{name}')
         from runtime.context import RunContext
-        old = ast.parse((archive / 'app/runtime/context.py').read_text(encoding='utf-8'))
-        original = next(n for n in ast.walk(old) if isinstance(n, ast.FunctionDef) and n.name == 'claim_repair')
-        namespace = {}
-        exec(compile(ast.Module(body=[original], type_ignores=[]), '<original-correction>', 'exec'), namespace)
         context = RunContext()
         for repairs in range(5):
             for reviewed in range(repairs + 1):
                 for reviewer in (False, True):
-                    before = {'repairs': repairs, 'reviewer_repairs': reviewed}
-                    after = dict(before)
-                    expected = namespace['claim_repair'](context, before, reviewer=reviewer)
-                    self.assertEqual(context.claim_repair(after, reviewer=reviewer), expected)
-                    self.assertEqual(after, before)
-
-    def test_archive_preserves_every_original_file_byte(self):
-        manifest = json.loads((ARCHIVE / 'manifest.json').read_text(encoding='utf-8'))
-        for row in manifest['items']:
-            self.assertEqual(hashlib.sha256((ARCHIVE / row['archive_path']).read_bytes()).hexdigest(), row['sha256'])
-            self.assertFalse((ROOT / row['original_path']).exists(), row['original_path'])
+                    # Collection and review each have one independent correction.
+                    state = {'repairs': repairs, 'reviewer_repairs': reviewed}
+                    allowed = (reviewed if reviewer else repairs - reviewed) == 0
+                    self.assertEqual(context.claim_repair(state, reviewer=reviewer), allowed)
+                    self.assertEqual(state, {'repairs': repairs + int(allowed),
+                                            'reviewer_repairs': reviewed + int(allowed and reviewer)})
 
     def test_extracted_helper_bodies_are_unchanged(self):
         def definitions(path):
-            return {n.name: helper_ast(n) for n in ast.parse(path.read_text(encoding='utf-8')).body
+            return {n.name: helper_sha256(n) for n in ast.parse(path.read_text(encoding='utf-8')).body
                     if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
         for old, new, names in (
             ('app/agents/protocol.py', 'app/runtime/schema.py', ['compact_schema']),
@@ -154,7 +155,7 @@ if payload.get('source_type') == 'event_member' and path == 'summary':
             ('app/evidence/diagnosis.py', 'app/evidence/references.py',
              ['ProtocolError', 'diagnosis_reference_options', 'validate_selected_refs', 'expand_refs']),
         ):
-            before, after = definitions(ARCHIVE / old), definitions(ROOT / new)
+            before, after = BASELINE['helper_sha256'][old], definitions(ROOT / new)
             for name in names:
                 self.assertEqual(before[name], after[name], name)
 
@@ -194,11 +195,7 @@ if payload.get('source_type') == 'event_member' and path == 'summary':
         self.assertTrue(report['semantic_review']['challenge_enabled'])
 
     def test_fresh_runtime_imports_work_with_all_retired_modules_blocked(self):
-        manifest = json.loads((ARCHIVE / 'manifest.json').read_text(encoding='utf-8'))
-        residual = json.loads((ARCHIVE / 'residual-20261019/manifest.json').read_text(encoding='utf-8'))
-        manifest['items'].extend(row for row in residual['items'] if row['action'] == 'archive_module')
-        retired = [row['original_path'][4:-3].replace('/', '.') for row in manifest['items']
-                   if row['original_path'].startswith('app/')]
+        retired = [path[4:-3].replace('/', '.') for path in BASELINE['retired_paths'] if path.startswith('app/')]
         code = f'''
 import builtins
 original = builtins.__import__
