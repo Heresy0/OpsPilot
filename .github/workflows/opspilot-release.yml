@@ -29,7 +29,8 @@ jobs:
     outputs:
       digest: ${{ steps.build.outputs.digest }}
       current: ${{ vars.OPSPILOT_CURRENT_DIGEST }}
-      config: ${{ steps.build.outputs.config }}
+      compose: ${{ steps.build.outputs.compose }}
+      config: ${{ vars.OPSPILOT_CONFIG_SHA256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -46,7 +47,7 @@ jobs:
           digest=$(jq -er '."containerimage.digest"' /tmp/build.json)
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          echo "config=$(sha256sum deploy/cloud/compose.yaml | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "compose=$(sha256sum deploy/cloud/compose.yaml | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
   verify:
     needs: candidate
     runs-on: ubuntu-latest
@@ -55,6 +56,7 @@ jobs:
       contents: read
     env:
       DIGEST: ${{ needs.candidate.outputs.digest }}
+      COMPOSE: ${{ needs.candidate.outputs.compose }}
       CONFIG: ${{ needs.candidate.outputs.config }}
       CURRENT: ${{ needs.candidate.outputs.current }}
     steps:
@@ -76,13 +78,14 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          [[ "$CONFIG" =~ ^[0-9a-f]{64}$ ]]
           [[ "$CURRENT" =~ ^sha256:[0-9a-f]{64}$ ]]
           url="repos/$GITHUB_REPOSITORY/environments/production-opspilot"
           gh api "$url" | jq -e '.deployment_branch_policy.custom_branch_policies and
             any(.protection_rules[]; .type == "required_reviewers" and (.reviewers | length > 0))'
           gh api "$url/deployment-branch-policies" | jq -e '.total_count == 1 and
             .branch_policies[0].type == "branch" and .branch_policies[0].name == "release/opspilot"'
-          echo "linux/amd64 · $GITHUB_SHA · $IMAGE@$DIGEST · Compose $CONFIG · 控制库仅 v3 · 当前及回退 $CURRENT" >> "$GITHUB_STEP_SUMMARY"
+          echo "linux/amd64 · $GITHUB_SHA · $IMAGE@$DIGEST · Compose $COMPOSE · 主机快照 $CONFIG · 控制库仅 v3 · 当前及回退 $CURRENT" >> "$GITHUB_STEP_SUMMARY"
   deploy:
     needs: [verify, candidate]
     runs-on: ubuntu-latest
@@ -90,6 +93,7 @@ jobs:
     permissions: {}
     env:
       DIGEST: ${{ needs.candidate.outputs.digest }}
+      COMPOSE: ${{ needs.candidate.outputs.compose }}
       CONFIG: ${{ needs.candidate.outputs.config }}
       CURRENT: ${{ needs.candidate.outputs.current }}
       HOST: ${{ secrets.OPSPILOT_HOST }}
@@ -101,6 +105,6 @@ jobs:
           printf '%s\n' "$KEY" > "$RUNNER_TEMP/key"
           printf '%s\n' "$KNOWN" > "$RUNNER_TEMP/hosts"
           trap 'rm -f "$RUNNER_TEMP/key" "$RUNNER_TEMP/hosts"' EXIT
-          jq -nc '{revision:env.GITHUB_SHA,digest:env.DIGEST,config:env.CONFIG,current:env.CURRENT}' |
+          jq -nc '{revision:env.GITHUB_SHA,digest:env.DIGEST,config:env.CONFIG,compose:env.COMPOSE,current:env.CURRENT}' |
             ssh -F none -i "$RUNNER_TEMP/key" -o BatchMode=yes -o StrictHostKeyChecking=yes \
               -o GlobalKnownHostsFile=none -o IdentitiesOnly=yes -o UserKnownHostsFile="$RUNNER_TEMP/hosts" -o ConnectTimeout=15 "opspilot-deploy@$HOST"

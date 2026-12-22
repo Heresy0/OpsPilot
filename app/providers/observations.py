@@ -69,10 +69,35 @@ def _deployment_url(value):
     return value
 
 
+def _availability_samples(points, limit, trigger):
+    """保留告警附近的失败和后续状态。采样预算不足时优先失败，不能只返回正常值。"""
+    if len(points) <= limit:
+        return points
+    failures = [i for i, (_, value) in enumerate(points) if value == 0]
+    if not failures:
+        return points[-limit:]
+    nearest = min(failures, key=lambda i: abs(points[i][0] - trigger))
+    keep = {nearest}
+    if limit > 1:
+        keep.add(len(points)-1)
+    if len(keep) < limit:
+        recovered = next((i for i in range(nearest+1, len(points)) if points[i][1] == 1), None)
+        if recovered is not None:
+            keep.add(recovered)
+    for i in reversed(range(len(points))):
+        if len(keep) >= limit:
+            break
+        keep.add(i)
+    return [points[i] for i in sorted(keep)]
+
+
 class HTTPObservationProvider:
     name = 'registered_prometheus_loki'
 
-    def __init__(self, binding, ticket, principal, *, transport=None):
+    def __init__(self, binding, ticket, principal, *, transport=None, occurred_at=None):
+        if isinstance(occurred_at, str):
+            occurred_at = datetime.fromisoformat(occurred_at)
+        self.trigger = occurred_at.timestamp() if occurred_at else None
         self.binding, self._ticket, self.principal, self.transport = binding, ticket, principal, transport
         try:
             self.log_mapping = LogMapping.model_validate(binding.observations.get('log_mapping', {}))
@@ -167,11 +192,17 @@ class HTTPObservationProvider:
             if lower > query_end:
                 return [], False
             duration = query_end - lower
-            step = max(requested_step, int(duration / max(1, point_limit - 1)))
-            intervals = min(point_limit - 1, int(duration // step))
-            query_start = query_end - intervals * step
             for metric in args.metrics:
                 definition = definitions[metric]
+                availability = metric.endswith('_up') and definition['unit'] == 'boolean'
+                if availability:
+                    # 同一次区间读取，按抓取周期采样，最多检查 240 点。证据仍服从原上限。
+                    step = max(15, math.ceil(duration / 239))
+                    intervals = int(duration // step)
+                else:
+                    step = max(requested_step, int(duration / max(1, point_limit - 1)))
+                    intervals = min(point_limit - 1, int(duration // step))
+                query_start = query_end - intervals * step
                 data = self._read('prometheus', '/api/v1/query_range', {
                     'query': definition['query'], 'start': query_start, 'end': query_end,
                     'step': step})
@@ -202,6 +233,13 @@ class HTTPObservationProvider:
                     if not 0 <= lag <= 120:
                         raise ProviderError('METRIC_SAMPLE_STALE')
                 truncated |= len(points) > point_limit
+                if availability:
+                    points = [(float(t), float(v)) for t, v in points
+                              if lower <= float(t) <= query_end and float(v) in (0, 1)]
+                    trigger = self.trigger if self.trigger is not None and lower <= self.trigger <= query_end else query_end
+                    truncated |= (len(points) < max(2, intervals+1) or step > requested_step
+                                  or not any(abs(t-trigger) <= step for t, _ in points))
+                    points = _availability_samples(points, point_limit, trigger)
                 for stamp, value in points[-point_limit:]:
                     moment = datetime.fromtimestamp(float(stamp), timezone.utc)
                     number = float(value)
