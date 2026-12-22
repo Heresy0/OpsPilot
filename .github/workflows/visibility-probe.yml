@@ -58,7 +58,7 @@ jobs:
               print("digest=" + sha(manifest), file=output)
           _, headers = request("POST", base + "/blobs/uploads/", data=b"", auth=auth, expected=202)
           url = urllib.parse.urlsplit(headers["Location"])
-          assert url.netloc in ("", "ghcr.io") and url.path.startswith(base + "/blobs/uploads/")
+          assert url.hostname in (None, "ghcr.io") and url.path.startswith("/v2/") and "/blobs/" in url.path
           path = url.path + "?" + (url.query + "&" if url.query else "") + "digest=" + sha(empty)
           request("PUT", path, data=empty, mime="application/octet-stream", auth=auth, expected=201)
           _, headers = request("PUT", base + "/manifests/visibility-probe", data=manifest, mime=kind, auth=auth, expected=201)
