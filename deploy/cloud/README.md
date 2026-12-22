@@ -20,6 +20,20 @@ docker build -t opspilot-v13-ssh:lab deploy/cloud/lab
 - 真实业务演练加 --docpilot <含接入补丁的独立 DocPilot 根目录>，另需 prom/alertmanager:v0.34.1 及 dp020-local:api-web。后者只提供 Python 环境，可用 DocPilot 的 deploy/docker/Dockerfile.api 从该树构建，确认标签空闲再建。演练只读挂载该树的应用、迁移及合成合同辅助代码。使用词法模式、隔离身份和本地 DocumentWorker，跳过完整身份平台、外部模型和消息中间件。等待真实抓取、规则持续时间和通知，预计约 10 分钟。演练容器独立限制业务库停机最多 160 秒。断开工作台后先停业务库，恢复后再入队合成 PDF，暂缓消费，待积压规则触发再恢复隧道和消费。核对原 ID、派发与工单提交时间，用脚本模型诊断数据库故障工单并根据独立停库记录和业务样本结案。加 --browser 从告警中心打开同一工单，加 --extended 继续复核事件与两库恢复。
 - 对同一工作树另加 --labels，用两个合成依赖验证真实 Prometheus 标签改写和 Alertmanager 指纹。此轮不启动业务库。四规则回放与真实故障分开记录。只有实际执行的子集可据 summary.json 判定。中断时按本轮随机项目名与容器标签核对资源，禁止清理其他项目。
 
+## ECS 预检
+
+先在同规格隔离机完成容量对照和恢复。以下为获准窗口内的只读核对清单。留存 UTC 时间、执行人、脱敏指标与结论，不把完整主机清单、地址、日志或令牌上传到 CI。
+
+| 检查 | 执行与通过条件 |
+| --- | --- |
+| 目标和版本 | 核对云账号、地域、实例、主机指纹、`uname -m`、`docker version`、`docker compose version`。发布制品为 linux/amd64。对照 DocPilot 活动清单、受信包指纹、版本和健康结果，确认没有未完成事务、维护门或并行升级 |
+| 容量和备份 | `free -h`、`df -h`、`df -i`、`docker stats --no-stream` 只作现场核对。查历史 OOM、重启、CPU 限流、磁盘增长与业务 P95。确认备份目标、可恢复空间和新库恢复记录，执行文末停止条件 |
+| 网络和监听 | 用 `ip -4 route show table all`、`ss -lnt` 和 Docker 网络 IPAM 核对专网与路由、VPN、现有网桥。检查项目、卷和端口无冲突。遇同名未知资源立即停止，禁止替换。安全组不新增业务、指标、数据库或转发公网入口 |
+| 主机权限 | 分开核对隧道账号、受限发布账号和 DocPilot 维护身份。检查 `sshd -t`、对应账号的生效配置、来源防火墙和固定主机指纹。先验证 Go 可回连工作台、其他来源被拒绝，再接入告警 |
+| 版本配对 | 核对候选与已知健康的镜像摘要、提交、配置清单和迁移版本。确认主机对 GHCR 只有拉取权限。检查独立工单库、调度唯一性和旧站点，记录未完成派发、未知回执及待交通知 |
+
+**首次安装和后续升级分开安排。** [发布工作流](../../.github/workflows/opspilot-release.yml)要求已有健康镜像摘要、对应的主机快照和可用的 DocPilot 维护锁。空主机需另行批准首版镜像构建、按摘要拉取并用同一摘要跑隔离冒烟，核准后才初始化。不要用候选摘要冒充当前版本。首次验收后登记健康摘要与快照摘要，后续每次切换完成后再更新。
+
 ## 云端准备
 
 首次安装、配置迁移和正式接入均需单独批准。先确认 Linux 主机版本、资源余量、专网路由、镜像可拉取及 SSH 权限。使用受保护的 root 目录 /opt/opspilot 存放本目录的受信文件，/etc/opspilot 存放专用材料，权限 0700。下列示例只适用于全新隔离主机。
@@ -63,6 +77,26 @@ DocPilot 仅允许四条规则，重写前保留 resource_service。先盘点已
 3. 从仓库根目录用虚拟环境 Python 运行 scripts/opspilot.py build、check、up。另一终端保持同一环境运行 status 或 down。回退先 down 再 rollback、check、up。此模式无需本机 Go。工作台监听 127.0.0.1:15175，正向 18092 和 19094 分别读取 Go 与 Prometheus。status 中 unavailable 列出断线组件，隧道进程退出后自动重连。本地历史仍可查，远端事件核查失败会阻止结案。
 4. 检查告警中心、事件、队列和工单 ID。默认关闭自动诊断与修复。观察站点原目录、东京同步、端口和任务保持原样。
 
+## 单规则接入
+
+首次建议只接 `ContractServiceUnavailable`。仓库模板按四条规则配置，直接启用会扩大转发范围。下列改动需要在两仓对应的受审配置中完成，并在隔离环境复验。禁止临时编辑线上受信包或冻结快照。
+
+1. **确定范围。** 记录实际来源、租户、属主、服务、环境、版本和启用时间。盘点现有 firing、未决任务与指纹，先处理跨切换时间的实例。固定转发规则不等于仅有一个实例，同一规则不同依赖仍应保留不同指纹。
+2. **冻结前收窄。** OpsPilot 两端的 `routes.json` 只保留 `"rules": ["ContractServiceUnavailable"]`，事件模式为 `off`，Redis 为 `observe`。检查服务登记与凭据一致，先完成 Go 预检、工作台就绪和隧道互通。Prometheus 尚未接网时工作台可能显示远端监控不可用，接入后必须复查。
+3. **限制上游。** 在 DocPilot 受控配置中，将 `prometheus.opspilot.yml` 的三条标签改写分别限制到该规则，保留原依赖到 `resource_service`，其余规则沿用原标签。将 `alertmanager.opspilot.yml` 的子路由改为下列精确匹配。保持根接收器 `local` 和 `send_resolved: true`。样例只适用于 staging，生产必须使用独立 production 配置。
+
+   ```yaml
+   - receiver: opspilot
+     matchers:
+       - 'service="docpilot"'
+       - 'environment="staging"'
+       - 'alertname="ContractServiceUnavailable"'
+   ```
+
+4. **按顺序接入。** DocPilot 的监控配置会改变受信包指纹。按该仓 `deploy/cloud/OPSPILOT.md` 审批旧包和新包及各自清单，准备三个用途分离的令牌，最后启用环境标记。在维护锁内通过 Stack.check 后只重建两个监控服务，复核目标抓取与原接收路径。不得用普通应用发布绕过指纹校验。
+5. **分层核对。** 隔离机用一条允许规则和一条非目标规则同时触发，检查 Alertmanager 接收器分别为 opspilot 和 local。单一测试指纹应得到 1 个实例、1 个派发、1 张同 ID 工单，恢复不新增工单，自动诊断 0 次。生产只观察获准信号，未出现样本则标待验，禁止停库造故障。核对触发和恢复的 UTC 时间、接收响应及最终两库记录。
+6. **决定是否继续。** 在受保护的指标中核对 `opspilot_alerts_accepted_total`、`opspilot_alerts_ignored_total`、`opspilot_dispatch_depth`、`opspilot_oldest_dispatch_seconds`、`opspilot_dispatch_failed` 和 `opspilot_dispatch_receipt_unknown_total`。结合容器重启时间看增量。发现越权、漏单、重复、持续积压、业务退化或原接收路径失效时暂停扩大范围并按下表回退。其余规则逐条单独评审。
+
 ## 受限发布与回退
 
 - 普通推送只跑 Checks。手工从受保护的 release/opspilot 分支运行 [发布工作流](../../.github/workflows/opspilot-release.yml)，仅接受已进入 main 的 SHA。设置仓库变量 OPSPILOT_CURRENT_DIGEST 和 OPSPILOT_CONFIG_SHA256（主机 --freeze 输出），环境 production-opspilot 仅允许该分支且要求有效审批人。配置环境秘密 OPSPILOT_HOST、OPSPILOT_DEPLOY_KEY、OPSPILOT_KNOWN_HOSTS。审批前核对摘要、平台、配置、迁移和回退目标。保留 Actions 审批人和运行记录。
@@ -70,6 +104,15 @@ DocPilot 仅允许四条规则，重写前保留 resource_service。先盘点已
 - 获批后在主机写入一次性 /etc/opspilot/approved.json，五个字符串字段 revision、digest、current、compose、config 分别为 40 位提交、候选和上一健康镜像的 sha256: 摘要、Compose 文件和主机快照清单的 64 位 SHA256。主机清单绑定 Compose、路由与事件内容、挂载来源、目标和只读属性。私密文件只在主机逐字节比较，不在清单或流水线展示值或口令摘要。只支持两镜像均报告 --schema-version 为 3 的同配置原地升级。脚本取得 DocPilot 维护锁，复核维护门、运行镜像、环境、架构和数据库，再仅替换 control。检查 /healthz、/readyz、受保护的 /metrics、积压和回执，主机保留 release.jsonl。工作台离线时只记云端就绪，重连后补验端到端。
 - frozen 目录由 root 在首次安装前生成，禁止原位修改或覆盖。预检、运行和回退均从该目录挂载。审批前核对当前健康摘要、运行环境与实际只读挂载，保留该配对。旧版直接挂载源文件的主机必须先另行安排配置迁移。需要换配置时先暂停发布、备份原材料和快照，在维护锁内停写并将旧快照整体归档，复核源文件后重新冻结、重新建容器并验收。恢复旧配置必须一起恢复原快照与匹配的源文件，重新核对两库和未决 ID。
 - 候选失败时复查数据库兼容性，按旧摘要恢复 Go。兼容性未知、首次安装、配置变更或回退失败时停写核查。暂停上游新增转发，保留监控和待交，核对未决 ID，再撤销监控配置、隧道和新增网络。不要删除数据卷，不让 V1.1 接收器连接版本 3 的库。
+
+### 回退选择
+
+| 场景 | 处理与复核 |
+| --- | --- |
+| 首次安装失败 | 保持 DocPilot 原路径，停止新接入，保留新库、快照与失败记录。无上一健康版本时禁止自动回退 |
+| 同配置 Go 更新失败 | 确认控制库仍为 v3、原镜像与冻结配置匹配，核对发布脚本的回退结果。仅恢复 control，复查只读挂载、依赖容器 ID、就绪和原派发回执。脚本返回失败时不能仅凭日志推断回退成功 |
+| 配置漂移、迁移不兼容或回退失败 | 暂停上游新转发和切换，保留监控、两库与未决任务。在维护窗口内按配套版本恢复，必要时恢复至新库并核对停写点之后的增量 |
+| 整体撤除 | 先恢复 DocPilot 旧包配套的监控配置和 local 接收路径，停用通知但保留待交。确认未恢复实例和未决 ID 的处置，核对原监控与业务健康后再撤新增隧道和空闲专网。保留 SOPilot、原有卷和备份 |
 
 ## 备份与放行
 
