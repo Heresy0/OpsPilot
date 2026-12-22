@@ -1,0 +1,8 @@
+{
+  "routes": [{
+    "tenant_id": "lab", "owner": "operator", "service": "docpilot",
+    "environment": "staging", "version": "v0.2.1", "source": "docpilot-lab",
+    "label_service": "docpilot", "label_environment": "staging", "prefix": "DP_",
+    "rules": ["ContractServiceUnavailable", "ContractBacklog", "DocPilotAsyncBacklog", "ContractDeadLetters"]
+  }]
+}

@@ -110,6 +110,38 @@ class RegisteredProviderTests(unittest.TestCase):
         self.assertFalse(focused.truncated)
         self.assertEqual(focused.evidence[0].payload['granularity'], '5m')
 
+    def test_short_scrape_outage_survives_evidence_limit_and_sparse_read_is_flagged(self):
+        from dataclasses import replace
+        binding = replace(self.binding, observations={**self.binding.observations, 'metrics': {
+            'api_up': {'query': 'min(up)', 'unit': 'boolean'}, 'dead_letters': {'query': 'sum(dlq)', 'unit': 'jobs'}}})
+        # 2026-12-22 UTC，停库联演的 13 个 15 秒采样点。
+        points = [[1797926640+i*15, v] for i, v in enumerate('1000000011111')]
+        snapshot = dict(self.snapshot, start='2026-12-22T07:50:15Z', end='2026-12-22T08:35:15Z',
+                        occurred_at='2026-12-22T08:05:15Z')
+        def reply(request):
+            params = request.url.params
+            series = []
+            if params['query'] == 'min(up)':
+                self.assertEqual(int(params['step']), 15)
+                series = [{'values': points}]
+            return httpx.Response(200, json={'status': 'success', 'data': {'resultType': 'matrix', 'result': series}})
+        for sparse in (False, True):
+            if sparse:
+                points = points[-1:]
+            provider = ServiceRegistry([binding]).provider(snapshot, self.principal)
+            provider.transport = httpx.MockTransport(reply)
+            ex = ToolExecutor(provider, self.principal, provider.ticket().scope, RunContext())
+            result = ex.execute('get_service_metrics', dict(start=snapshot['start'], end=snapshot['end'],
+                                metrics=['api_up', 'dead_letters'], granularity='1m'))
+            self.assertEqual(result.status, 'ok')
+            self.assertTrue(result.truncated)
+            self.assertLessEqual(len(result.model_dump_json()), 12000)
+            self.assertEqual(ex.context.counts['tool_calls'], 1)
+            self.assertEqual({e.payload['value'] for e in result.evidence}, {1} if sparse else {0, 1})
+            self.assertEqual(result.evidence[0].payload['value'], 1)
+            if not sparse:
+                self.assertIn(1797926715, [e.observed_to.timestamp() for e in result.evidence])
+
     def test_unexpected_extra_metric_samples_are_still_reported_as_truncated(self):
         calls = []
         def reply(request):

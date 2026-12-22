@@ -12,7 +12,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 def load_environment():
     """加载项目的环境变量文件，优先采用进程中已显式设置的值。"""
-    load_dotenv(PROJECT_ROOT / '.env', override=False)
+    if os.getenv('OPSPILOT_MODE') != 'workbench':
+        load_dotenv(PROJECT_ROOT / '.env', override=False)
 
 
 @dataclass(frozen=True)

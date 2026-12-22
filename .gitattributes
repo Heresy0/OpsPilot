@@ -5,6 +5,7 @@
 /control/internal/postgres/db/*.go linguist-generated=true
 /control/go.mod text eol=lf
 /control/go.sum text eol=lf
+/deploy/cloud/** text eol=lf
 /scripts/start_opspilot_local.ps1 text eol=crlf
 /scripts/start_tokyo_prometheus_tunnel.ps1 text eol=crlf
 

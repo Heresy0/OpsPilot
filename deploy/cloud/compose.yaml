@@ -1,0 +1,89 @@
+name: opspilot-cloud
+x-common: &common
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: {max-size: 8m, max-file: "3"}
+  security_opt: [no-new-privileges:true]
+  networks: [data]
+services:
+  postgres:
+    <<: *common
+    image: postgres:16-alpine
+    mem_limit: 256m
+    cpus: 0.5
+    command: [postgres, -c, shared_buffers=48MB, -c, max_connections=24, -c, work_mem=2MB]
+    environment:
+      POSTGRES_DB: opspilot_control
+      POSTGRES_USER: opspilot
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?}
+    volumes: [control-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD, pg_isready, -U, opspilot, -d, opspilot_control]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  redis:
+    <<: *common
+    image: redis:8.2.10-alpine
+    user: redis
+    read_only: true
+    cap_drop: [ALL]
+    mem_limit: 256m
+    cpus: 0.25
+    tmpfs: ["/data:rw,noexec,nosuid,size=4m,mode=1777"]
+    command: [redis-server, --aclfile, /run/redis.acl, --save, "", --appendonly, "no", --maxmemory, 128mb, --maxmemory-policy, noeviction]
+    volumes:
+      - ${PRIVATE_DIR:?}/redis.acl:/run/redis.acl:ro
+    healthcheck:
+      test: [CMD-SHELL, 'redis-cli ping | grep -q NOAUTH']
+      interval: 10s
+      timeout: 3s
+      retries: 3
+  control:
+    <<: *common
+    image: ${CONTROL_IMAGE:?}
+    pull_policy: never
+    depends_on:
+      postgres: {condition: service_healthy}
+    networks:
+      data: {}
+      monitor:
+        ipv4_address: 10.253.113.2
+        aliases: [opspilot-control]
+    mem_limit: 128m
+    cpus: 0.5
+    read_only: true
+    cap_drop: [ALL]
+    stop_grace_period: 25s
+    volumes:
+      - ${PRIVATE_DIR:?}/routes.json:/etc/routes.json:ro
+      - ${PRIVATE_DIR:?}/events.json:/etc/events.json:ro
+    environment:
+      OPSPILOT_CONTROL_ADDR: 10.253.113.2:8091
+      OPSPILOT_CONTROL_DSN: postgresql://opspilot:${PG_PASSWORD:?}@postgres:5432/opspilot_control?sslmode=disable&pool_max_conns=4
+      OPSPILOT_BRIDGE_URL: http://${BRIDGE_HOST:-10.253.113.1}:25175
+      OPSPILOT_ROUTES_FILE: /etc/routes.json
+      OPSPILOT_EVENT_MODE: ${EVENT_MODE:-off}
+      OPSPILOT_EVENT_RULES_FILE: /etc/events.json
+      OPSPILOT_HOTSPOT_MODE: ${HOTSPOT_MODE:-observe}
+      OPSPILOT_REDIS_URL: redis://opspilot:${REDIS_PASSWORD:?}@redis:6379/0
+      OPSPILOT_REDIS_NAMESPACE: ${REDIS_NAMESPACE:?}
+      OPSPILOT_ALERT_BATCH_WRITE: "true"
+      OPSPILOT_DISPATCH_WORKERS: "2"
+      DP_ALERT_TOKEN: ${DP_ALERT_TOKEN:?}
+      DP_ALERT_READ_TOKEN: ${DP_ALERT_READ_TOKEN:?}
+      DP_DEPLOYMENT_TOKEN: ${DP_DEPLOYMENT_TOKEN:?}
+      DP_DEPLOYMENT_READ_TOKEN: ${DP_DEPLOYMENT_READ_TOKEN:?}
+      DP_RETRY_TOKEN: ${DP_RETRY_TOKEN:?}
+      DP_BRIDGE_TOKEN: ${DP_BRIDGE_TOKEN:?}
+    healthcheck:
+      test: [CMD, /control, --healthcheck]
+      interval: 5s
+      timeout: 4s
+      retries: 6
+networks:
+  data: {internal: true}
+  monitor: {external: true, name: "${MONITOR_NETWORK:-opspilot-monitor}"}
+volumes:
+  control-data: {}

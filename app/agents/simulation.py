@@ -6,7 +6,8 @@ from langchain_core.messages import AIMessage
 class ScriptedModel:
     json_output = True
 
-    def __init__(self, provider):
+    def __init__(self, provider, *, deployments=False):
+        self.deployments = deployments
         self.provider = provider
         self.reads = 0
 
@@ -28,7 +29,10 @@ class ScriptedModel:
             categories = capabilities.get('registered_log_categories', [])
             if self.reads == 0 and metrics:
                 value = {'kind': 'query', 'question': '读取当前登记指标的实际样本',
-                         'tool': 'get_service_metrics', 'args': {'metrics': metrics[:2]}}
+                         'tool': 'get_service_metrics', 'args': {'metrics': ['api_up'] if self.deployments and 'api_up' in metrics else metrics[:2]}}
+            elif self.deployments and self.reads == 1:
+                value = {'kind': 'query', 'question': '核对故障窗口内的发布和回退记录',
+                         'tool': 'get_recent_changes', 'args': {'category': 'deployment'}}
             elif self.reads <= 1 and categories:
                 value = {'kind': 'query', 'question': '读取登记来源记录',
                          'tool': 'get_service_logs', 'args': {'category': categories[0]}}
@@ -39,7 +43,28 @@ class ScriptedModel:
             options, sources = payload.get('reference_options', []), payload.get('evidence', [])
             choice = next((r for r in options if r['field_path'] == 'message'), None)
             choice = choice or next((r for r in options if r['field_path'] == 'value'), None)
-            if payload.get('event_context') and not choice:
+            releases = {s['evidence_id']: s['payload'] for s in sources
+                        if s['payload'].get('source_type') == 'cicd_deployment'}
+            refs = [r for r in options if r['field_path'] == 'summary' and r['evidence_id'] in releases]
+            api = {s['evidence_id']: s for s in sources if s['payload'].get('metric') == 'api_up'}
+            samples = [r for r in options if r['field_path'] == 'value' and r['evidence_id'] in api]
+            if self.deployments and samples and not refs:
+                samples.sort(key=lambda r: api[r['evidence_id']]['observed_at'])
+                failed = next((r for r in samples if api[r['evidence_id']]['payload']['value'] == 0), None)
+                selected = [failed, samples[-1]] if failed and failed != samples[-1] else samples[-1:]
+                value = {'claims': [{'statement': api[r['evidence_id']]['observed_at'] + ' API 抓取' +
+                                     ('成功' if api[r['evidence_id']]['payload']['value'] else '失败'),
+                                     'refs': [r['reference_id']], 'level': 'trigger'} for r in selected],
+                         'next_steps': [{'action': '独立核对业务库就绪探测与合成任务结果', 'condition': '只读复核',
+                                         'refs': [selected[0]['reference_id']]}],
+                         'gaps': ['抓取状态不能单独确认业务可用性或故障原因。']}
+            elif self.deployments and refs:
+                value = {'claims': [{'statement': releases[r['evidence_id']]['summary'],
+                                     'refs': [r['reference_id']], 'level': 'trigger'} for r in refs[:2]],
+                         'next_steps': [{'action': '比对发布前后的业务样本与依赖探测结果。',
+                                         'refs': [refs[0]['reference_id']]}],
+                         'gaps': ['时间相关性不能确认根因，需独立核实业务恢复。']}
+            elif payload.get('event_context') and not choice:
                 by_id = {row['evidence_id']: row for row in sources}
                 members = [(o['reference_id'], by_id[o['evidence_id']]['payload']) for o in options
                            if o['field_path'] == 'summary' and by_id[o['evidence_id']]['payload'].get('source_type') == 'event_member']

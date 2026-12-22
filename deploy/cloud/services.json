@@ -1,0 +1,19 @@
+{
+  "services": [{
+    "tenant_id": "lab", "users": ["operator"], "service": "docpilot", "environment": "staging", "version": "v0.2.1",
+    "observations": {
+      "alerts": {"url": "http://127.0.0.1:18092", "owner": "operator", "source": "docpilot-lab",
+                 "authorization_env": "DP_ALERT_READ_TOKEN", "retry_env": "DP_RETRY_TOKEN"},
+      "deployments": {"url": "http://127.0.0.1:18092", "authorization_env": "DP_DEPLOYMENT_READ_TOKEN"},
+      "prometheus": {"url": "http://127.0.0.1:19094"},
+      "metrics": {
+        "api_up": {"query": "min(up{job=\"contract-api\"})", "unit": "boolean", "description": "API 抓取结果，失败不能单独确认数据库故障"},
+        "dependency_up": {"query": "min(contract_dependency_up{job=\"contract-api\"})", "unit": "boolean", "description": "已探测依赖的最低可用状态"},
+        "queue_age": {"query": "max(contract_oldest_wait_seconds{job=\"contract-api\"})", "unit": "seconds", "description": "最老排队任务等待时长"},
+        "queue_depth": {"query": "sum(contract_queue_ready{job=\"contract-broker\",dead=\"false\"})", "unit": "jobs", "description": "等待投递消息数"},
+        "dead_letters": {"query": "sum(contract_queue_ready{job=\"contract-broker\",dead=\"true\"})", "unit": "jobs", "description": "待核查死信数，禁止自动清空和重放"},
+        "imports": {"query": "sum(docpilot_import_pending{job=\"docpilot-host\"})", "unit": "jobs", "description": "待导入任务数"}
+      }
+    }
+  }]
+}

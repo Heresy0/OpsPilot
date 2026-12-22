@@ -1,0 +1,26 @@
+name: OpsPilot 云端与工作台联调
+description: 使用一次性密钥和数据库验证指定镜像
+inputs:
+  image:
+    required: true
+    description: 已拉取或本地构建的控制服务镜像
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+        cache: pip
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '24'
+    - shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+      run: |
+        pip install -r requirements.txt
+        npm --prefix front/agent_front ci --no-audit --no-fund
+        npm --prefix front/agent_front run build
+        for image in postgres:16-alpine redis:8.2.10-alpine prom/prometheus:v3.14.0; do docker pull "$image"; done
+        docker build -t opspilot-v13-ssh:lab deploy/cloud/lab
+        python scripts/rehearse_v13.py --image "$IMAGE"

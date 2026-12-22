@@ -101,8 +101,10 @@ class ServiceRegistry:
 
     def provider(self, snapshot, principal):
         from providers.observations import HTTPObservationProvider
-        return (self.provider_factory or HTTPObservationProvider)(
-            self.resolve(snapshot, principal), self.ticket(snapshot, principal), principal)
+        args = self.resolve(snapshot, principal), self.ticket(snapshot, principal), principal
+        if self.provider_factory:
+            return self.provider_factory(*args)
+        return HTTPObservationProvider(*args, occurred_at=snapshot.get('occurred_at'))
 
     @classmethod
     def from_file(cls, path):

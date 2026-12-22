@@ -59,7 +59,9 @@ def publish(draft, reviews, executor, context, failures, stop, events, ticket, d
             pending.append({**data, 'target_id': action.id, 'executable': False, 'review_verdict': 'uncertain',
                             'review_reason': review.issue if review else '尚未审阅'})
     for row in executor.check_results.values():
-        if row['status'] == 'error' or row['truncated']:
+        if row['tool'] == 'get_service_metrics' and row['truncated'] and row['status'] != 'error':
+            gaps.append('指标采样不完整，正常单点不能排除故障。请缩小告警时段，分别核对异常与恢复样本。')
+        elif row['status'] == 'error' or row['truncated']:
             gaps.append(f"{row['tool']}：" + ('查询失败 ' + str(row['error']) if row['status'] == 'error' else '样本截断'))
     gaps.extend(f"{f['stage']}：{f.get('code', 'INVALID_ITEM')}（{f.get('category', 'protocol')}）" for f in unresolved_failures)
     facts = [f.model_dump(mode='json') for f in draft.facts]
