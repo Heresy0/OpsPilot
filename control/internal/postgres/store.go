@@ -26,6 +26,9 @@ var upgradeV3 string
 
 const controlSchemaVersion = 3
 
+// SchemaVersion lets the release gate check compatibility before opening a database.
+func SchemaVersion() int { return controlSchemaVersion }
+
 var ErrSchemaVersion = errors.New("unsupported control schema version")
 
 // Store owns the control database. Set BatchWrite and callbacks before starting workers.

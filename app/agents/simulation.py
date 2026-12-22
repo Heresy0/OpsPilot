@@ -6,7 +6,8 @@ from langchain_core.messages import AIMessage
 class ScriptedModel:
     json_output = True
 
-    def __init__(self, provider):
+    def __init__(self, provider, *, deployments=False):
+        self.deployments = deployments
         self.provider = provider
         self.reads = 0
 
@@ -29,6 +30,9 @@ class ScriptedModel:
             if self.reads == 0 and metrics:
                 value = {'kind': 'query', 'question': '读取当前登记指标的实际样本',
                          'tool': 'get_service_metrics', 'args': {'metrics': metrics[:2]}}
+            elif self.deployments and self.reads == 1:
+                value = {'kind': 'query', 'question': '核对故障窗口内的发布和回退记录',
+                         'tool': 'get_recent_changes', 'args': {'category': 'deployment'}}
             elif self.reads <= 1 and categories:
                 value = {'kind': 'query', 'question': '读取登记来源记录',
                          'tool': 'get_service_logs', 'args': {'category': categories[0]}}
@@ -39,7 +43,16 @@ class ScriptedModel:
             options, sources = payload.get('reference_options', []), payload.get('evidence', [])
             choice = next((r for r in options if r['field_path'] == 'message'), None)
             choice = choice or next((r for r in options if r['field_path'] == 'value'), None)
-            if payload.get('event_context') and not choice:
+            releases = {s['evidence_id']: s['payload'] for s in sources
+                        if s['payload'].get('source_type') == 'cicd_deployment'}
+            refs = [r for r in options if r['field_path'] == 'summary' and r['evidence_id'] in releases]
+            if self.deployments and refs:
+                value = {'claims': [{'statement': releases[r['evidence_id']]['summary'],
+                                     'refs': [r['reference_id']], 'level': 'trigger'} for r in refs[:2]],
+                         'next_steps': [{'action': '比对发布前后的业务样本与依赖探测结果。',
+                                         'refs': [refs[0]['reference_id']]}],
+                         'gaps': ['时间相关性不能确认根因，需独立核实业务恢复。']}
+            elif payload.get('event_context') and not choice:
                 by_id = {row['evidence_id']: row for row in sources}
                 members = [(o['reference_id'], by_id[o['evidence_id']]['payload']) for o in options
                            if o['field_path'] == 'summary' and by_id[o['evidence_id']]['payload'].get('source_type') == 'event_member']

@@ -1,5 +1,7 @@
 name: Checks
-on: [push, pull_request, workflow_dispatch]
+on: [push, pull_request, workflow_dispatch, workflow_call]
+permissions:
+  contents: read
 jobs:
   go-control:
     runs-on: ubuntu-latest
@@ -109,3 +111,12 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m unittest tests.storage.test_v2_postgres tests.storage.test_runbook_pgvector tests.storage.test_checkpoint_recovery tests.storage.test_checkpoint_edges tests.storage.test_checkpoint_exceptions tests.storage.test_followups tests.storage.test_v2_manual_repair tests.api.test_control_bridge.PostgresControlBridgeTests -v
       - run: python -m unittest tests.storage.test_operations tests.storage.test_event_migrations -v
+  cloud-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t opspilot-v13-control:lab control
+      - uses: ./.github/actions/cloud-smoke
+        with:
+          image: opspilot-v13-control:lab

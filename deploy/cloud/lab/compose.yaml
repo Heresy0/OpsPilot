@@ -1,0 +1,83 @@
+# 只能与上级 compose.yaml 叠加，在临时项目中运行。
+services:
+  control:
+    restart: "no"
+    environment:
+      OPSPILOT_DISPATCH_BURST: "1"
+      OPSPILOT_DISPATCH_RATE: "1"
+      OPSPILOT_DISPATCH_STORM_RATE: "1"
+      OPSPILOT_DISPATCH_LOCAL_RATE: "1"
+  tunnel:
+    image: opspilot-v13-ssh:lab
+    networks:
+      monitor: {ipv4_address: 10.253.113.5}
+      edge: {}
+    ports: ["127.0.0.1:${SSH_PORT}:22"]
+    volumes:
+      - ${PRIVATE_DIR}/ssh:/lab:ro
+  prometheus:
+    image: prom/prometheus:v3.14.0
+    networks:
+      monitor: {ipv4_address: 10.253.113.3}
+      business: {}
+    environment: {DP_ENVIRONMENT: staging}
+    volumes:
+      - ${PRIVATE_DIR}/prom:/etc/prometheus:ro
+      - ${PRIVATE_DIR}/prom/read:/run/opspilot/read:ro
+  contract-alertmanager:
+    image: prom/alertmanager:v0.34.1
+    command: [--config.file=/etc/alertmanager/alertmanager.yml, '--cluster.listen-address=']
+    networks:
+      monitor: {ipv4_address: 10.253.113.4}
+    volumes:
+      - ${PRIVATE_DIR}/am:/etc/alertmanager:ro
+      - ${PRIVATE_DIR}/am/write:/run/opspilot/write:ro
+  tickets:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: ${TICKET_PASSWORD}
+      POSTGRES_DB: incident_test
+    networks: [local]
+    ports: ["127.0.0.1:${TICKET_PORT}:5432"]
+  business-db:
+    image: postgres:16-alpine
+    networks: [business]
+    # 在云端容器内限制数据库停机时间，SSH 客户端意外退出也会恢复。
+    entrypoint: [sh, -ec]
+    command:
+      - |
+        /usr/local/bin/docker-entrypoint.sh postgres &
+        wait $$! || true
+        for i in $$(seq 1 160); do
+          test -e /tmp/hold || break
+          sleep 1
+        done
+        exec docker-entrypoint.sh postgres
+    environment:
+      POSTGRES_PASSWORD: ${BUSINESS_PASSWORD}
+      POSTGRES_DB: contracts_test
+    healthcheck:
+      test: [CMD, pg_isready, -U, postgres, -d, contracts_test]
+      interval: 2s
+      retries: 15
+  api:
+    image: dp020-local:api-web
+    networks: [business]
+    depends_on:
+      business-db: {condition: service_healthy}
+    volumes:
+      - ${PRIVATE_DIR}/backend:/app/backend:ro
+      - ${PRIVATE_DIR}/sample.py:/sample.py:ro
+    environment:
+      CONTRACT_DATABASE_URL: postgresql+psycopg://postgres:${BUSINESS_PASSWORD}@business-db:5432/contracts_test
+      CONTRACT_STORAGE_ROOT: /tmp/contracts
+      CONTRACT_OIDC_ISSUER: https://example.invalid
+      CONTRACT_OIDC_JWKS_URL: https://example.invalid/jwks
+      CONTRACT_OIDC_AUDIENCE: contract-workspace
+      CONTRACT_OIDC_FRONTEND_CLIENT_ID: contract-workspace
+      CONTRACT_VECTOR_MODE: lexical
+    command: [sh, -ec, "python -m backend.app.contracts migrate && exec python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --no-access-log"]
+networks:
+  edge: {}
+  local: {}
+  business: {internal: true}
