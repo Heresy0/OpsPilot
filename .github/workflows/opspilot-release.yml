@@ -55,11 +55,7 @@ jobs:
       - name: 仅向已确认私有的包推送
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          gh api users/Heresy0/packages/container/opspilot-control |
-            jq -e '.visibility == "private" and .repository.full_name == "Heresy0/OpsPilot"'
+        run: bash .github/check-opspilot-package.sh
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -68,7 +64,6 @@ jobs:
       - id: build
         run: |
           docker buildx build --platform linux/amd64 --push --metadata-file /tmp/build.json \
-            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$IMAGE:$GITHUB_SHA" control
           digest=$(jq -er '."containerimage.digest"' /tmp/build.json)
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
@@ -108,7 +103,7 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api users/Heresy0/packages/container/opspilot-control --jq .visibility | grep -Fx private
+          bash .github/check-opspilot-package.sh
           url="repos/$GITHUB_REPOSITORY/environments/production-opspilot"
           gh api "$url" | jq -e '.deployment_branch_policy.custom_branch_policies and
             any(.protection_rules[]; .type == "required_reviewers" and (.reviewers | length > 0))'
