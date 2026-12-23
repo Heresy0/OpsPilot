@@ -92,6 +92,7 @@ func api(cfg routing.Route, store Store, heat HotspotReader) http.Handler {
 		alerts := make([]intake.Alert, 0, len(delivery.Alerts))
 		metrics.ObserveBatch(len(delivery.Alerts))
 		metrics.TruncatedEntries.Add(uint64(delivery.TruncatedAlerts))
+		// 一次 Webhook 可以包含多条告警。先逐条匹配路由，整批校验通过后才调用 SaveAlerts。
 		for _, entry := range delivery.Alerts {
 			if !cfg.MatchesAlert(entry.Labels) {
 				continue
@@ -126,6 +127,7 @@ func api(cfg routing.Route, store Store, heat HotspotReader) http.Handler {
 			return
 		}
 		committed = true
+		// accepted 包含重复投递的匹配条目。去重和归组后，实际新增的工单可能更少。
 		metrics.Accepted.Add(uint64(len(alerts)))
 		metrics.Ignored.Add(uint64(len(delivery.Alerts) - len(alerts)))
 		reply(w, http.StatusAccepted, map[string]int{

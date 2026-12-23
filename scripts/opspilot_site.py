@@ -18,14 +18,13 @@ HOME = ROOT / 'tmp' / 'opspilot-v1'
 
 
 def init_observer(home):
-    # A second call must never rotate a running receiver's credentials.
+    # 目录已存在时让 mkdir 报错，避免重复初始化覆盖正在使用的 Redis 凭据。
     directory = home / 'redis'
     directory.mkdir(mode=0o700)
     password = secrets.token_hex(32)
     verifier = hashlib.sha256(password.encode('ascii')).hexdigest()
     (directory / 'observer.password').write_text(password, encoding='ascii')
-    # The observation bucket ends with :observe. Production permits are outside
-    # this user's key patterns even if an operator misconfigures another client.
+    # 观察模式只允许写统计键和 :observe 配额桶，避免误扣实际派发配额。
     (directory / 'redis.acl').write_text(
         'user default off\n'
         f'user opspilot on #{verifier} ~ops:v11:stats:* ~ops:v11:dispatch:sopilot-local:*:observe '
@@ -34,7 +33,8 @@ def init_observer(home):
 
 
 def receiver_settings(home, active, config=None):
-    # Keep opt-in settings tied to the validated package, including on rollback.
+    # 只有当前制品与配置中的 release 一致时才启用批写、共享派发池和 Redis 观察。
+    # 回退到旧制品时先用保守默认值，避免沿用新版本的开关。
     env = dict(OPSPILOT_HOTSPOT_MODE='off', OPSPILOT_REDIS_URL='', OPSPILOT_REDIS_NAMESPACE='',
                OPSPILOT_ALERT_BATCH_WRITE='false', OPSPILOT_DISPATCH_WORKERS='',
                OPSPILOT_DISPATCH_PER_ROUTE='', OPSPILOT_SERVICE_MAX_AUTO_PENDING='0')
@@ -62,7 +62,7 @@ def receiver_settings(home, active, config=None):
 
 def environment():
     config = ROOT / 'config' / 'sopilot'
-    # Older installations keep their identity and model defaults in the checkout.
+    # 仅在整个站点目录不存在时兼容旧布局，避免把新路由与旧凭据拼在一起。
     try:
         config.stat()
     except FileNotFoundError:
@@ -79,9 +79,11 @@ def environment():
             'DEPLOYMENT_TOKEN', 'RETRY_TOKEN'}
     if set(site['tokens']) != keys:
         raise ValueError('missing route credentials')
+    # 清掉终端可能遗留的其他站点设置，再为本站点的子进程准备环境变量。
     for key in list(os.environ):
         if key.startswith(('OPSPILOT_', 'PGSERVICE', 'PGHOST', 'PGPORT', 'PGUSER')):
             os.environ.pop(key)
+    # Go 的 routing.Load 通过 OPSPILOT_ROUTES_FILE 找到路由，再按路由的 prefix 读取令牌。
     os.environ.update({'SOPILOT_'+k: v for k,v in site['tokens'].items()})
     os.environ.update(
         POSTGRES_DSN=site['workbench_dsn'], OPSPILOT_CONTROL_DSN=site['control_dsn'],
@@ -114,4 +116,5 @@ if __name__ == '__main__':
             manifest = HOME / 'release.json'
             active = read_state(manifest)['active'] if manifest.exists() else None
             os.environ.update(receiver_settings(HOME, active, config))
+        # 通用启动器在加载模块时就会读取运行目录和端口，所以必须先准备好环境变量。
         runpy.run_path(str(ROOT/'scripts'/'opspilot.py'), run_name='__main__')

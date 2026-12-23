@@ -46,8 +46,7 @@ func ParseTuning(get func(string) string) (Tuning, error) {
 	return t, nil
 }
 
-// A permit is obtained before Claim. No worker holds a lease while waiting on
-// a rate limiter. Delay is a hint to the scheduler, never a job failure.
+// Gate 在领取任务前检查配额，避免等待限流时占用租约。返回的等待时间不计作派发失败。
 type Gate interface {
 	Permit(context.Context, routing.Scope) (time.Duration, error)
 }
@@ -99,12 +98,11 @@ func NewPool(routes []routing.Route, t Tuning, store Store, gate Gate) *Pool {
 	if p.limit == 0 {
 		p.limit = t.Workers
 		if len(routes) > 1 {
+			// 有多个 worker 时，默认给其他路由至少留一个名额，避免热点服务占满整个池。
 			p.limit = max(1, t.Workers-1)
 		}
 	}
-	// All routes can share one bridge host. Keep enough idle HTTP/1
-	// connections for the configured workers between bursts, without
-	// changing the concurrency limit or the process-wide transport.
+	// 多条路由可能共用同一个工作台。复用空闲连接，减少下一波告警到来时重新建连的开销。
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConnsPerHost = t.Workers
 	for _, r := range routes {
@@ -122,9 +120,7 @@ func (p *Pool) signal() {
 	}
 }
 
-// Only wake as many idle workers as the commit can feed. This is a hint,
-// not an in-memory queue: remote commits, backoff and expired leases are
-// still discovered by polling and every claim goes through the database.
+// Notify 按新增任务数和路由空位唤醒 worker。即使唤醒信号被合并，轮询仍能从数据库领到任务。
 func (p *Pool) Notify(scope routing.Scope, jobs uint64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -141,8 +137,7 @@ func (p *Pool) Notify(scope routing.Scope, jobs uint64) {
 	}
 }
 
-// The mutex protects only the cursor and slot accounting. Redis, PostgreSQL
-// and the HTTP bridge run after it has been released.
+// take 在锁内轮转选择路由并预留名额，释放锁后才访问 Redis、PostgreSQL 和工作台。
 func (p *Pool) take(now time.Time) (*dispatchRoute, uint64, time.Duration) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -165,9 +160,8 @@ func (p *Pool) take(now time.Time) (*dispatchRoute, uint64, time.Duration) {
 	return nil, 0, wait
 }
 
-// Serialize readiness -> permit -> claim within one process and route. Without
-// this, a single new job could consume a token for every idle worker. Release
-// the turn before HTTP so multiple deliveries can still run concurrently.
+// 启用配额检查后，同一路由在本进程内串行检查配额和领取任务，防止多次扣减。
+// 领取后立即允许下一个 worker 取任务，耗时的 HTTP 派发仍可并行。
 func (p *Pool) claimed(r *dispatchRoute) {
 	if p.gate == nil {
 		return
@@ -197,8 +191,8 @@ func (p *Pool) release(r *dispatchRoute, gen uint64, worked bool, delay time.Dur
 		r.generation++
 		r.idleUntil = time.Time{}
 	case gen == r.generation:
-		// Poll as well as waking on local commits to discover remote work,
-		// expired leases, manual retries and scheduled backoff.
+		// 只有 generation 没变，才采纳这次空查询的结果，避免覆盖并发到达的唤醒通知。
+		// 定期轮询也能发现其他实例提交的任务、到期租约和重试。
 		r.idleUntil = now.Add(p.idlePoll)
 	}
 	p.signal()

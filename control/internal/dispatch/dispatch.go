@@ -33,6 +33,7 @@ func claimNext(ctx context.Context, store Store, scope routing.Scope, gate Gate)
 			return nil, wait, err
 		}
 	}
+	// 5 秒限制本次数据库操作。45 秒是领取成功后的任务租约，进程崩溃后其他 worker 可在到期时接手。
 	claimCtx, cancelClaim := context.WithTimeout(ctx, 5*time.Second)
 	job, err := store.Claim(claimCtx, scope, 45*time.Second)
 	cancelClaim()
@@ -64,11 +65,12 @@ func dispatchClaimed(ctx context.Context, store Store, job *Job, bridge Client) 
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		// Let the lease expire if shutdown interrupted an in-flight request.
+		// 停机时可能已建单但未收到回执，等租约到期后用同一任务 ID 重投。
 		return err
 	}
 	updateCtx, cancelUpdate := context.WithTimeout(ctx, 5*time.Second)
 	defer cancelUpdate()
+	// 重试沿用任务 ID，每次领取都换租约令牌。数据库据此拒绝旧 worker 迟到的回执。
 	var err error
 	if reason == "" {
 		err = store.Complete(updateCtx, job.ID, job.LeaseToken)

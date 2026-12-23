@@ -31,7 +31,7 @@ func SchemaVersion() int { return controlSchemaVersion }
 
 var ErrSchemaVersion = errors.New("unsupported control schema version")
 
-// Store owns the control database. Set BatchWrite and callbacks before starting workers.
+// Store 管理控制库连接池。批写开关和提交回调需在接收请求前配置好。
 type Store struct {
 	events      event.Config
 	memberStats memberStatsCache
@@ -52,7 +52,7 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 		pool.Close()
 		return nil, fmt.Errorf("initialize control schema: %w", err)
 	}
-	// Reserve some connections for dispatch, health and the read endpoints.
+	// 限制并发写入，为派发、健康检查和查询留出连接余量。
 	return &Store{pool: pool, writers: make(chan struct{}, max(1, min(12, int(pool.Config().MaxConns)-2)))}, nil
 }
 
@@ -62,6 +62,7 @@ func bootstrapStore(ctx context.Context, pool *pgxpool.Pool) error {
 		return err
 	}
 	defer tx.Rollback(ctx)
+	// 多个接收器可能同时启动。先取得事务级咨询锁，再检查版本，避免重复执行同一轮迁移。
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(2043579234, 1)"); err != nil {
 		return err
 	}

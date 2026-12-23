@@ -4,6 +4,7 @@
 )
 $ErrorActionPreference = 'Stop'
 $Action = $Action.ToLowerInvariant()
+# 查看和校验可以遍历两个站点，启停必须明确指定一个，避免误操作另一套服务。
 if (!$Site -and $Action -in 'up', 'down') {
     throw "请指定一个站点，例如 .\ops.ps1 $Action sopilot 或 .\ops.ps1 $Action docpilot"
 }
@@ -27,6 +28,7 @@ foreach ($name in $sites) {
         $state = if (Test-Path -LiteralPath $path) {
             Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
         }
+        # 与 opspilot.py 的 state() 保持一致。心跳有效时，即使是 degraded 也由原进程负责恢复。
         $age = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $state.heartbeat
         $status = if (!$state) { '尚未启动' } elseif ($age -ge 20) { '心跳已过期' } else { $state.status }
         if ($Action -eq 'status' -or $status -in 'ready', 'starting', 'degraded') {
@@ -36,6 +38,7 @@ foreach ($name in $sites) {
         }
     }
 
+    # SOPilot 复用登录任务来等待 Docker 就绪。DocPilot 由自己的启动器管理工作台和 SSH 隧道。
     if ($local -and $Action -eq 'up') {
         $task = Get-ScheduledTask -TaskName 'OpsPilot Local Startup'
         if ($task.State -eq 'Running') {

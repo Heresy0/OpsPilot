@@ -49,6 +49,7 @@ def release():
     return HOME/'releases'/name
 
 
+# 有发布清单时，后端、前端和本机接收器使用同一份制品，工作区改动不会直接替换它们。
 ACTIVE = release()
 sys.path.insert(0,str(ACTIVE/'app' if MANIFEST.exists() else ROOT/'app'))
 DIST = ACTIVE/'dist' if MANIFEST.exists() else WEB/'dist'
@@ -124,6 +125,7 @@ def child(name, command):
     log = HOME / (name+'.log')
     if log.exists() and log.stat().st_size > 2_000_000:
         os.replace(log, log.with_suffix('.previous.log'))
+    # 每个子进程单独裁剪环境变量，避免把数据库或模型凭据传给 SSH 隧道和同步进程。
     env = os.environ.copy()
     if name != 'control':
         env.pop('OPSPILOT_REDIS_URL', None)
@@ -262,6 +264,7 @@ def supervise():
     version = dict(go='remote' if REMOTE else hashlib.sha256(exe.read_bytes()).hexdigest()[:12],python=implementation_version()[:12],
                    web=hashlib.sha256((DIST/'index.html').read_bytes()).hexdigest()[:12])
     processes = {}
+    # 两种部署都在本机运行工作台。独立工作台通过隧道访问云端 Go，无需再启动本机接收器。
     commands = {'web':[sys.executable,str(Path(__file__).resolve()),'serve']}
     if REMOTE:
         commands['tunnel'] = opspilot_tunnel.command(HOME, PORT, ADDR, PROM)
@@ -308,8 +311,8 @@ def supervise():
                     if name == 'relay':
                         try:
                             relay = read_state(HOME/'relay.json')
-                            # Windows venv launchers have a different PID than their interpreter.
-                            # Only use heartbeats emitted after the current child was started.
+                            # Windows 虚拟环境启动器与解释器的 PID 可能不同。
+                            # 用启动时间排除上一个同步进程留下的心跳。
                             if (relay['timestamp'] < relay_started or relay['state'] != 'ready'
                                     or not 0 <= time.time()-relay['timestamp'] <= 55):
                                 missing.append(name)

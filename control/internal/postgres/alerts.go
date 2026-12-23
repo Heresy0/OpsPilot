@@ -89,8 +89,7 @@ func alertArgs(scope routing.Scope, alert intake.Alert) []any {
 }
 
 func orderAlerts(alerts []intake.Alert) []intake.Alert {
-	// Lock occurrences in a consistent order across overlapping batches. Keep
-	// the sender's order when the batch contains updates for the same occurrence.
+	// 不同批次按相同顺序加锁，减少死锁。同一告警实例的多次更新则保留发送顺序。
 	ordered := slices.Clone(alerts)
 	slices.SortStableFunc(ordered, func(a, b intake.Alert) int {
 		if a.Fingerprint != b.Fingerprint {
@@ -103,6 +102,7 @@ func orderAlerts(alerts []intake.Alert) []intake.Alert {
 
 func (s *Store) SaveAlerts(ctx context.Context, scope routing.Scope, alerts []intake.Alert) error {
 	received := intake.ReceivedAt(ctx)
+	// writers 是有容量的通道。写入占一个名额，返回时释放，满载时最多等待一秒。
 	timer := time.NewTimer(time.Second)
 	defer timer.Stop()
 	select {
@@ -119,8 +119,7 @@ func (s *Store) SaveAlerts(ctx context.Context, scope routing.Scope, alerts []in
 	}
 	route := s.events[scope]
 	if route == nil {
-		// A legacy single-source configuration has no event owner. A
-		// conflict still needs the membership check below, never an upsert.
+		// 旧版单来源配置没有归组策略，遇到重复实例时仍需核对它是否属于历史事件。
 		route = &event.Route{}
 	}
 	if s.BatchWrite && len(alerts) == 1 && alerts[0].Status == "firing" {
@@ -147,13 +146,11 @@ func independentFirings(route *event.Route, ordered []intake.Alert) bool {
 	return true
 }
 
-// The independent path never updates an occurrence. If any key already
-// exists, roll back the whole batch before reserving it in saveGrouped.
-// A singleton conflict is a no-op. Errors (including uncertain commits)
-// never fall back. Only the final committed result can update counters.
+// insertIndependent 只插入全新的独立告警。遇到已有实例就放弃整批快速写入，
+// 返回 false, nil 让 saveGrouped 核对归属。提交结果不确定时直接返回错误，避免再次写入。
 func (s *Store) insertIndependent(ctx context.Context, scope routing.Scope, ordered []intake.Alert, received time.Time) (bool, error) {
 	if s.BatchWrite && len(ordered) == 1 {
-		// The statement is the transaction. Exec waits for its commit.
+		// 单条 SQL 自成事务，Exec 成功返回时已经提交。
 		tag, err := s.pool.Exec(ctx, saveAlertSQL, alertArgs(scope, ordered[0])...)
 		if err != nil {
 			var dbErr *pgconn.PgError

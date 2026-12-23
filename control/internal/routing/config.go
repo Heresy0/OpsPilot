@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 )
 
+// Scope 表示平台登记的告警来源和服务版本，实际收到的监控标签由 Route 单独匹配。
 type Scope struct {
 	Source, Service, Environment, Version string
 }
@@ -21,6 +22,7 @@ var namePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,80}$`)
 
 func ValidName(s string) bool { return namePattern.MatchString(s) }
 
+// Route 是接收器运行时使用的完整路由。含凭据的字段用 json:"-" 排除在 JSON 序列化之外。
 type Route struct {
 	Address, BridgeURL                 string
 	DSN, BridgeToken                   string `json:"-"`
@@ -44,6 +46,7 @@ func LoadSingle() (Route, error) {
 	return Parse(os.Getenv)
 }
 
+// Parse 只负责构造和校验一条路由。调用方传入取值函数，让两种配置来源共用同一套校验。
 func Parse(get func(string) string) (Route, error) {
 	cfg := Route{
 		Address:        get("OPSPILOT_CONTROL_ADDR"),
@@ -130,6 +133,7 @@ func Parse(get func(string) string) (Route, error) {
 	return cfg, nil
 }
 
+// MatchesAlert 仅在缺少 service 标签时才允许用 job 匹配，避免用 job 绕过明确的服务归属。
 func (cfg Route) MatchesAlert(labels map[string]string) bool {
 	_, additional := cfg.AdditionalAlertNames[labels["alertname"]]
 	if (labels["alertname"] != cfg.AlertName && !additional) || labels["environment"] != cfg.LabelEnv {
