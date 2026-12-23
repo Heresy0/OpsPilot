@@ -6,33 +6,34 @@
 
 ## 常驻实例
 
-本节用于已经部署过 OpsPilot 的 Windows 主机。V1.1 原地升级沿用 `tmp/opspilot-v1/` 目录和登录任务。新检出的仓库不含站点密钥、登录任务或运行数据。首次搭建完整服务请按[常驻实例准备](https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/runbooks/OpsPilot-V1.0运行手册.md#常驻实例准备)配置。
+在已经部署过 OpsPilot 的 Windows 主机上，从仓库根目录使用 [ops.ps1](ops.ps1)。两套站点的 JSON 配置分别放在 `config/sopilot/` 和 `config/docpilot/`，见[配置文件索引](config/README.md)。
 
 ```powershell
-Test-Path -LiteralPath 'tmp/opspilot-v1/enabled'
-Get-ScheduledTask -TaskName 'OpsPilot Local Startup' -ErrorAction SilentlyContinue
+.\ops.ps1                  # 查看已安装站点的心跳和地址
+.\ops.ps1 check            # 校验下次启动使用的配置，不启动服务
+.\ops.ps1 up sopilot       # 通过原有 Windows 登录任务启动常驻站点
+.\ops.ps1 up docpilot      # 通过本机 workbench.py 启动独立工作台和隧道
 ```
 
-如果标记和任务都存在，可以查看监督进程和同步进程的状态。
+查看和校验都可指定单个站点，如 `.\ops.ps1 check docpilot`。启停必须指定站点。启动命令返回后再运行 `.\ops.ps1` 确认 `ready`。维护前先核对待派发、排队、诊断和审批状态，再按需执行 `.\ops.ps1 down sopilot` 或 `.\ops.ps1 down docpilot`。SOPilot 重新启动前需等登录任务回到 Ready。
 
-```powershell
-.\.venv\Scripts\python.exe scripts/opspilot_site.py status
-```
+新检出的仓库不含站点密钥、登录任务或 DocPilot 的本机启动器。首次安装见[常驻实例准备](https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/runbooks/OpsPilot-V1.0运行手册.md#常驻实例准备)和[独立工作台准备](deploy/cloud/README.md#ssh-与-windows-工作台)。
 
 | 入口 | 检查内容 |
 | --- | --- |
 | [工作台](http://127.0.0.1:5174/) · [告警中心](http://127.0.0.1:5174/#/alerts) · [诊断队列](http://127.0.0.1:5174/#/operations) | 使用已有 operator 身份，核对服务登记、派发状态及原工单 |
 | [后端就绪检查](http://127.0.0.1:5174/readyz) · [控制服务就绪检查](http://127.0.0.1:8091/readyz) | 验证本机组件。上游连接另看 `relay.json` 的 `state`、`last_success`、`healthy_rules` |
-| `tmp/opspilot-startup.log` 和 `tmp/opspilot-v1/` | 排查启动和各进程日志。运行目录还保存制品、站点配置、转发进度和备份，请保留 |
+| [DocPilot 工作台](http://127.0.0.1:15175/) | 独立工作台和隧道的进程状态见 `tmp/opspilot-docpilot/status.json` |
+| `tmp/opspilot-startup.log` 和 `tmp/opspilot-v1/` | 排查启动和各进程日志。运行目录还保存制品、转发进度和备份，请保留 |
 
-[登录启动脚本](scripts/start_opspilot_local.ps1) 在启用标记存在时启动 [站点入口](scripts/opspilot_site.py)。维护前核对待派发、排队、诊断和审批状态。需要停服时运行 `.\.venv\Scripts\python.exe scripts/opspilot_site.py down`。确认任务回到 Ready 后用 `Start-ScheduledTask -TaskName 'OpsPilot Local Startup'` 启动。若部署主机另有 `OpsPilot-V1.1本机部署记录.md`，其中包含本机备份位置和回退记录。
+[登录启动脚本](scripts/start_opspilot_local.ps1) 检测到 `tmp/opspilot-v1/enabled` 后启动 [SOPilot 站点入口](scripts/opspilot_site.py)。用 `.\.venv\Scripts\python.exe scripts/opspilot_site.py status` 查看详细心跳和同步进度。
 
 ### V1.1 常驻观察模式
 
 当前安装通过 [Redis 独立容器](docker-compose.observer.yml) 观察热点，绑定 `127.0.0.1:16379`。批写已开启，派发池有 2 个 Worker。工作台只显示预计配额，接收器不按 Redis 结果延后交付。变更开关、重新绑定制品和故障回退见 [Windows 站点配置](https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/runbooks/OpsPilot-V1.1运行手册.md#8-windows-站点配置)。
 
 ```powershell
-.\.venv\Scripts\python.exe scripts/opspilot_site.py check
+.\ops.ps1 check sopilot
 docker compose -f docker-compose.observer.yml ps
 Invoke-RestMethod -Uri 'http://127.0.0.1:8091/readyz'
 ```
@@ -48,7 +49,7 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8091/readyz'
 需要核对正式数据源且已有只读访问权限时，使用运行中实例的登记副本。
 
 ```powershell
-.\.venv\Scripts\python.exe scripts/probe_registered_service.py --services-file tmp/opspilot-v1/services.json --service sopilot-tokyo --environment production --minutes 1440 --output output/sopilot-tokyo-observability.json
+.\.venv\Scripts\python.exe scripts/probe_registered_service.py --services-file config/sopilot/services.json --service sopilot-tokyo --environment production --minutes 1440 --output output/sopilot-tokyo-observability.json
 ```
 
 探针核对三个工作区的 HTTPS 就绪端点、最近 5 分钟内的指标样本和指定窗口里的已登记日志。查看 `checks`、`validated_references` 和 `gaps`。空日志、未配置的业务数据源和检查范围限制均会保留。只读探针不调用模型、不创建工单、不执行修复。

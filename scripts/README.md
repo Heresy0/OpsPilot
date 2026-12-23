@@ -15,7 +15,7 @@ $env:PYTHONPATH='app;.'
 .\.venv\Scripts\python.exe main.py --fake --case case_001 --output output/v2-demo
 ```
 
-首次安装和普通开发环境见[本地启动说明](../README_LOCAL.md)。已部署站点用 `.\.venv\Scripts\python.exe scripts/opspilot_site.py status` 查看状态。历史演示使用的 8176 端口和只读复核步骤见[早期 v2 演示](../examples/current-v2.md#只读核验现有演示)。
+首次安装和普通开发环境见[本地启动说明](../README_LOCAL.md)。已部署站点用 [`.\ops.ps1`](../ops.ps1) 查看状态，`.\ops.ps1 check` 校验[本机配置](../config/README.md)。历史演示使用的 8176 端口和只读复核步骤见[早期 v2 演示](../examples/current-v2.md#只读核验现有演示)。
 
 ## 平台运行与隔离验收
 

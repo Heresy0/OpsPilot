@@ -1,6 +1,5 @@
 """Start a provisioned, loopback-only Windows installation without secrets on command lines."""
 import hashlib
-import json
 import os
 from pathlib import Path
 import re
@@ -34,12 +33,12 @@ def init_observer(home):
         encoding='ascii', newline='\n')
 
 
-def receiver_settings(home, active):
+def receiver_settings(home, active, config=None):
     # Keep opt-in settings tied to the validated package, including on rollback.
     env = dict(OPSPILOT_HOTSPOT_MODE='off', OPSPILOT_REDIS_URL='', OPSPILOT_REDIS_NAMESPACE='',
                OPSPILOT_ALERT_BATCH_WRITE='false', OPSPILOT_DISPATCH_WORKERS='',
                OPSPILOT_DISPATCH_PER_ROUTE='', OPSPILOT_SERVICE_MAX_AUTO_PENDING='0')
-    path = home / 'v11.local.json'
+    path = (config or home) / 'v11.local.json'
     if not path.exists():
         return env
     options = read_state(path)
@@ -62,7 +61,18 @@ def receiver_settings(home, active):
 
 
 def environment():
-    site = json.loads((HOME/'site.json').read_text(encoding='utf-8'))
+    config = ROOT / 'config' / 'sopilot'
+    # Older installations keep their identity and model defaults in the checkout.
+    try:
+        config.stat()
+    except FileNotFoundError:
+        config = HOME
+        auth = ROOT / '.auth.local.json'
+    else:
+        auth = config / 'auth.json'
+        read_state(config / 'config.json')
+        os.environ['CONFIG_PATH'] = str(config / 'config.json')
+    site = read_state(config / 'site.json')
     if not all(isinstance(site[k], str) and site[k] for k in ('workbench_dsn', 'control_dsn', 'ssh_config')):
         raise ValueError('incomplete local deployment')
     keys = {'ALERT_TOKEN', 'BRIDGE_TOKEN', 'ALERT_READ_TOKEN', 'DEPLOYMENT_READ_TOKEN',
@@ -75,17 +85,17 @@ def environment():
     os.environ.update({'SOPILOT_'+k: v for k,v in site['tokens'].items()})
     os.environ.update(
         POSTGRES_DSN=site['workbench_dsn'], OPSPILOT_CONTROL_DSN=site['control_dsn'],
-        INCIDENT_SERVICES_FILE=str(HOME/'services.json'), INCIDENT_AUTH_FILE=str(ROOT/'.auth.local.json'),
-        OPSPILOT_ROUTES_FILE=str(HOME/'routes.json'), OPSPILOT_AUTOMATION_FILE='', OPSPILOT_DRILL='',
+        INCIDENT_SERVICES_FILE=str(config / 'services.json'), INCIDENT_AUTH_FILE=str(auth),
+        OPSPILOT_ROUTES_FILE=str(config / 'routes.json'), OPSPILOT_AUTOMATION_FILE='', OPSPILOT_DRILL='',
         OPSPILOT_HOME=str(HOME), OPSPILOT_PORT='5174', OPSPILOT_CONTROL_ADDR='127.0.0.1:8091',
         OPSPILOT_BRIDGE_URL='http://127.0.0.1:5174', OPSPILOT_DB_CONTAINER='it-incident-local-postgres-1',
         OPSPILOT_TOKYO_SSH_CONFIG=site['ssh_config'], INCIDENT_WORKER_RULE='',
         INCIDENT_CHECKPOINT_MODE='postgres_v1', INCIDENT_MAX_CONCURRENCY='2',
         OPSPILOT_SERVICE_CONCURRENCY='1', OPSPILOT_MAX_PENDING='100', PYTHONUTF8='1')
+    return config
 
 
 if __name__ == '__main__':
-    environment()
     if sys.argv[1:] == ['init-observer']:
         init_observer(HOME)
     elif sys.argv[1:] == ['status']:
@@ -99,8 +109,9 @@ if __name__ == '__main__':
                 age = time.time() - state.get('timestamp', state.get('heartbeat', 0))
                 print(file, 'stale' if age > (55 if file == 'relay.json' else 20) else 'current', state)
     else:
+        config = environment()
         if sys.argv[1:] in (['up'], ['check']):
             manifest = HOME / 'release.json'
             active = read_state(manifest)['active'] if manifest.exists() else None
-            os.environ.update(receiver_settings(HOME, active))
+            os.environ.update(receiver_settings(HOME, active, config))
         runpy.run_path(str(ROOT/'scripts'/'opspilot.py'), run_name='__main__')

@@ -1,12 +1,59 @@
 """Check the Windows installation settings without reading the live site."""
 import hashlib
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
+from scripts import opspilot_site
 from scripts.opspilot_site import init_observer, receiver_settings
+
+
+class SiteConfigTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.home = self.root / 'tmp' / 'opspilot-v1'
+        self.home.mkdir(parents=True)
+        self.config = self.root / 'config' / 'sopilot'
+        self.enterContext(patch.multiple(opspilot_site, ROOT=self.root, HOME=self.home))
+        self.enterContext(patch.object(os, 'environ', {}))
+        names = ('ALERT', 'BRIDGE', 'ALERT_READ', 'DEPLOYMENT_READ', 'DEPLOYMENT', 'RETRY')
+        self.site = dict(workbench_dsn='workbench', control_dsn='control', ssh_config='ssh',
+                         tokens={name + '_TOKEN': 'test' for name in names})
+        (self.home / 'site.json').write_text(json.dumps(self.site))
+
+    def test_existing_installation_keeps_legacy_paths(self):
+        (self.root / 'config' / 'docpilot').mkdir(parents=True)
+        self.assertEqual(opspilot_site.environment(), self.home)
+        self.assertEqual(os.environ['INCIDENT_AUTH_FILE'], str(self.root / '.auth.local.json'))
+        self.assertEqual(os.environ['OPSPILOT_ROUTES_FILE'], str(self.home / 'routes.json'))
+        self.assertNotIn('CONFIG_PATH', os.environ)
+
+    def test_partial_config_does_not_pick_up_legacy_site(self):
+        self.config.mkdir(parents=True)
+        (self.config / 'config.json').write_text('{}')
+        with self.assertRaises(FileNotFoundError) as error:
+            opspilot_site.environment()
+        self.assertEqual(Path(error.exception.filename), self.config / 'site.json')
+
+    def test_config_moves_but_runtime_and_redis_credentials_stay_in_place(self):
+        self.config.mkdir(parents=True)
+        (self.config / 'site.json').write_text(json.dumps(dict(self.site, control_dsn='new')))
+        (self.config / 'config.json').write_text('{}')
+        options = dict(release='active', mode='observe', workers=2, batch_write=True)
+        (self.config / 'v11.local.json').write_text(json.dumps(options))
+        init_observer(self.home)
+        config = opspilot_site.environment()
+        self.assertEqual(os.environ['OPSPILOT_HOME'], str(self.home))
+        self.assertEqual(os.environ['OPSPILOT_CONTROL_DSN'], 'new')
+        for key, name in [('CONFIG_PATH', 'config.json'), ('INCIDENT_AUTH_FILE', 'auth.json'),
+                          ('OPSPILOT_ROUTES_FILE', 'routes.json'), ('INCIDENT_SERVICES_FILE', 'services.json')]:
+            self.assertEqual(os.environ[key], str(self.config / name))
+        self.assertEqual(receiver_settings(self.home, 'active', config)['OPSPILOT_HOTSPOT_MODE'], 'observe')
+        self.assertEqual(receiver_settings(self.home, 'older', config)['OPSPILOT_HOTSPOT_MODE'], 'off')
 
 
 class SiteObserverTests(unittest.TestCase):

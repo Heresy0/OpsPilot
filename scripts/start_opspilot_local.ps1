@@ -81,17 +81,6 @@ try {
     Set-Location -LiteralPath $root
     Write-StartupLog 'Starting the local OpsPilot workbench.'
     if (-not (Test-Path -LiteralPath $python)) { throw 'The OpsPilot virtual environment is missing.' }
-    $backendPort = @'
-import os
-from local_run import load_local_env
-
-load_local_env()
-if os.getenv('HOST', '127.0.0.1') != '127.0.0.1':
-    raise SystemExit('Expected a loopback OpsPilot backend.')
-print(int(os.getenv('PORT', '8003')))
-'@ | & $python -
-    if ($LASTEXITCODE -ne 0) { throw 'Cannot load the local OpsPilot backend settings.' }
-
     $docker = (Get-Command docker.exe).Source
     $dockerContext = & $docker context show
     if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the Docker context.' }
@@ -108,9 +97,6 @@ print(int(os.getenv('PORT', '8003')))
     }
     $site = Join-Path $logDirectory 'opspilot-v1'
     if (Test-Path -LiteralPath (Join-Path $site 'enabled') -PathType Leaf) {
-        if (-not (Test-Path -LiteralPath (Join-Path $site 'site.json') -PathType Leaf)) {
-            throw 'OpsPilot deployment settings are missing.'
-        }
         Write-StartupLog 'Starting the installed OpsPilot supervisor on 127.0.0.1:5174 with the local SOPilot relay.'
         $env:PYTHONUTF8 = '1'
         $supervisor = Start-Process -FilePath $python -ArgumentList @('-u', 'scripts/opspilot_site.py', 'up') `
@@ -121,6 +107,18 @@ print(int(os.getenv('PORT', '8003')))
         Write-StartupLog 'OpsPilot supervisor exited cleanly.'
         return
     }
+    # Only the development servers use local_run.py and the separate backend port.
+    $backendPort = @'
+import os
+from local_run import load_local_env
+
+load_local_env()
+if os.getenv('HOST', '127.0.0.1') != '127.0.0.1':
+    raise SystemExit('Expected a loopback OpsPilot backend.')
+print(int(os.getenv('PORT', '8003')))
+'@ | & $python -
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot load the local OpsPilot backend settings.' }
+
     & $docker --context $dockerContext compose -f $composeFile up -d --no-deps --no-recreate --wait --wait-timeout 90 postgres
     if ($LASTEXITCODE -ne 0) { throw 'The local OpsPilot PostgreSQL container did not become ready.' }
     & $python local_run.py check | Out-Null

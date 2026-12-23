@@ -7,7 +7,7 @@
 - 先看 `git status -sb`、`git diff` 和 `git diff --cached`。保留用户已有改动，按任务范围选择要提交的文件。
 - 从仓库根目录运行命令。Windows 使用 `.\.venv\Scripts\python.exe`，Linux 使用对应虚拟环境的 `python`。Python 3.12 的依赖见 `requirements.txt`，MCP 另用 `requirements-mcp.txt`。Go 1.26+ 模块在 `control/`，前端锁文件在 `front/agent_front/`。
 - 发现 `tmp/opspilot-v1/enabled` 时，先运行 `.\.venv\Scripts\python.exe scripts/opspilot_site.py status`。常驻站点使用工作台 5174、接收器 8091 和独立服务登记，观察用 Redis 绑定 `127.0.0.1:16379`。日常开发隔离目录、端口、数据库和 Redis。每个工单库只运行一个 Python 调度实例。
-- 通用启动器 `scripts/opspilot.py` 读取环境变量。[Windows 站点](README.md#文档导航)通过 `scripts/opspilot_site.py` 读取本机配置，`v11.local.json` 绑定对应制品。核对运行版本时查看站点状态和 `release.json`，工作区和已部署制品可能不同。
+- 通用启动器 `scripts/opspilot.py` 读取环境变量。[Windows 站点](README_LOCAL.md#常驻实例)用 `.\ops.ps1` 查看状态、`.\ops.ps1 check` 校验配置。[本机配置](config/README.md)按站点放在 `config/sopilot/` 和 `config/docpilot/`，勿提交。SOPilot 的 `v11.local.json` 绑定对应制品。运行版本以各站点状态和 `release.json` 为准。
 - V1.2 和 V1.3 沿用 `autonomous_v2` 诊断引擎。优先沿用现有 FastAPI、Go、PostgreSQL 和 Vue 3 实现。用户界面、操作提示和项目说明使用中文，接口字段、状态码和命令保留原名。
 
 ## 多会话协作

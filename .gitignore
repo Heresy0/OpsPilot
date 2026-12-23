@@ -33,6 +33,9 @@ htmlcov/
 # Includes .auth.local.json, .demo-credentials.local.json and services.local.json
 *.local.json
 /site.json
+# Installed Windows sites. Only the directory guide is shared.
+/config/*
+!/config/README.md
 
 # Frontend dependencies and generated files
 node_modules/

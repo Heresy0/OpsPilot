@@ -188,7 +188,7 @@ T01～T12 功能验收通过。V1.2 的 30 轮性能测试达标，V1.1 基线�
 | --- | --- | --- | --- |
 | 独立工作台 | 同源 `15175` | SSH 正向 `18092`，Prometheus `19094` | [工作台准备](deploy/cloud/README.md#ssh-与-windows-工作台) |
 | 新建单机实例 | 同源 `15175` | `18092` | [scripts/opspilot.py](scripts/opspilot.py) |
-| 已配置的 Windows 实例 | 同源 `5174` | `8091` | [scripts/opspilot_site.py](scripts/opspilot_site.py) 和登录任务 |
+| 已配置的 Windows 实例 | 同源 `5174` | `8091` | [ops.ps1](ops.ps1) 和登录任务，见[本机启停](README_LOCAL.md#常驻实例) |
 | 前后端分离开发 | Vite `5174`，API 默认 `8003` | 另行配置 | [local_run.py](local_run.py) |
 
 下方命令仅适用于单机实例。独立工作台与单机实例使用相同默认端口，并行时须调整端口和对应登记。单机从源码构建需要 Python 3.12、Go 1.26+、Node.js 和 PostgreSQL。先准备[运行手册][V1.0运行手册-常驻实例准备]里的数据库、身份、路由和环境变量。Redis 默认关闭。并发、批量写入与热点统计的配置见 [V1.1 运行手册][V1.1运行手册]。新建实例可使用以下命令，`OPSPILOT_HOME` 需指向独立目录。
@@ -225,7 +225,7 @@ V1.3 云端手册随当前分支维护，早期运行手册和验收记录指向
 | 诊断与知识 | [补充信息与关联诊断](examples/followup-diagnosis.md) · [手册与 pgvector](examples/runbook-rag.md) · [LangGraph 迁移](examples/langgraph-migration.md) |
 | 结果复核 | [实验设计与复现](evals/rca-cross-case-validation-20261018.json) · [历史演示与验收记录](examples/current-v2.md) |
 
-本机的 `tmp/opspilot-v1/` 存放常驻制品、配置和备份，`output/` 存放原始报告，`logs/` 存放日志。这些目录和本机凭据不随仓库分发。
+[本机部署配置](config/README.md)按站点放在 `config/` 下。`tmp/opspilot-v1/` 和 `tmp/opspilot-docpilot/` 保存各自的制品和运行数据，`output/` 存放原始报告，`logs/` 存放日志。本机配置、凭据和运行数据不随仓库分发。
 
 [V1.0运行手册-先跑隔离验证]: https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/runbooks/OpsPilot-V1.0运行手册.md#先跑隔离验证
 [V1.2运行手册-1-重放一组告警]: https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/runbooks/OpsPilot-V1.2运行手册.md#1-重放一组告警
