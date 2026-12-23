@@ -69,6 +69,35 @@ func TestAlertIntakeChecksLabelsAndCommitsBeforeAck(t *testing.T) {
 	}
 }
 
+func TestSharedWebhookSeparatesServicesWithSameRule(t *testing.T) {
+	routes := make([]routing.Route, 0, 2)
+	for _, name := range []string{"orders", "payments"} {
+		routes = append(routes, routing.Route{
+			Scope:        routing.Scope{Service: name, Environment: "staging", Source: name + "-lab", Version: "v1"},
+			LabelEnv:     "staging",
+			AlertName:    "ApiDown",
+			LabelService: name,
+			AlertToken:   name + "-write",
+		})
+	}
+	store := &intakeStub{}
+	handler := New(routes, store, nil)
+	const path = "/api/v1/webhooks/alertmanager"
+	const body = `{"alerts":[
+		{"status":"firing","labels":{"service":"orders","environment":"staging","alertname":"ApiDown"},"fingerprint":"aaa","startsAt":"2026-12-11T09:00:00Z"},
+		{"status":"firing","labels":{"service":"payments","environment":"staging","alertname":"ApiDown"},"fingerprint":"bbb","startsAt":"2026-12-11T09:00:00Z"}]}`
+	for i, route := range routes {
+		got := testkit.Perform(handler, "POST", path, route.AlertToken, body)
+		if got.Code != http.StatusAccepted || store.scope != route.Scope || len(store.alerts) != 1 ||
+			store.alerts[0].Fingerprint != []string{"aaa", "bbb"}[i] {
+			t.Fatalf("unexpected routing for %s: %d", route.Scope.Service, got.Code)
+		}
+	}
+	if got := testkit.Perform(handler, "POST", path, "unknown", body); got.Code != http.StatusUnauthorized {
+		t.Fatalf("unknown source returned %d", got.Code)
+	}
+}
+
 func TestAlertIntakeUsesAllowedJobsOnlyWithoutServiceLabel(t *testing.T) {
 	const path = "/api/v1/webhooks/alertmanager"
 	for _, tc := range []struct {

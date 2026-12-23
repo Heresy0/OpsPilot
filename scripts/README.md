@@ -23,6 +23,7 @@ $env:PYTHONPATH='app;.'
 | --- | --- |
 | [opspilot.py](opspilot.py) | 构建、校验、运行和回退一个独立安装。先检查安装目录和数据库 |
 | [opspilot_site.py](opspilot_site.py) · [start_opspilot_local.ps1](start_opspilot_local.ps1) | Windows 站点配置与登录启动，含 [Redis 观察配置](https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/runbooks/OpsPilot-V1.1运行手册.md#8-windows-站点配置) |
+| [opspilot_profiles.py](opspilot_profiles.py) | [多服务接入](../deploy/profiles/README.md)，生成路由和服务登记、初始化单机凭据、导出云端路由 |
 | [sopilot_relay.py](sopilot_relay.py) | 管理只读隧道，读取东京告警并向本机接收器同步触发和恢复 |
 | [start_tokyo_prometheus_tunnel.ps1](start_tokyo_prometheus_tunnel.ps1) | 单独转发 Prometheus。常驻同步已管理此端口时不要重复启动 |
 | [opspilot_state.py](opspilot_state.py) | 守护进程和同步程序共享的本机状态读写。Windows 文件占用时短暂重试，随同步程序打包 |

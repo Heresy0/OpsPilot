@@ -36,6 +36,10 @@ htmlcov/
 # Installed Windows sites. Only the directory guide is shared.
 /config/*
 !/config/README.md
+# Generated routing credentials must stay local even in a separate staging directory.
+routes.env
+cloud.env
+**/secrets/*.json
 
 # Frontend dependencies and generated files
 node_modules/

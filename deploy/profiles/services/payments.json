@@ -1,0 +1,21 @@
+{
+  "route": {
+    "tenant_id": "lab",
+    "owner": "operator",
+    "service": "payments",
+    "environment": "staging",
+    "version": "v1",
+    "source": "payments-lab",
+    "prefix": "PAYMENTS_",
+    "rules": ["ApiDown"]
+  },
+  "observations": {
+    "metrics": {
+      "api_up": {
+        "query": "min(up{job=\"payments\",environment=\"staging\"})",
+        "unit": "boolean",
+        "description": "支付服务的抓取结果，需另行核实业务可用性"
+      }
+    }
+  }
+}

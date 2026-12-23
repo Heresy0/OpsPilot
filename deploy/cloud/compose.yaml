@@ -59,6 +59,8 @@ services:
     volumes:
       - ${PRIVATE_DIR:?}/routes.json:/etc/routes.json:ro
       - ${PRIVATE_DIR:?}/events.json:/etc/events.json:ro
+    env_file:
+      - ${PRIVATE_DIR:?}/routes.env
     environment:
       OPSPILOT_CONTROL_ADDR: 10.253.113.2:8091
       OPSPILOT_CONTROL_DSN: postgresql://opspilot:${PG_PASSWORD:?}@postgres:5432/opspilot_control?sslmode=disable&pool_max_conns=4
@@ -71,12 +73,6 @@ services:
       OPSPILOT_REDIS_NAMESPACE: ${REDIS_NAMESPACE:?}
       OPSPILOT_ALERT_BATCH_WRITE: "true"
       OPSPILOT_DISPATCH_WORKERS: "2"
-      DP_ALERT_TOKEN: ${DP_ALERT_TOKEN:?}
-      DP_ALERT_READ_TOKEN: ${DP_ALERT_READ_TOKEN:?}
-      DP_DEPLOYMENT_TOKEN: ${DP_DEPLOYMENT_TOKEN:?}
-      DP_DEPLOYMENT_READ_TOKEN: ${DP_DEPLOYMENT_READ_TOKEN:?}
-      DP_RETRY_TOKEN: ${DP_RETRY_TOKEN:?}
-      DP_BRIDGE_TOKEN: ${DP_BRIDGE_TOKEN:?}
     healthcheck:
       test: [CMD, /control, --healthcheck]
       interval: 5s

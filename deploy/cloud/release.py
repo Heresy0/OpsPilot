@@ -16,6 +16,35 @@ REPO = 'ghcr.io/heresy0/opspilot-control@'
 COMPOSE = BASE/'compose.yaml'
 FILES = ('compose.yaml', 'routes.json', 'events.json', 'cloud.env', 'redis.acl')
 MOUNTS = {'routes.json': '/etc/routes.json', 'events.json': '/etc/events.json'}
+TOKEN_KEYS = ('ALERT_TOKEN', 'ALERT_READ_TOKEN', 'BRIDGE_TOKEN', 'RETRY_TOKEN',
+              'DEPLOYMENT_TOKEN', 'DEPLOYMENT_READ_TOKEN')
+
+
+def token_names(routes):
+    require(isinstance(routes, list) and 1 <= len(routes) <= 64, '路由数量无效')
+    prefixes = [row['prefix'] for row in routes]
+    require(all(isinstance(p, str) and re.fullmatch('[A-Z][A-Z0-9_]{0,39}_', p)
+                and not p.startswith('OPSPILOT_') for p in prefixes)
+            and len(set(prefixes)) == len(prefixes), '路由前缀无效或重复')
+    return [p+k for p in prefixes for k in TOKEN_KEYS]
+
+
+def materials(compose):
+    # 老快照的令牌在 cloud.env 中。只根据被审批的 Compose 决定材料清单。
+    return FILES + (('routes.env',) if 'routes.env' in compose.read_text(encoding='utf-8') else ())
+
+
+def route_tokens(root, compose):
+    expected = token_names(json.loads((root/'routes.json').read_bytes())['routes'])
+    separate = 'routes.env' in materials(compose)
+    lines = (root/('routes.env' if separate else 'cloud.env')).read_text(encoding='utf-8').splitlines()
+    pairs = [line.partition('=') for line in lines if line and (separate or line.partition('=')[0] in expected)]
+    values = {k: v for k, _, v in pairs}
+    # env_file 不允许注入其他环境变量，也不接受会触发 Compose 插值的字符。
+    require(set(values) == set(expected) and len(pairs) == len(expected) == len(set(values.values()))
+            and all(re.fullmatch('[A-Za-z0-9._~+/=-]{32,512}', v) for v in values.values()),
+            '云端路由凭据缺失、复用或含非法字段')
+    return values
 
 
 def frozen():
@@ -33,9 +62,10 @@ def manifest():
 
 def freeze():
     # 仅首次安装或独立维护时由主机管理员执行，绝不在镜像更新时生成或覆盖。
+    route_tokens(PRIVATE, COMPOSE)
     root = frozen()
     root.mkdir(mode=0o700)
-    for name in FILES:
+    for name in materials(COMPOSE):
         src = COMPOSE if name == 'compose.yaml' else PRIVATE/name
         path = root/name
         path.write_bytes(src.read_bytes())
@@ -52,7 +82,8 @@ def freeze():
 def verify_files(request, *, sources=True):
     root = frozen()
     path = root/'manifest.json'
-    for item in [root, path, *(root/name for name in FILES)]:
+    files = materials(root/'compose.yaml')
+    for item in [root, path, *(root/name for name in files)]:
         info = item.lstat()
         require(not item.is_symlink() and (item == root or item.is_file() and info.st_nlink == 1)
                 and (os.name != 'posix' or (info.st_uid == os.geteuid() and not info.st_mode & 0o222)),
@@ -62,7 +93,7 @@ def verify_files(request, *, sources=True):
     require(hashlib.sha256(data).hexdigest() == request['config'] and json.loads(data) == actual
             and request['compose'] == actual['compose'], '配置快照与审批不符')
     if sources:
-        for name in FILES:
+        for name in files:
             src = COMPOSE if name == 'compose.yaml' else PRIVATE/name
             require(not src.is_symlink() and src.read_bytes() == (root/name).read_bytes(),
                     '主机配置已变化，需单独评审')
@@ -106,10 +137,12 @@ def probe(image):
     require(cid and run('inspect', '-f', '{{.Image}}', cid) ==
             run('image', 'inspect', '-f', '{{.Id}}', REPO+image), '运行镜像不匹配')
     conn = HTTPConnection('10.253.113.2', 8091, timeout=5)
-    config = dict(line.split('=', 1) for line in (frozen()/'cloud.env').read_text().splitlines() if '=' in line)
+    root = frozen()
+    config = route_tokens(root, root/'compose.yaml')
+    prefix = json.loads((root/'routes.json').read_bytes())['routes'][0]['prefix']
     try:
         for path in ('/healthz', '/readyz', '/metrics'):
-            headers = {'Authorization': 'Bearer '+config['DP_ALERT_READ_TOKEN']} if path == '/metrics' else {}
+            headers = {'Authorization': 'Bearer '+config[prefix+'ALERT_READ_TOKEN']} if path == '/metrics' else {}
             conn.request('GET', path, headers=headers)
             response = conn.getresponse()
             require(response.status == 200, '控制服务探测失败')
@@ -138,6 +171,8 @@ def control_config(image):
             and model['networks']['monitor']['name'] == 'opspilot-monitor', '目标项目配置不符')
     mounts = sorted((m['type'], m['source'], m['target'], m.get('read_only')) for m in control['volumes'])
     require(mounts == expected_mounts(), 'Compose 挂载与审批不符')
+    require({k: v for k, v in env.items() if k.endswith('_TOKEN')} ==
+            route_tokens(frozen(), frozen()/'compose.yaml'), 'Compose 路由令牌与冻结配置不符')
     return env
 
 
@@ -149,7 +184,7 @@ def check_live(image, env):
     live = json.loads(run('inspect', run('ps', '-q', 'control', image=image)))[0]
     mounts = sorted((m['Type'], m['Source'], m['Destination'], m['RW'] is False) for m in live['Mounts'])
     actual = {k: v for k, v in (s.split('=', 1) for s in live['Config']['Env'])
-              if k.startswith(('OPSPILOT_', 'DP_'))}
+              if k.startswith('OPSPILOT_') or k.endswith('_TOKEN')}
     require(mounts == expected_mounts() and actual == env, '当前挂载或环境已变化，需单独评审')
 
 
@@ -203,7 +238,7 @@ def main():
     require(os.geteuid() == 0 and Path(__file__).resolve() == BASE/'release.py', '仅允许固定部署入口')
     installing = sys.argv[1:] == ['--freeze']
     require(installing or len(sys.argv) == 1, '无效参数')
-    paths = [BASE, PRIVATE, COMPOSE, *(PRIVATE/name for name in FILES[1:])]
+    paths = [BASE, PRIVATE, COMPOSE, *(PRIVATE/name for name in materials(COMPOSE)[1:])]
     if not installing:
         paths.extend([DOC, PRIVATE/'approved.json'])
     for path in paths:

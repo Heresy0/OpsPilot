@@ -1,0 +1,21 @@
+{
+  "route": {
+    "tenant_id": "lab",
+    "owner": "operator",
+    "service": "orders",
+    "environment": "staging",
+    "version": "v1",
+    "source": "orders-lab",
+    "prefix": "ORDERS_",
+    "rules": ["ApiDown", "OrdersBacklog"]
+  },
+  "observations": {
+    "metrics": {
+      "api_up": {
+        "query": "min(up{job=\"orders\",environment=\"staging\"})",
+        "unit": "boolean",
+        "description": "订单服务的抓取结果，需另行核实业务可用性"
+      }
+    }
+  }
+}

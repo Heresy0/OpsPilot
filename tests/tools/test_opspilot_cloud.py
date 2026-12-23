@@ -12,6 +12,34 @@ from scripts import opspilot_tunnel
 
 
 class CloudTests(TestCase):
+    def test_legacy_compose_keeps_its_original_five_files_and_credentials(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        private = root/'private'
+        prepare(private)
+        compose = root/'compose.yaml'
+        compose.write_text('services: {}\n')
+        tokens = (private/'routes.env').read_bytes()
+        with (private/'cloud.env').open('ab') as env:
+            env.write(tokens)
+        with patch.object(release, 'PRIVATE', private), patch.object(release, 'COMPOSE', compose):
+            digest = release.freeze()
+            self.addCleanup(release.frozen().chmod, 0o700)
+            request = dict(config=digest, compose=hashlib.sha256(compose.read_bytes()).hexdigest())
+            release.verify_files(request)
+            self.assertFalse((release.frozen()/'routes.env').exists())
+            self.assertEqual(len(release.route_tokens(release.frozen(), compose)), 6)
+
+    def test_cloud_token_file_cannot_override_platform_settings(self):
+        private = Path(self.enterContext(tempfile.TemporaryDirectory()))/'private'
+        prepare(private)
+        compose = Path(release.__file__).with_name('compose.yaml')
+        with (private/'routes.env').open('a') as env:
+            env.write('OPSPILOT_EVENT_MODE=active\n')
+        with patch.object(release, 'PRIVATE', private), patch.object(release, 'COMPOSE', compose):
+            with self.assertRaisesRegex(RuntimeError, '凭据'):
+                release.freeze()
+            self.assertFalse(release.frozen().exists())
+
     def approved(self):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))/'private'
         self.enterContext(patch.object(release, 'PRIVATE', folder))
@@ -29,7 +57,7 @@ class CloudTests(TestCase):
                     dict(request, digest='latest'), dict(request, config='0'*64)):
             with self.assertRaises(RuntimeError):
                 release.validate(bad, request)
-        for name in ('routes.json', 'events.json', 'cloud.env'):
+        for name in ('routes.json', 'events.json', 'cloud.env', 'routes.env'):
             path = release.PRIVATE/name
             original = path.read_bytes()
             path.chmod(0o600)
@@ -54,6 +82,7 @@ class CloudTests(TestCase):
         old, new = request['current'], request['digest']
         env = dict(OPSPILOT_HOTSPOT_MODE='observe', OPSPILOT_BRIDGE_URL='http://10.253.113.1:25175',
                    OPSPILOT_ROUTES_FILE='/etc/routes.json', OPSPILOT_EVENT_RULES_FILE='/etc/events.json')
+        env.update(release.route_tokens(release.frozen(), release.frozen()/'compose.yaml'))
         volumes = release.manifest()['mounts']
         live = [dict(Type='bind', Source=v['source'], Destination=v['target'], RW=False) for v in volumes]
         switches = []

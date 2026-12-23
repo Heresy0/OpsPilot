@@ -31,6 +31,7 @@
 | 修复、审批与执行 | `app/repairs/`、`app/api/repairs.py`、`app/api/rule_path.py` | `tests/workflow/test_symptom_verification.py`、`tests/workflow/test_worker_rule_path.py`、`tests/workflow/test_v2_manual_repair.py`、`tests/storage/test_v2_manual_repair.py` |
 | 工作台 | `front/agent_front/src/` 下的 `App.vue`、`IncidentPanel.vue`、`AlertPanel.vue`、`EventPanel.vue`、`EventView.vue`、`AlertHeat.vue`、`OperationsPanel.vue` | 类型检查、生产构建，涉及交互时验证实际页面 |
 | V1.3 云端控制与独立工作台 | [云端手册](deploy/cloud/README.md)、`deploy/cloud/`、`scripts/opspilot.py`、`scripts/opspilot_tunnel.py`、`.github/workflows/opspilot-release.yml` | `tests/tools/test_opspilot_cloud.py`、`tests/tools/test_registered_provider.py`、`scripts/rehearse_v13.py` |
+| 多服务接入 | [服务配置](deploy/profiles/README.md)、`scripts/opspilot_profiles.py`、`scripts/opspilot.py`、`deploy/cloud/` | `tests/tools/test_opspilot_profiles.py`、`tests/tools/test_opspilot_cloud.py`、`control/internal/httpapi/server_test.go` |
 | 常驻启停和东京同步 | `scripts/opspilot.py`、`scripts/opspilot_state.py`、`scripts/opspilot_site.py`、`scripts/sopilot_relay.py`、`docker-compose.observer.yml` | `tests/tools/test_opspilot_site.py`、`tests/tools/test_opspilot_supervisor.py`、`tests/tools/test_sopilot_relay.py` |
 | 隔离演练、重放与对账 | `scripts/rehearse_v1.py`、`scripts/rehearse_v11.py`、`scripts/v11_report.py`、[演练内部模块](scripts/v11/) | `tests/tools/test_v11_replay.py`、[分场景验收](README.md#文档导航) |
 

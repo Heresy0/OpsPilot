@@ -65,7 +65,7 @@ dc up -d --no-deps --wait control
 
 | 接收端 | 交付材料 |
 | --- | --- |
-| Go | cloud.env、routes.json、events.json，单独控制库和观察缓存 |
+| Go | cloud.env 提供平台参数，routes.env 仅向 Go 注入各路由凭据，routes.json 与 events.json 只读挂载 |
 | Redis | 只挂载 redis.acl |
 | DocPilot 主机 | DP_DEPLOYMENT_TOKEN，按 DocPilot 的 deploy/cloud/OPSPILOT.md 配置独立发送、监控读取令牌和开关 |
 | 工作台 | DP_BRIDGE_TOKEN、DP_ALERT_READ_TOKEN、DP_RETRY_TOKEN、DP_DEPLOYMENT_READ_TOKEN，按环境独立传递 |
@@ -80,6 +80,21 @@ DocPilot 仅允许四条规则，重写前保留 resource_service。先盘点已
 2. 在新终端设置 OPSPILOT_MODE=workbench、OPSPILOT_SSH_HOST 为获批 IPv4、POSTGRES_DSN 为独立工单库、INCIDENT_AUTH_FILE、INCIDENT_SERVICES_FILE、OPSPILOT_ROUTES_FILE 为绝对路径，并注入上表四个工作台令牌。SSH 端口可用 OPSPILOT_SSH_PORT 指定。不要继承原站点变量或加载云端环境文件。普通演练设置 OPSPILOT_DRILL=offline、MODEL_API_KEY=offline-only 和 MODEL_BASE_URL=http://127.0.0.1:9，演练 API 的 live 参数只在当前脚本适配器下使用。手工真实模型另行授权。
 3. 从仓库根目录用虚拟环境 Python 运行 scripts/opspilot.py build、check、up。另一终端保持同一环境运行 status 或 down。回退先 down 再 rollback、check、up。此模式无需本机 Go。工作台监听 127.0.0.1:15175，正向 18092 和 19094 分别读取 Go 与 Prometheus。status 中 unavailable 列出断线组件，隧道进程退出后自动重连。本地历史仍可查，远端事件核查失败会阻止结案。
 4. 检查告警中心、事件、队列和工单 ID。默认关闭自动诊断与修复。观察站点原目录、东京同步、端口和任务保持原样。
+
+## 多服务路由
+
+先按[多服务配置说明](../profiles/README.md)生成不含凭据的候选路由。在受保护的主机准备目录中使用与当前 Compose 配套的 `prepare.py` 和 `release.py`。以下命令二选一，只写入全新的候选目录。
+
+```sh
+# 全新隔离环境
+python3 prepare.py /etc/opspilot-candidate --routes /etc/opspilot-input/routes.json --namespace ops-lab
+# 已有部署追加路由。原有路由和顺序必须不变，先独立核验原快照
+python3 prepare.py /etc/opspilot-candidate --routes /etc/opspilot-input/routes.json --extend-from /etc/opspilot/frozen
+```
+
+追加模式沿用数据库、Redis 和原路由凭据，仅为新前缀生成六个令牌。仅把每个新前缀对应的四个工作台令牌分发到该服务的私有凭据文件。新 Compose 从独立的 `routes.env` 读取路由凭据，旧版冻结配置仍可使用原 `cloud.env`。请勿把完整环境或凭据打印到终端、复制进工作台或提交到仓库。
+
+配置变更须在独立维护窗口内审批并重新冻结。旧快照保留用于回退，镜像发布入口仍拒绝配置漂移。先用候选配置执行 Compose 静默检查和 Go `--check-config`，核对两端路由和实际授权，再逐个启用转发。每个业务服务使用独立的 Alertmanager 接收器和令牌，匹配服务及环境，开启 `send_resolved`。新增服务须复用已批准的监控网络和 Prometheus。下方四规则和主机包要求仅针对 DocPilot。
 
 ## 单规则接入
 

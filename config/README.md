@@ -2,6 +2,8 @@
 
 在项目根目录运行 `.\ops.ps1` 查看状态，`.\ops.ps1 check` 校验下次启动要用的配置。启停命令见[本机运行说明](../README_LOCAL.md#常驻实例)。
 
+**新增业务服务**请看[多服务接入示例](../deploy/profiles/README.md)。在站点下新增 `platform.json`，按清单加载 `services/<名称>.json` 和 `secrets/<名称>.json`。现有站点使用 `include_existing: true` 追加路由。没有 `platform.json` 时沿用下表中的原配置。
+
 | 想查看什么 | `sopilot/` 常驻站点 | `docpilot/` 独立工作台 |
 | --- | --- | --- |
 | 告警来源、标签和规则 | `routes.json` | `routes.json` |

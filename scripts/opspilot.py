@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import shutil
+from tempfile import TemporaryDirectory
 from threading import Thread
 from uuid import uuid4
 import sys
@@ -134,6 +135,9 @@ def child(name, command):
                 'PROGRAMDATA', 'LOCALAPPDATA', 'APPDATA', 'HOMEDRIVE', 'HOMEPATH', 'COMSPEC'}
         env = {k:v for k,v in env.items() if k.upper() in keep}
     if name == 'relay':
+        # 已发布的东京同步器只接受一条路由，不能向它暴露其他服务的登记和凭据。
+        if env.get('OPSPILOT_TOKYO_ROUTES_FILE'):
+            env['OPSPILOT_ROUTES_FILE'] = env['OPSPILOT_TOKYO_ROUTES_FILE']
         keep = {'OPSPILOT_HOME', 'OPSPILOT_ROUTES_FILE', 'OPSPILOT_CONTROL_ADDR',
                 'OPSPILOT_TOKYO_SSH_CONFIG', 'SYSTEMROOT', 'WINDIR', 'PATH', 'TEMP', 'TMP',
                 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'USERNAME', 'LOCALAPPDATA', 'APPDATA',
@@ -340,16 +344,40 @@ def supervise():
         write_state(status='stopped',versions=version)
 
 
+def start_or_check(action, profile):
+    run = supervise if action == 'up' else check_config
+    os.environ.pop('OPSPILOT_TOKYO_ROUTES_FILE', None)
+    # 已安装站点可就地启用。普通环境变量启动和演练目录保持原来的读取方式。
+    if os.getenv('OPSPILOT_ROUTES_FILE'):
+        base = Path(os.environ['OPSPILOT_ROUTES_FILE']).absolute().parent
+        if base.parent == ROOT/'config':
+            if profile is not None and profile.resolve() != base.resolve():
+                raise ValueError('已安装站点不能使用其他目录的服务配置')
+            if (base/'platform.json').exists():
+                profile = base
+    if profile is None:
+        return run()
+    if __package__:
+        from . import opspilot_profiles
+    else:
+        import opspilot_profiles
+    # 每次预检或启动使用独立目录。工作台重启子进程时仍读同一批文件。
+    with TemporaryDirectory(prefix='opspilot-profile-', dir=HOME if HOME.is_dir() else None) as tmp:
+        opspilot_profiles.configure(profile, Path(tmp), os.environ, MODE, ADDR, PROM if REMOTE else None)
+        return run()
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('action',choices=['up','down','status','build','serve','rollback','package','check'])
+    parser.add_argument('--profile', type=Path, help='包含 platform.json 的本机站点目录')
     args=parser.parse_args()
+    if args.profile and args.action not in ('check','up'):
+        parser.error('--profile 仅适用于 check 和 up')
     if args.action=='serve':
         serve()
-    elif args.action=='check':
-        check_config()
-    elif args.action=='up':
-        supervise()
+    elif args.action in ('check','up'):
+        start_or_check(args.action, args.profile)
     elif args.action=='down':
         if state().get('status') in ('ready','degraded','starting'):
             STOP.touch()
