@@ -1,12 +1,16 @@
-# OpsPilot · 告警治理与故障诊断
+# OpsPilot · 告警治理与智能运维平台
 
-**面向单团队的告警治理与 AI 故障诊断平台。** OpsPilot 接收 Alertmanager 告警，按服务端规则归组和建单。Agent 只读取证并给出处理建议。值班员核查证据、跟进处理，确认业务恢复后结案并保存经验。
+OpsPilot 帮助值班团队把重复告警归并成可跟进的工单。Go 接收 Alertmanager 通知，按服务和环境识别告警、归组事件并可靠派发。Python 管理工单和诊断队列，Agent 查询已授权的数据源，给出带证据引用的判断和建议。值班员核实业务恢复后结案。
 
-**V1.3 云端接入正在准备部署。** [云端控制服务与本机工作台](deploy/cloud/README.md)将接收与诊断分开。电脑离线时云端仍可记录告警和恢复，重连后按原派发 ID 建单。仓库保留单机入口，现有站点按已部署制品运行。
+**技术栈**　Go · pgx / sqlc · Python · FastAPI · LangGraph · PostgreSQL · Redis（可选）· Vue 3 · Prometheus / Alertmanager · Docker
 
-**V1.2 让相关告警共享一张主工单。** 例如，索引队列积压和索引失败可以按同一策略归组。值班员从任意成员进入故障事件，核对时间线和建单依据，再对整组信号发起一次联合诊断。聚合默认关闭，启用范围由服务端登记决定。
+[快速体验](#快速体验) · [工作流程](#工作流程) · [多服务接入](#多服务接入) · [云端部署](#云端部署与独立工作台) · [本地运行](#本地完整运行) · [性能数据](#v12-隔离验收) · [源码导览](#目录导览) · [文档导航](#文档导航)
 
-[快速体验](#快速体验) · [目录导览](#目录导览) · [工作流程](#工作流程) · [建单策略](#从告警查到主工单) · [告警演练](#告警风暴演练) · [V1.2 验收](#v12-隔离验收) · [V1.3 部署准备](#v13-部署准备) · [本地运行](#本地完整运行) · [文档导航](#文档导航)
+| 场景 | OpsPilot 如何处理 | 验证范围 |
+| --- | --- | --- |
+| 同一故障持续告警 | 识别重复投递，按策略把相关实例归到一张主工单 | [隔离回放](#v12-隔离验收)中，1,000 个实例对应的工单从 1,000 张降至 100 张 |
+| 多个服务共用告警规则 | 先按凭据选路由，再匹配服务、环境和规则 | [订单与支付双服务演练](#多服务接入)中，相同指纹和触发时间的告警各建一单 |
+| 值班电脑离线 | 云端保存告警和待派发任务，工作台重连后按原 ID 补交 | [隔离演练](deploy/cloud/README.md#从隔离冒烟开始)覆盖离线补交，[DocPilot 试接](#docpilot-单规则试接)验证了合成告警的接收、建单和恢复 |
 
 ## 快速体验
 
@@ -23,6 +27,7 @@ $env:PYTHONUTF8 = '1'
 
 | 想做什么 | 入口 |
 | --- | --- |
+| 接入自己的服务 | 从[服务登记示例](deploy/profiles/services/orders.json)开始，按[多服务接入指南](deploy/profiles/README.md)准备路由和独立凭据 |
 | 在浏览器浏览工单、报告和手册 | 安装 Node.js 20.19+（20.x）或 22.12+，运行下方两条命令后打开 `output/incident-demo.html` |
 | 验证告警触发、双服务建单、诊断和恢复 | [隔离演练][V1.0运行手册-先跑隔离验证]，需要 Go、Docker Desktop 和本机镜像 |
 | 重放两条相关告警，核对成员与主工单 | [V1.2 隔离演练][V1.2运行手册-1-重放一组告警] · [复验结果][V1.2主会话验收记录] |
@@ -46,6 +51,7 @@ npm.cmd --prefix front/agent_front run build:demo
 | 工单与诊断 | [Python 代码导览](app/README.md) · FastAPI、队列、Agent、证据和受控修复 |
 | 工作台 | [front/agent_front/](front/agent_front/README.md#按页面查代码) · Vue 页面、报告、SSE 与后端接口 |
 | 启动与运维 | [scripts/](scripts/README.md) · 启停、服务登记、隔离演练与报告复核 |
+| 配置与部署 | [config/](config/README.md) · 本机配置索引　[deploy/profiles/](deploy/profiles/README.md) · 多服务模板　[deploy/cloud/](deploy/cloud/README.md) · 云端控制服务 |
 | 监控与接入 | [monitoring/](monitoring/) · Grafana 看板　[examples/](examples/README.md) · 配置模板和专题说明 |
 | 回归与评估 | [tests/](tests/) · Python 回归　[fixtures/](fixtures/) · 案例输入　[evals/](evals/README.md) · 评估方法与结果 |
 
@@ -58,22 +64,35 @@ Go 测试和源码放在一起，文件名以 `_test.go` 结尾。修改前可�
 ### 接收与建单
 
 ```mermaid
-flowchart LR
-    AM[Alertmanager] --> Go[Go 接收器]
-    Go -->|实例、可选事件和建单决策| DB[(PostgreSQL 控制库)]
-    DB -->|领取任务| D[Go 派发器]
-    D -->|幂等建单| T[Python 工单服务]
-    Go -.->|提交后统计| Redis[(可选 Redis)]
-    Redis -.->|热点与配额| D
-    Redis -.->|经服务端查询| UI[工作台]
-    UI -->|人工登记| T
+flowchart TB
+    P[Prometheus] --> AM[Alertmanager]
+    subgraph control [控制服务]
+        G[Go 接收器] -->|同一事务写入| DB[(PostgreSQL 控制库<br/>告警、事件、派发任务)]
+        DB -->|按租约领取| D[Go 派发器]
+        G -.->|提交后统计| R[(可选 Redis)]
+        R -.->|热点与配额| D
+    end
+    subgraph workbench [工作台]
+        T[FastAPI 工单服务] --> W[(PostgreSQL 工单库<br/>工单、诊断队列、证据)]
+        W -->|诊断任务| A[LangGraph Agent]
+        A -->|报告与引用| W
+        UI[Vue 工作台] -->|发起诊断、核查和结案| T
+        T -->|SSE 进度| UI
+    end
+    AM -->|Webhook| G
+    D -->|携带派发 ID| T
+    T -->|返回同一 ID| D
 ```
 
-Webhook 返回 `202` 时，接收器已提交匹配的条目。看响应里的 `accepted`、`ignored` 和 `truncated`，再到告警中心核对派发状态及关联工单。来源、服务、环境、指纹和触发时间相同的 `firing` 重投会增加通知计数，同一实例或事件至多创建一个派发任务。`resolved` 先到时不会建单，恢复通知也不会自动结案。
+排查一条告警时，可以依次核对三个结果。
+
+1. **是否接收**　一次 Webhook 可包含多条告警。Go 在匹配条目持久化后返回 `202`。响应中的 `accepted` 统计匹配条目，包含重投。`ignored` 统计未匹配条目，`truncated` 来自上游报告的截断数。
+2. **是否需要建单**　来源、服务、环境、指纹和触发时间共同标识告警实例。重复的 `firing` 更新计数，已有派发任务复用原 ID。`resolved` 先到只记录恢复。启用归组后，多个实例可共享一张主工单。
+3. **是否交付**　Go 从控制库领取任务，Python 按派发 ID 幂等建单。回执丢失时重试沿用原 ID，进程退出后未完成的任务可在租约到期后重新领取。工作台核对工单和回执，业务是否恢复由值班员另行确认。
 
 ### 从告警查到主工单
 
-设置 `OPSPILOT_EVENT_MODE=active` 并通过 `OPSPILOT_EVENT_RULES_FILE` 指定[事件规则](examples/opspilot-v12-events.json)后，只有命中策略的新实例才会归组。重投同一实例不会增加成员数。告警聚合与 Redis 热点统计可独立开关。
+事件归组默认关闭。例如，索引队列积压和索引失败可以按同一策略归到一张主工单。设置 `OPSPILOT_EVENT_MODE=active` 并通过 `OPSPILOT_EVENT_RULES_FILE` 指定[事件规则](examples/opspilot-v12-events.json)后，只有命中策略的新实例才会归组。重投同一实例不会增加成员数。归组和 Redis 热点统计可独立开关。
 
 | 建单策略 | 什么时候派发 |
 | --- | --- |
@@ -125,7 +144,23 @@ flowchart LR
 | 中断恢复 | [检查点与调用账本](examples/checkpoint-recovery.md) 记录运行进度和已消耗的预算。外部响应不明确时转人工核查，避免重复扣费。 |
 | 人工核查 | [Vue 3 工作台](front/agent_front/) 通过 SSE 展示进度，支持追加证据、关联诊断和回放。值班员记录已确认原因、实际处理和验证结果，监控恢复不会自动结案。 |
 
-V1.2 沿用 `autonomous_v2` 诊断引擎。事件自动准入还要求 `allow_events` 和同一规则覆盖全部成员，事件来源工单禁止执行修复。单机部署使用一个 Python 后端进程，每个工单库只运行一个调度实例。自动诊断默认关闭，开启时按服务、规则、严重度、有效期、冷却时间和预算授权。真实模型和向量化请求可能计费。独立的[预发 Worker 规则](README_LOCAL.md#预发-worker-规则路径)可执行预授权动作，默认关闭。
+**建单后，诊断仍需人工发起或命中自动授权。** 每个工单库只运行一个 Python 调度实例。单机模式默认关闭自动诊断，开启时按服务、规则、严重度、有效期、冷却时间和预算授权。事件自动诊断还要求 `allow_events` 和同一条有效授权覆盖全部成员。诊断引擎使用 `autonomous_v2`，真实模型和向量化请求可能计费。
+
+## 多服务接入
+
+接入已有 Prometheus 和 Alertmanager 的服务时，每个服务维护一份描述文件。[配置加载器](scripts/opspilot_profiles.py)在预检和启动时生成 Go 路由与 Python 服务登记。每个站点最多 64 条路由，原有路由也计入上限。
+
+| 文件 | 维护内容 |
+| --- | --- |
+| [platform.json](deploy/profiles/platform.json) | 站点模式、服务清单和策略开关。已有站点设置 `include_existing: true`，保留原路由及取证登记 |
+| [services/orders.json](deploy/profiles/services/orders.json) · [services/payments.json](deploy/profiles/services/payments.json) | 服务身份、环境、版本、负责人、告警规则、令牌前缀和指标查询 |
+| `secrets/<名称>.json` | 各服务独立的凭据。单机需要六类令牌，独立工作台只持有建单、读取告警、重试派发和读取发布记录四类令牌 |
+
+**同名告警如何分流**　订单和支付服务都可以使用 `ApiDown`。在 Alertmanager 中为它们配置独立的 receiver 和令牌，指向同一个 `POST /api/v1/webhooks/alertmanager`。接收器先按令牌确定服务范围，再筛选通知里的条目。转发时保留服务和环境标签，并开启 `send_resolved`。
+
+**双服务隔离验证**　使用真实 Go、Python 和临时 PostgreSQL，以相同的规则名、指纹和触发时间模拟两套服务。触发、重投、恢复共发送 6 次 Webhook，每次都带两条告警。12 条中匹配 6 条，最终记录 2 个已恢复实例、2 张工单。两库按派发 ID 和服务核对，差异为 0，诊断运行 0 次。
+
+查看[接入步骤](deploy/profiles/README.md)、[Go 分流测试](control/internal/httpapi/server_test.go)和[工作台跨服务授权测试](tests/tools/test_opspilot_profiles.py)。模板中的订单、支付服务仅用于演练。实际配置放在 `config/<站点>/`，校验通过后需协调两端重新加载。新增监控协议或独立网络还需相应的适配和连通性验证。
 
 ## 告警风暴演练
 
@@ -166,17 +201,27 @@ npm.cmd --prefix front/agent_front run build
 
 T01～T12 功能验收通过。V1.2 的 30 轮性能测试达标，V1.1 基线两轮冷服务比值超过 2，整套保留 `performance_missed`。突发测试测量接收延迟，工单异步交付，最长排空 19.916 秒。这些结果仅适用于本次隔离负载。详见[验收标准][V1.2开发计划-63-性能与放行]、[复验记录][V1.2主会话验收记录]与[复现步骤][V1.2运行手册-2-按场景验收]。
 
-## V1.3 部署准备
+## 云端部署与独立工作台
+
+V1.3 支持将控制服务部署在云端，工作台运行在值班电脑上。电脑离线时，云端继续接收告警和恢复通知，待派发任务保存在控制库。工作台重连后，派发器按原 ID 补交，已建单但丢失回执的请求也能安全重试。
 
 | 位置 | 运行内容 | 边界 |
 | --- | --- | --- |
 | 阿里云 ECS | Go Control、独立 PostgreSQL 16、Redis 观察实例 | 控制库保存告警、恢复和待派发任务。数据库和 Redis 不发布宿主机端口 |
-| DocPilot | 可选复用 Prometheus、Alertmanager 和成功发布通知 | 默认关闭，先评审主机包和监控指纹。首条规则建议用 `ContractServiceUnavailable` |
-| Windows | `OPSPILOT_MODE=workbench` 的 FastAPI、Vue、独立工单库和三条 SSH 转发 | 不需要本机 Go 和控制库 DSN。默认关闭自动诊断和修复，与常驻站点分开运行 |
+| DocPilot | Prometheus 采集、Alertmanager 转发，可选接入发布记录 | 通过监控专网接入，上游转发和 Go 路由按同一范围放行 |
+| Windows | `OPSPILOT_MODE=workbench` 的 FastAPI、Vue 和独立工单库 | 通过两条 SSH 正向转发查询 Go 和 Prometheus，一条反向转发接收建单请求。独立工作台仅允许人工发起只读诊断 |
 
-先完成[隔离演练](deploy/cloud/README.md#从隔离冒烟开始)和[主机预检](deploy/cloud/README.md#ecs-预检)，再按授权安排首次安装与[单规则接入](deploy/cloud/README.md#单规则接入)。核对真实触发、恢复、原派发 ID 和业务结果。抓取恢复后仍需人工核查和结案。
+### DocPilot 单规则试接
 
-[Checks](.github/workflows/checks.yml) 负责验证。[受控发布](.github/workflows/opspilot-release.yml) 仅手动触发，用于已安装实例的同配置 Go 镜像切换。首次安装、配置变更、DocPilot 主机升级与撤除见[发布与回退](deploy/cloud/README.md#受限发布与回退)。
+DocPilot 已试接 `ContractServiceUnavailable`。本次验证从实际部署的 Alertmanager 注入一次标记过的合成触发及对应恢复。云端记录 1 个告警实例，工作台创建 1 张工单并成功回执。收到恢复通知后，告警变为 `resolved`，工单保留 `open`，等待人工核查。期间未触发诊断、修复或自动结案。
+
+这次试接覆盖了从 Alertmanager 到工作台的交付链路。真实故障触发 Prometheus 规则、同规格主机容量及完整回退仍需分别验收。上面的双服务演练与 V1.2 性能数据均来自隔离环境。
+
+### 部署与发布
+
+- **首次安装**　按[隔离演练](deploy/cloud/README.md#从隔离冒烟开始)、[主机预检](deploy/cloud/README.md#ecs-预检)和[单规则接入](deploy/cloud/README.md#单规则接入)核对。工作台离线时只能确认云端就绪，重连后还要复核派发和工单。
+- **追加服务**　从工作台导出路由，按[多服务路由](deploy/cloud/README.md#多服务路由)生成候选配置，保留原凭据。新模板将各路由令牌单独放在 `routes.env`。配置变更需要独立评审和重新冻结。
+- **镜像发布**　[Checks](.github/workflows/checks.yml) 负责持续集成。[受控发布](.github/workflows/opspilot-release.yml) 手动触发，`bootstrap` 构建并审批首装镜像，主机安装单独执行。`upgrade` 只切换同配置的 Go 镜像。详见[发布与回退](deploy/cloud/README.md#受限发布与回退)。
 
 ## 本地完整运行
 
@@ -191,9 +236,16 @@ T01～T12 功能验收通过。V1.2 的 30 轮性能测试达标，V1.1 基线�
 | 已配置的 Windows 实例 | 同源 `5174` | `8091` | [ops.ps1](ops.ps1) 和登录任务，见[本机启停](README_LOCAL.md#常驻实例) |
 | 前后端分离开发 | Vite `5174`，API 默认 `8003` | 另行配置 | [local_run.py](local_run.py) |
 
-**接入更多服务**见[订单和支付双服务示例](deploy/profiles/README.md)。一个站点可按清单生成 Go 告警路由和 Python 服务登记，每个服务使用独立凭据。已安装站点可保留原路由和取证登记。
+已经安装 DocPilot 独立工作台的 Windows 主机，可以直接运行以下只读命令。新检出的仓库不包含站点凭据或本机专用启动器。
+
+```powershell
+.\ops.ps1 status docpilot
+.\ops.ps1 check docpilot
+```
 
 下方命令仅适用于单机实例。独立工作台与单机实例使用相同默认端口，并行时须调整端口和对应登记。单机从源码构建需要 Python 3.12、Go 1.26+、Node.js 和 PostgreSQL。先准备[运行手册][V1.0运行手册-常驻实例准备]里的数据库、身份、路由和环境变量。Redis 默认关闭。并发、批量写入与热点统计的配置见 [V1.1 运行手册][V1.1运行手册]。新建实例可使用以下命令，`OPSPILOT_HOME` 需指向独立目录。
+
+使用服务清单时，先按[单机站点说明](deploy/profiles/README.md#单机站点)准备配置与凭据。假设站点目录为 `config/my-site/`，只给下方的 `check` 和 `up` 两条命令追加 `--profile config/my-site`。
 
 ```powershell
 $env:OPSPILOT_HOME = Join-Path $PWD 'tmp/opspilot-dev'
@@ -223,7 +275,7 @@ V1.3 云端手册随当前分支维护，早期运行手册和验收记录指向
 | V1.2 开发与验证 | [运行手册][V1.2运行手册] · [开发计划][V1.2开发计划] · [实施记录][V1.2实施记录] · [主会话复验][V1.2主会话验收记录] · [事件看板](monitoring/opspilot-v12.json) |
 | 多会话协作 | [协作规范](AGENTS.md#多会话协作) · [A 阶段任务书][V1.2-A] · [A 阶段验收][V1.2-A验收记录] |
 | 工程结构 | [架构与代码导览](examples/architecture.md) · [脚本导航](scripts/README.md) |
-| 业务接入 | [服务登记模板](examples/services.example.json) · [Grafana 与工单图表](front/agent_front/README.md#grafana-监控与工单观测图表) · [MCP 只读工具](examples/mcp-tools.md) |
+| 业务接入 | [多服务接入](deploy/profiles/README.md) · [本机配置索引](config/README.md) · [服务登记模板](examples/services.example.json) · [Grafana 与工单图表](front/agent_front/README.md#grafana-监控与工单观测图表) · [MCP 只读工具](examples/mcp-tools.md) |
 | 诊断与知识 | [补充信息与关联诊断](examples/followup-diagnosis.md) · [手册与 pgvector](examples/runbook-rag.md) · [LangGraph 迁移](examples/langgraph-migration.md) |
 | 结果复核 | [实验设计与复现](evals/rca-cross-case-validation-20261018.json) · [历史演示与验收记录](examples/current-v2.md) |
 
