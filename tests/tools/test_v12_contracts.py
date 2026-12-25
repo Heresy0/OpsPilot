@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import unittest
 
-from scripts.v11.replay import batches, expected
+from benchmarks.alerts.replay import batches, expected
 
 
 ROOT = Path(__file__).resolve().parents[2] / 'fixtures/v12'

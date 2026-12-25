@@ -12,7 +12,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from config.incident import IncidentConfig
 from evidence.contracts import MetricsArgs
 from runtime.context import ExecutionError, RunContext
-from scripts.evaluate_autonomous import (BudgetedModel, FrozenWorld, GlobalPaidBudget,
+from evals.evaluate_autonomous import (BudgetedModel, FrozenWorld, GlobalPaidBudget,
     PRINCIPAL, engineering_metrics, main, parse_args, review_inputs,
     safe_exception, schedule, summarize_review_controls)
 from tools.executor import ToolExecutor
@@ -48,7 +48,7 @@ class AutonomousEvaluationTests(unittest.TestCase):
         config = IncidentConfig(api_key='private-key-do-not-print', model='frozen-model',
                                 base_url='https://private-endpoint.invalid',
                                 extra_body={'secret_field': 'private-extra-do-not-print'})
-        with patch('scripts.evaluate_autonomous.IncidentConfig.from_file', return_value=config), \
+        with patch('evals.evaluate_autonomous.IncidentConfig.from_file', return_value=config), \
              patch('agents.models.build_model', side_effect=AssertionError('model initialized')):
             with redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(main(['--plan']), 0)
@@ -264,7 +264,7 @@ class AutonomousEvaluationTests(unittest.TestCase):
         self.assertTrue(all(value is None for value in result['semantic_metrics'].values()))
 
     def test_runtime_errors_are_sanitized_without_free_text(self):
-        with patch('scripts.evaluate_autonomous.IncidentConfig.from_file',
+        with patch('evals.evaluate_autonomous.IncidentConfig.from_file',
                    side_effect=ValueError('api_key=secret')), redirect_stderr(io.StringIO()) as output:
             self.assertEqual(main(['--plan']), 2)
         self.assertNotIn('secret', output.getvalue())

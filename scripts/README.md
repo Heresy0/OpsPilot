@@ -1,8 +1,8 @@
 # 脚本导航
 
-从仓库根目录执行命令。日常操作直接使用本目录的脚本，`v11/` 和 `v12/` 存放演练内部模块。项目入口见[根 README](../README.md)，架构见[代码导览](../examples/architecture.md)。
+从仓库根目录执行命令。本目录负责启动、服务接入、部署演练与工程核验。项目入口见[根 README](../README.md)，架构见[代码导览](../examples/architecture.md)。
 
-[平台启停](#平台运行与隔离验收) · [告警演练](#告警风暴演练) · [前端演示](#诊断与前端演示) · [服务接入](#服务接入与工程核验) · [诊断评估](#诊断评估) · [离线统计](#离线统计)
+[平台启停](#平台运行与隔离验收) · [告警演练](#告警风暴演练) · [前端演示](#诊断与前端演示) · [服务接入](#服务接入与工程核验) · [诊断评估与离线统计](../evals/README.md)
 
 ## 先运行哪些命令
 
@@ -28,20 +28,18 @@ $env:PYTHONPATH='app;.'
 | [start_tokyo_prometheus_tunnel.ps1](start_tokyo_prometheus_tunnel.ps1) | 单独转发 Prometheus。常驻同步已管理此端口时不要重复启动 |
 | [opspilot_state.py](opspilot_state.py) | 守护进程和同步程序共享的本机状态读写。Windows 文件占用时短暂重试，随同步程序打包 |
 | [rehearse_v1.py](rehearse_v1.py) | 双服务、离线诊断、备份和恢复。`--live-once` 会调用付费模型 |
+| [rehearse_v13.py](rehearse_v13.py) | [云端控制服务与独立工作台的隔离验收](../deploy/cloud/README.md#从隔离冒烟开始) |
 
 ## 告警风暴演练
 
-- **验证故障事件**　[rehearse_v12.py](rehearse_v12.py) 默认验证重投、阈值建单、恢复和两库对账。完整矩阵、性能对照及回退见 [V1.2 运行手册](https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/runbooks/OpsPilot-V1.2运行手册.md)。
-- **重放 V1.1**　[rehearse_v11.py](rehearse_v11.py) 默认运行小样例，其他场景见 [V1.1 运行手册](https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/runbooks/OpsPilot-V1.1运行手册.md#6-重放整套验收)。
-- **查已有结果**　[v11_report.py](v11_report.py) [离线复核](https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/runbooks/OpsPilot-V1.1运行手册.md#7-离线复核归档)输入、请求、工单与延迟，无需启动服务。
+新命令、输入和结果复核见 [benchmarks/](../benchmarks/README.md)。旧版手册仍可调用以下命令行入口。
 
-| 内部模块 | 职责 |
+| 兼容入口 | 实现 |
 | --- | --- |
-| [v11/lab.py](v11/lab.py) | 创建临时数据库、回环服务和临时凭据，结束后回收资源 |
-| [v11/replay.py](v11/replay.py) | 生成输入、重放离线快照、核对实例和工单 |
-| [v11/checks.py](v11/checks.py) | 验证失败重试、诊断准入、Redis 降级与版本回退 |
-| [v11/ui.py](v11/ui.py) | 浏览器交互检查 |
-| [v11/dashboard.py](v11/dashboard.py) | 验证 [Grafana 看板](../monitoring/opspilot-v11.json)及监控查询 |
+| [rehearse_v11.py](rehearse_v11.py) | [告警接入与派发](../benchmarks/alerts/run.py) |
+| [v11_report.py](v11_report.py) | [告警报告离线复核](../benchmarks/alerts/report.py) |
+| [rehearse_v12.py](rehearse_v12.py) | [事件聚合与性能对照](../benchmarks/events/run.py) |
+| [check_v12_upgrade.py](check_v12_upgrade.py) | [控制库升级回放](../benchmarks/events/upgrade.py) |
 
 ## 诊断与前端演示
 
@@ -66,22 +64,3 @@ $env:PYTHONPATH='app;.'
 | [ingest_runbooks.py](ingest_runbooks.py) | 准备或导入排障手册；执行导入会写知识库，并可能调用向量接口 |
 | [verify_runbook_rag.py](verify_runbook_rag.py) | pgvector 冒烟核验；默认计划，`--execute` 仅用于显式配置的隔离测试库 |
 | [verify_postgres.py](verify_postgres.py) | PostgreSQL 集成核验；`--start` 启动专用临时测试库，按脚本说明准备环境 |
-
-## 诊断评估
-
-| 文件 | 用途 |
-| --- | --- |
-| [evaluate_autonomous.py](evaluate_autonomous.py) | v2 自主调查与固定审阅实验 |
-| [evaluate_autonomous_closed_loop.py](evaluate_autonomous_closed_loop.py) | 挑战、语义返工及闭环控制实验 |
-| [compare_autonomous_controls.py](compare_autonomous_controls.py) | 控制行为和各阶段结果的可比性对照 |
-
-计划、脚本控制和真实模型模式须按各脚本 `--help` 区分。真实实验需要显式预算。冻结版本、角色对照、预算矩阵与 RCA 专项已归档，详见[历史材料](../evals/README.md#历史材料)。
-
-## 离线统计
-
-| 文件 | 用途 |
-| --- | --- |
-| [summarize_runs.py](summarize_runs.py) | 已保存报告的执行、资源及显式评审统计 |
-| [summarize_agent_iterations.py](summarize_agent_iterations.py) | 归纳运行中的角色活动；角色活动次数不代表根因判断正确 |
-
-这些入口读取已保存材料，不重新调用诊断模型。正式质量数字需核对报告哈希、裁决来源、源码、案例、阶段和预算，具体口径见[评估阅读指南](../examples/evaluation-guide.md)。旧版已退役命令见[归档说明](https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/archive/legacy/README.md)。

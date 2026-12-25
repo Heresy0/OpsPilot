@@ -10,7 +10,7 @@ from config.incident import IncidentConfig
 from evals.closed_loop_cases import (PRINCIPAL, SourceWorldProvider, acquired_key_observations,
                                      build_cases, fixed_draft, reference_targets)
 from runtime.context import Limits, RunContext
-from scripts.evaluate_autonomous_closed_loop import (main, parse_args, rework_metrics,
+from evals.evaluate_autonomous_closed_loop import (main, parse_args, rework_metrics,
                                                      run_e2e, run_fixed_rework, run_review, score_review, summarize)
 from tools.executor import ToolExecutor
 
@@ -232,7 +232,7 @@ class ClosedLoopEvaluationTests(unittest.TestCase):
 
     def test_default_plan_is_free_and_secrets_are_hashed(self):
         config = IncidentConfig(api_key='private-key', base_url='https://private-endpoint', extra_body={'secret': 'hidden-extra'})
-        with patch('scripts.evaluate_autonomous_closed_loop.IncidentConfig.from_file', return_value=config), \
+        with patch('evals.evaluate_autonomous_closed_loop.IncidentConfig.from_file', return_value=config), \
              patch('agents.models.build_model', side_effect=AssertionError('model initialized')), \
              redirect_stdout(io.StringIO()) as output:
             self.assertEqual(main(['--plan', '--cases', 'probe_scope']), 0)

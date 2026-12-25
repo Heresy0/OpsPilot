@@ -9,20 +9,30 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 
-from scripts.rehearse_v12 import MATRIX, parse_args
-from scripts.v11.replay import occurrence
-from scripts.v12.audit import Expected, artifacts, audit, compare_groups, reduction, truth
-from scripts.v12.baseline import labelled_rounds
-from scripts.v12.lab import COHORTS, fingerprint
-from scripts.v12.performance import corpus, delivery_timings, stage_timings, summarize
-from scripts.v12.replay import recover, signal
-from scripts.v12.rollback import pg_tool
-from scripts.v12.scenarios import CASES, completed_tests
+from benchmarks.events.run import MATRIX, parse_args
+from benchmarks.alerts.replay import occurrence
+from benchmarks.events.audit import Expected, artifacts, audit, compare_groups, reduction, truth
+from benchmarks.events.baseline import labelled_rounds
+from benchmarks.events.lab import COHORTS, fingerprint, manifest
+from benchmarks.events.performance import corpus, delivery_timings, stage_timings, summarize
+from benchmarks.events.replay import recover, signal
+from benchmarks.events.rollback import pg_tool
+from benchmarks.events.scenarios import CASES, completed_tests
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 class GeneratorTests(unittest.TestCase):
+    def test_manifest_tracks_shared_load_generator_and_event_workload(self):
+        with patch('benchmarks.events.lab.subprocess.check_output', return_value='revision'):
+            inputs = manifest()
+        sources = inputs['sources']
+        for path in ('benchmarks/load.py', 'benchmarks/alerts/replay.py', 'benchmarks/events/run.py',
+                     'benchmarks/events/performance.py', 'fixtures/v12/expected.json'):
+            self.assertIn(path, sources)
+        self.assertNotIn('scripts/rehearse_v12.py', sources)
+        self.assertEqual(inputs['source_sha256'], fingerprint(sources))
+
     def test_cli_accepts_only_owned_resources_and_known_workloads(self):
         self.assertEqual(set(CASES), {'smoke', *MATRIX})
         self.assertEqual(len(MATRIX), 12)
@@ -98,7 +108,7 @@ class GeneratorTests(unittest.TestCase):
         self.assertTrue(policy['allow_events'])
         self.assertTrue(policy['expires_at'].startswith('2000-'))
 
-    @patch('scripts.v12.rollback.subprocess.run')
+    @patch('benchmarks.events.rollback.subprocess.run')
     def test_restore_rejects_unknown_container_and_production_target(self, run):
         for container, target in (('pg', 'control_test'), ('a'*64, 'production'), ('b'*64, 'a;drop_test')):
             with self.assertRaises(RuntimeError):
@@ -134,7 +144,7 @@ class AuditTests(unittest.TestCase):
             queue=[('j', 'skipped', 'NOT_AUTHORIZED', 0)], runs=0)
 
     def verify(self, **changes):
-        with patch('scripts.v12.audit.read_databases', return_value=tuple(dict(self.rows, **changes).values())):
+        with patch('benchmarks.events.audit.read_databases', return_value=tuple(dict(self.rows, **changes).values())):
             return audit(self.lab, self.wanted)
 
     def test_ledger_must_include_matching_anchor_owner_receipt_and_budget(self):

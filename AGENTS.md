@@ -23,7 +23,7 @@
 | --- | --- | --- |
 | 接收告警、批写、发布记录与派发 | [Go 代码导览](control/README.md)，`control/internal/` 下的 `routing/`、`httpapi/`、`intake/`、`postgres/`、`dispatch/`，`app/api/control_bridge.py` | 各包的 `*_test.go`、`tests/api/test_control_bridge.py` |
 | 事件归组、建单与查询 | `control/internal/event/`、`control/internal/postgres/event*.go`、`control/internal/httpapi/events.go`、`app/api/events.py`、`app/providers/events.py`、`app/storage/incidents.py` | `control/internal/postgres/*_test.go`、`control/internal/event/policy_test.go`、`tests/api/test_events.py`、`tests/storage/test_event_migrations.py` |
-| 联合诊断与事件演练 | `app/workflow/event_context.py`、`app/evidence/events.py`、`app/workflow/queueing.py`、`scripts/rehearse_v12.py`、`scripts/v12/` | `tests/workflow/test_event_context.py`、`tests/storage/test_operations.py`、`tests/tools/test_v12_replay.py` |
+| 联合诊断与事件演练 | `app/workflow/event_context.py`、`app/evidence/events.py`、`app/workflow/queueing.py`、`benchmarks/events/run.py`、`benchmarks/events/` | `tests/workflow/test_event_context.py`、`tests/storage/test_operations.py`、`tests/tools/test_v12_replay.py` |
 | 热点、配额、指标与告警查询 | `control/internal/hotspot/`、`control/internal/metrics/`、`app/api/alerts.py`、`app/observability/telemetry.py`、`monitoring/opspilot-v11.json` | `control/internal/hotspot/*_test.go`、`control/internal/httpapi/server_test.go`、`tests/api/test_alerts.py` |
 | 服务登记、自动授权和队列 | `app/providers/operations.py`、`app/api/operations.py`、`app/workflow/queueing.py`、`app/workflow/admission.py`、`app/storage/queue.py` | `tests/api/test_operations.py`、`tests/storage/test_operations.py` |
 | 身份、接口和数据源 | `app/identity.py`、`app/api/auth.py`、`app/api/common.py`、`app/providers/` 下的 `http_client.py` 和 `observations.py` | `tests/api/`、`tests/tools/test_registered_provider.py`、`tests/architecture/test_structure.py` |
@@ -32,7 +32,8 @@
 | V1.3 云端控制与独立工作台 | [云端手册](deploy/cloud/README.md)、`deploy/cloud/`、`scripts/opspilot.py`、`scripts/opspilot_tunnel.py`、`.github/workflows/opspilot-release.yml` | `tests/tools/test_opspilot_cloud.py`、`tests/tools/test_registered_provider.py`、`scripts/rehearse_v13.py` |
 | 多服务接入 | [服务配置](deploy/profiles/README.md)、`scripts/opspilot_profiles.py`、`scripts/opspilot.py`、`deploy/cloud/` | `tests/tools/test_opspilot_profiles.py`、`tests/tools/test_opspilot_cloud.py`、`control/internal/httpapi/server_test.go` |
 | 常驻启停和东京同步 | `scripts/opspilot.py`、`scripts/opspilot_state.py`、`scripts/opspilot_site.py`、`scripts/sopilot_relay.py`、`docker-compose.observer.yml` | `tests/tools/test_opspilot_site.py`、`tests/tools/test_opspilot_supervisor.py`、`tests/tools/test_sopilot_relay.py` |
-| 隔离演练、重放与对账 | `scripts/rehearse_v1.py`、`scripts/rehearse_v11.py`、`scripts/v11_report.py`、[演练内部模块](scripts/v11/) | `tests/tools/test_v11_replay.py`、[分场景验收](README.md#文档导航) |
+| 诊断评估、样例与统计 | [评估入口](evals/README.md)、[案例与契约](fixtures/README.md) | `tests/evals/`、`python -m evals.incident.check_fixtures` |
+| 隔离演练、重放与对账 | `scripts/rehearse_v1.py`、`benchmarks/alerts/run.py`、`benchmarks/alerts/report.py`、[压测与结果](benchmarks/README.md) | `tests/tools/test_v11_replay.py`、[分场景验收](README.md#文档导航) |
 
 ## 变更时保持的行为
 
@@ -75,9 +76,9 @@ npm.cmd --prefix front/agent_front run build
 - 新检出时先安装依赖。`npm.cmd --prefix front/agent_front ci` 会重建该项目的 `node_modules`。修改 MCP 时追加 `python -m unittest tests.tools.test_mcp_server -v`。
 - 数据库集成测试涉及建表、并发和清理数据。`INCIDENT_TEST_POSTGRES_DSN`、`INCIDENT_TEST_RUNBOOK_DSN`、`OPSPILOT_CONTROL_TEST_DSN` 仅指向独立的 `*_test` 库。`OPSPILOT_REDIS_TEST_URL` 仅指向一次性 `redis://127.0.0.1:<测试端口>/15`。未提供时部分测试跳过，报告中列清跳过项。CI 在 Linux 上运行 `go -C control test -race ./...`。
 - V1.3 先运行 `.\.venv\Scripts\python.exe -m unittest tests.tools.test_opspilot_cloud tests.tools.test_registered_provider tests.tools.test_control_deployments -v`。构建前端与本地镜像后按[隔离冒烟](deploy/cloud/README.md#从隔离冒烟开始)串行运行 `scripts/rehearse_v13.py`。四规则回放、真实业务规则、浏览器报告、主机审批与同规格容量分开记录，禁止在业务项目注入故障。
-- V1.2 按[手册](README.md#文档导航)运行 `scripts/rehearse_v12.py --scenario smoke --seed 42`，预期 2 个实例、1 个事件、1 张工单。改接收或派发时重点跑 T07 双接收器和 T08 重试，改迁移或回退时跑 T01、T12。后两项、T03 与性能对照需要本地保留 V1.1 基线提交 `db0ca11`。
-- 正式性能对照固定三轮，串行运行。保留无效轮、首次错误与未达标结果。区分候选版本与整套对照结论，基线超标也保留 `performance_missed`。
-- V1.1 在前端构建完成且本地镜像就绪后，运行 `.\.venv\Scripts\python.exe scripts/rehearse_v11.py --scenario smoke --seed 42 --batch-write --workers 2 --mode observe`。核对 `summary.json` 的 `outcome`、10 张工单和对账差异。限流、断连、回退和页面交互各有独立场景，见[运行手册](README.md#文档导航)。
+- V1.2 按[手册](README.md#文档导航)运行 `python -m benchmarks.events.run --scenario smoke --seed 42`，预期 2 个实例、1 个事件、1 张工单。改接收或派发时重点跑 T07 双接收器和 T08 重试，改迁移或回退时跑 T01、T12。后两项、T03 与性能对照需要本地保留 V1.1 基线提交 `db0ca11`。
+- [正式性能对照](benchmarks/README.md#正式性能对照)固定三轮，串行运行。保留无效轮、首次错误与未达标结果。区分候选版本与整套对照结论，基线超标也保留 `performance_missed`。
+- V1.1 在前端构建完成且本地镜像就绪后，运行 `.\.venv\Scripts\python.exe -m benchmarks.alerts.run --scenario smoke --seed 42 --batch-write --workers 2 --mode observe`。核对 `summary.json` 的 `outcome`、10 张工单和对账差异。限流、断连、回退和页面交互各有独立场景，见[运行手册](README.md#文档导航)。
 - Docker Desktop 和缓存镜像就绪后，`.\.venv\Scripts\python.exe scripts/rehearse_v1.py --queue-tests` 运行队列专项和双服务演练。`--checks` 增加检查点与 pgvector 等测试。默认使用免费适配器，`--live-once` 会触发真实付费诊断。
 - 修改工作台时检查加载、空数据、异常、权限和重复点击。核对告警、队列与工单使用同一关联 ID。可在隔离演练中使用 `--inspect`，详见运行手册。
 

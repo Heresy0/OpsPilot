@@ -50,10 +50,11 @@ npm.cmd --prefix front/agent_front run build:demo
 | 接收与派发 | [control/](control/README.md) · Go 服务、控制库、Redis 热点统计 |
 | 工单与诊断 | [Python 代码导览](app/README.md) · FastAPI、队列、Agent、证据和人工结案 |
 | 工作台 | [front/agent_front/](front/agent_front/README.md#按页面查代码) · Vue 页面、报告、SSE 与后端接口 |
-| 启动与运维 | [scripts/](scripts/README.md) · 启停、服务登记、隔离演练与报告复核 |
+| 启动与运维 | [scripts/](scripts/README.md) · 启停、服务登记、部署演练与前端核验 |
+| 性能测试 | [benchmarks/](benchmarks/README.md) · 告警回放、事件聚合、故障演练与[性能对照结果](benchmarks/results/README.md) |
 | 配置与部署 | [config/](config/README.md) · 本机配置索引　[deploy/profiles/](deploy/profiles/README.md) · 多服务模板　[deploy/cloud/](deploy/cloud/README.md) · 云端控制服务 |
 | 监控与接入 | [monitoring/](monitoring/) · Grafana 看板　[examples/](examples/README.md) · 配置模板和专题说明 |
-| 回归与评估 | [tests/](tests/) · Python 回归　[fixtures/](fixtures/) · 案例输入　[evals/](evals/README.md) · 评估方法与结果 |
+| 回归与评估 | [tests/](tests/) · Python 回归　[fixtures/](fixtures/README.md) · 案例与契约　[evals/](evals/README.md) · 评估方法与结果 |
 
 根目录保留三个 Python 入口。[main.py](main.py) 运行单次诊断，[local_run.py](local_run.py) 启动分离开发环境，[mcp_server.py](mcp_server.py) 提供只读工具。常驻部署另见[本地完整运行](#本地完整运行)。
 
@@ -111,7 +112,7 @@ flowchart TB
 ```powershell
 $env:PYTHONPATH = (Resolve-Path -LiteralPath 'app').Path
 $env:PYTHONUTF8 = '1'
-.\.venv\Scripts\python.exe scripts/rehearse_v12.py --scenario smoke --seed 42
+.\.venv\Scripts\python.exe -m benchmarks.events.run --scenario smoke --seed 42
 ```
 
 查看命令输出目录中的 `summary.json`。预期 22 条触发和 2 条恢复对应 2 个实例、1 个事件、1 张已确认工单和 0 次自动诊断。监控已恢复，工单仍待人工核查。
@@ -169,7 +170,7 @@ flowchart LR
 ```powershell
 npm.cmd --prefix front/agent_front ci
 npm.cmd --prefix front/agent_front run build
-.\.venv\Scripts\python.exe scripts/rehearse_v11.py --scenario smoke --seed 42 --batch-write --workers 2 --mode observe
+.\.venv\Scripts\python.exe -m benchmarks.alerts.run --scenario smoke --seed 42 --batch-write --workers 2 --mode observe
 ```
 
 打开控制台打印的 `summary.json`。这组输入包含 100 条通知，预期得到 10 个告警实例、10 张工单和 0 个对账差异。10 条 `NOT_AUTHORIZED` 表示测试服务未授权自动诊断。检查 `outcome` 是否为 `passed`。
@@ -190,7 +191,7 @@ npm.cmd --prefix front/agent_front run build
 
 **降噪样本**　在 100 组已标注的合成故障中，10,000 条触发通知包含 1,000 个不同实例。关闭聚合时确认 1,000 张工单，开启后确认 100 张，建单量减少 90%。逐组核对了成员、恢复状态和工单关联。实际降噪率取决于规则和故障分布。
 
-**性能对照**　同机串行运行 45 轮，使用独立 PostgreSQL、批写和 4 个派发 Worker，关闭 Redis。共处理 137,700 次 HTTP 请求、479,700 条触发和 411,609 张工单，首投错误与对账差异均为 0。
+**[性能对照](benchmarks/results/README.md)**　同机串行运行 45 轮，使用独立 PostgreSQL、批写和 4 个派发 Worker，关闭 Redis。共处理 137,700 次 HTTP 请求、479,700 条触发和 411,609 张工单，首投错误与对账差异均为 0。
 
 | 负载与口径 | V1.1 基线 | V1.2 关闭聚合 | V1.2 开启聚合 |
 | --- | ---: | ---: | ---: |
@@ -261,7 +262,7 @@ npm.cmd --prefix front/agent_front ci
 
 - **日常开发**　[AGENTS.md](AGENTS.md) 列出按改动选择的验证命令。[CI](.github/workflows/checks.yml) 覆盖 Go 竞态检测、Python、MCP、前端和隔离 PostgreSQL、Redis 集成测试。
 - **版本验收**　[V1.1 记录][V1.1开发计划-6-交付记录]包含重复投递、跨服务派发、Redis 降级和回退演练。[V1.0 记录][V1.0开发计划]保留双服务演练、重启续派、备份恢复和一次真实模型人工复核。模型审阅通过仍需核对业务证据。
-- **诊断质量**　2026 年 10 月的[冻结配对实验](evals/frozen-version-validation-20261018.json)中，v2 在 22 次运行中未出现最终结构、引用或审阅契约中断。另一次[跨案例评测](evals/rca-cross-case-scorecard-20261018.json)覆盖 8 个合成案例，每例重复 3 次，24 次中有 21 次根因内容被判正确。该结果采用非盲 AI 裁决，不能据此推算生产准确率。详见[评分口径与复现](examples/evaluation-guide.md)。
+- **诊断质量**　2026 年 10 月的[冻结配对实验](evals/results/frozen-version-validation-20261018.json)中，v2 在 22 次运行中未出现最终结构、引用或审阅契约中断。另一次[跨案例评测](evals/results/rca-cross-case-scorecard-20261018.json)覆盖 8 个合成案例，每例重复 3 次，24 次中有 21 次根因内容被判正确。该结果采用非盲 AI 裁决，不能据此推算生产准确率。详见[评分口径与复现](examples/evaluation-guide.md)。
 
 ## 文档导航
 
@@ -277,7 +278,7 @@ V1.3 云端手册随当前分支维护，早期运行手册和验收记录指向
 | 工程结构 | [架构与代码导览](examples/architecture.md) · [脚本导航](scripts/README.md) |
 | 业务接入 | [多服务接入](deploy/profiles/README.md) · [本机配置索引](config/README.md) · [服务登记模板](examples/services.example.json) · [Grafana 与工单图表](front/agent_front/README.md#grafana-监控与工单观测图表) · [MCP 只读工具](examples/mcp-tools.md) |
 | 诊断与知识 | [补充信息与关联诊断](examples/followup-diagnosis.md) · [手册与 pgvector](examples/runbook-rag.md) · [LangGraph 迁移](examples/langgraph-migration.md) |
-| 结果复核 | [实验设计与复现](evals/rca-cross-case-validation-20261018.json) · [历史演示与验收记录](examples/current-v2.md) |
+| 结果复核 | [实验设计与复现](evals/results/rca-cross-case-validation-20261018.json) · [历史演示与验收记录](examples/current-v2.md) |
 
 [本机部署配置](config/README.md)按站点放在 `config/` 下。`tmp/opspilot-v1/` 和 `tmp/opspilot-docpilot/` 保存各自的制品和运行数据，`output/` 存放原始报告，`logs/` 存放日志。本机配置、凭据和运行数据不随仓库分发。
 

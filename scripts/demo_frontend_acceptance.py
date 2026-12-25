@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'app'), str(ROOT)]
 TOKEN = 'frontend-acceptance-local-operator'
 DEFAULT_BUNDLE = ROOT / 'output/rca-cross-case-study-20261018/live/39811ae6-9874-45c2-a21f-5dbafe4bc140/bundle.json'
-DEFAULT_SCORES = ROOT / 'evals/rca-cross-case-scorecard-20261018.json'
+DEFAULT_SCORES = ROOT / 'evals/results/rca-cross-case-scorecard-20261018.json'
 PARTIAL_IDS = ('RCA_f3419b816c1fee595a11cb0b', 'RCA_420b7fbfd6c5456f3a03e3b0', 'RCA_9d4a701949062fbdb3ee4e14')
 PRESERVED_FIELDS = ('status', 'business_result', 'review_status', 'diagnosis_readiness', 'run_outcome',
     'output', 'final', 'evidence', 'sources', 'protocol_failures', 'item_reviews', 'run_summary')

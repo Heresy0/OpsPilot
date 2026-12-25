@@ -58,7 +58,7 @@ SSE 网络传输允许重传；持久化事件按运行及事件键幂等，前�
 
 无故障对照应比较模型请求、工具参数、证据、审阅、报告与用量；归一化仅限已列明的随机标识、时间与恢复元数据。延迟及存储额外开销单独报告，恢复可靠性不能计作准确率改善。
 
-本次[汇总验收](../evals/checkpoint-recovery-validation-20261019.json)绑定当前源码指纹和原档哈希：
+本次[汇总验收](../evals/results/checkpoint-recovery-validation-20261019.json)绑定当前源码指纹和原档哈希：
 
 | 项目 | 结果与边界 |
 | --- | --- |
@@ -72,7 +72,7 @@ SSE 网络传输允许重传；持久化事件按运行及事件键幂等，前�
 
 阶段快照和原始调用回执增加数据库写入及存储。当前规模用有界快照换取可审核恢复；没有在这次接入中增加自动清理历史证据的策略。
 
-本次真实 Flash 在首个响应可靠保存后主动终止进程，用同一运行 ID 自动恢复。实际 16 次模型、5 次工具、1 轮返工，首个请求只出现一次，Token 与调用账本一致；最终交付 `partial / REVIEW_NEEDS_INFORMATION`，不是根因准确率评分。110.735 秒包含主动停机及恢复等待，不能与普通诊断耗时直接作性能对照。明细见[真实恢复回执](../evals/checkpoint-recovery-20261019/live-recovery-receipt.json)。
+本次真实 Flash 在首个响应可靠保存后主动终止进程，用同一运行 ID 自动恢复。实际 16 次模型、5 次工具、1 轮返工，首个请求只出现一次，Token 与调用账本一致；最终交付 `partial / REVIEW_NEEDS_INFORMATION`，不是根因准确率评分。110.735 秒包含主动停机及恢复等待，不能与普通诊断耗时直接作性能对照。明细见[真实恢复回执](https://github.com/Heresy0/OpsPilot/blob/d6c69ed87a85e903f4d3da1478a3155715dfe77b/evals/checkpoint-recovery-20261019/live-recovery-receipt.json)。
 
 该真实原档保留一处重建跨度开始／结束 ID 不一致。之后只修正跨度别名与原始耗时映射，当前源码用故障注入检查完成跨度配对；未为这项监控元数据修正追加真实模型调用。真实运行仍绑定原源码指纹，原报告与事件不改写。
 
@@ -96,7 +96,7 @@ python scripts/verify_checkpoint_equivalence.py --output output/checkpoint-equiv
 
 补充测试见 `tests.storage.test_checkpoint_exceptions`：在响应读取、usage 事件提交、调用结束事件提交后，由真实 PostgreSQL 终止测试自己的数据库连接，再用同一运行恢复；另在失败回执提交后通过进程退出验证错误类别及重试语义。与未中断对照使用相同案例和 16 次模型／8 次工具／180 秒预算，逐项比较请求、取证、审阅、返工、报告及用量。逻辑时钟固定以比较业务内容，数据库仍按真实截止时间准入；对照不计作根因准确率。
 
-本轮[异常恢复验收](../evals/checkpoint-exception-recovery-validation-20261019.json)中，15 个故障场景与未中断对照一致的数量由 4 个增至 15 个。其中 10 个真实数据库断连场景恢复为 `completed`；5 个失败响应场景保持对照中的合法 `partial`，错误码、重试次数与报告一致。未分类工具错误不再变成模型错误，内部执行超时也不再被转换成会额外重试的 Provider 错误。
+本轮[异常恢复验收](https://github.com/Heresy0/OpsPilot/blob/d6c69ed87a85e903f4d3da1478a3155715dfe77b/evals/checkpoint-exception-recovery-validation-20261019.json)中，15 个故障场景与未中断对照一致的数量由 4 个增至 15 个。其中 10 个真实数据库断连场景恢复为 `completed`；5 个失败响应场景保持对照中的合法 `partial`，错误码、重试次数与报告一致。未分类工具错误不再变成模型错误，内部执行超时也不再被转换成会额外重试的 Provider 错误。
 
 修复前后另做 42 组无故障开关对照，业务内容与调用用量一致。上述故障与开关对照的模型为固定响应，未新增真实 Flash 调用，没有更新根因质量分数或重置演示账本。
 
@@ -108,7 +108,7 @@ python scripts/verify_checkpoint_equivalence.py --output output/checkpoint-equiv
 
 HTTP 31 项检查通过，另核对数据库调用扣减、Token、14 份阶段快照、唯一返工领取和报告候选／终态／SSE 一致。前端回放没有新增调用，原 10 份报告与事件不变。演示总额度按用户授权由 71 增至 87，原 63 条调用逐条保留；新增 16 条后累计 79、剩余 8，单次预算不变。验收来源如实标为 AI 浏览器观察与程序核验，没有人工金标或根因准确率评分。
 
-本次没有再次注入故障或触发恢复，异常恢复可靠性仍由前述故障矩阵验证。首次真实恢复运行包含主动停机，不能把它与本次的耗时、终态差异作为修复提升速度或准确率的证据。摘要及原始产物哈希见[修复后真实闭环验收](../evals/checkpoint-exception-postfix-live-validation-20261019.json)，本机原档保留在 `output/checkpoint-exception-live-20261019/`。
+本次没有再次注入故障或触发恢复，异常恢复可靠性仍由前述故障矩阵验证。首次真实恢复运行包含主动停机，不能把它与本次的耗时、终态差异作为修复提升速度或准确率的证据。摘要及原始产物哈希见[修复后真实闭环验收](https://github.com/Heresy0/OpsPilot/blob/d6c69ed87a85e903f4d3da1478a3155715dfe77b/evals/checkpoint-exception-postfix-live-validation-20261019.json)，本机原档保留在 `output/checkpoint-exception-live-20261019/`。
 
 ## 回滚
 

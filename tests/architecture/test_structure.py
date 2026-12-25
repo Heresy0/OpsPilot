@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class StructureTests(unittest.TestCase):
     def test_active_imports_do_not_depend_on_retired_packages(self):
-        for base in ('app', 'scripts', 'evals/incident'):
+        for base in ('app', 'scripts', 'benchmarks', 'evals'):
             for path in (ROOT/base).rglob('*.py'):
                 tree = ast.parse(path.read_text(encoding='utf-8'))
                 for node in ast.walk(tree):

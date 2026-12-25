@@ -1,26 +1,32 @@
-# 评估入口
+# 诊断评估与报告统计
 
-当前运行代码为 `autonomous_v2 / closed_loop`；执行与交付、根因质量、历史版本比较分别核验。结果阅读入口为[当前 v2 导览](../examples/current-v2.md#评估分开阅读)。脚本控制、真实调用和 AI 裁决须分开统计；流程完成或内部审阅通过不代表根因正确。未知指标保留为 null。
-
-首次阅读先看[评估阅读指南](../examples/evaluation-guide.md)，其中集中解释配对收益、跨案例成绩和完成／正确／交付的区别。各脚本的用途与执行边界见[脚本导航](../scripts/README.md)。
+[当前诊断流程](../examples/current-v2.md)使用 `autonomous_v2 / closed_loop`。先用固定响应验证流程，再按[评估阅读指南](../examples/evaluation-guide.md)区分流程完成、报告交付和根因正确。脚本响应、真实模型调用、AI 裁决分别统计，未知指标保留为 null。
 
 ## 当前可用工具
 
-| 目的 | 入口 | 边界 |
-| --- | --- | --- |
-| 免费检查开发观测数据 | `python -m evals.incident.check_fixtures` | 不评分模型判断 |
-| v2 调查、审阅与闭环评估 | `scripts/evaluate_autonomous.py`、`scripts/evaluate_autonomous_closed_loop.py` | 按源码、输入阶段和预算分别统计 |
-| 只读核验已有前端报告、SSE 和调用账本 | `scripts/check_frontend_live_acceptance.py` | 仅 GET；历史报告用 `--baseline` 绑定原始源码 |
-| 已保存报告分类统计 | `scripts/summarize_runs.py` | 不调用模型；详见[统计口径](run-statistics.md) |
+从仓库根目录运行。以下命令使用合成数据和固定响应，无需模型密钥。重复执行时请换用新的输出目录。
 
-各评估脚本的参数以 `--help` 为准。计划、脚本控制和正式真实调用使用不同入口；本轮清理未发起真实调用。历史质量数字仍属于当时的源码、数据、预算及裁决来源。
+```powershell
+.\.venv\Scripts\python.exe -m evals.incident.check_fixtures
+.\.venv\Scripts\python.exe -m evals.evaluate_autonomous --scripted --cases case_001 --output output/diagnosis-check
+.\.venv\Scripts\python.exe -m evals.evaluate_autonomous_closed_loop --scripted --stage e2e --cases probe_scope --repeats 1 --output output/loop-check
+```
 
-当前迁移分支以 LangGraph 调度 v2 各阶段。42 组固定轨迹的等价性、回归及历史交付核验见[图编排迁移验收](langgraph-migration-validation-20261019.json)；这些工程检查不计入根因准确率，原始评估文件和成绩保持不变。
+| 任务 | 入口 |
+| --- | --- |
+| 核对[案例输入](../fixtures/README.md)、时间线和独立参考答案 | [incident/check_fixtures.py](incident/check_fixtures.py) |
+| 自主调查与固定审阅 | [evaluate_autonomous.py](evaluate_autonomous.py) |
+| 挑战、返工和诊断闭环 | [evaluate_autonomous_closed_loop.py](evaluate_autonomous_closed_loop.py) · [案例定义](closed_loop_cases.py) |
+| 检查两组结果能否直接比较 | [compare_autonomous_controls.py](compare_autonomous_controls.py) |
+| 统计已保存的报告和角色活动 | [summarize_runs.py](summarize_runs.py) · [summarize_agent_iterations.py](summarize_agent_iterations.py) · [统计口径](run-statistics.md) |
+
+参数和调用模式见各入口的 `--help`，真实调用需要明确预算。工程回归见 [tests/evals/](../tests/evals/)，前端交付检查见[脚本导航](../scripts/README.md#诊断与前端演示)，吞吐和延迟测试见 [benchmarks/](../benchmarks/README.md)。
 
 ## 历史材料
 
-冻结版本配对、预算矩阵、角色模型对照和 RCA 专项属于历史实验。脚本、配套测试及自带冻结源码的两套数据集已移至本地 `archive/experiments/opspilot-5f44d79/`，按原相对路径保存。仅需查阅时可打开[归档前的完整版本](https://github.com/Heresy0/OpsPilot/tree/5f44d7956d5d3c012715723af4685aa13f16b4f8)。复现还需核对原实验指定的提交、数据、模型及预算，不能混用当前运行代码。当前分支保留[配对结果](frozen-version-validation-20261018.json)和[跨案例评分](rca-cross-case-scorecard-20261018.json)。
+[results/](results/) 仅保留共享说明引用的六份原始结果。内部的路径、源码指纹和评分属于当时的版本，复核时使用对应提交。
 
-[独立合成集](independent/README.md)、[专项集](targeted/README.md)、[定向展示集](showcase_live/README.md)和工单修订集的原始数据、答案、冻结哈希及记录继续保留。它们对应的旧版比较器已退役；文档中的历史命令需要恢复完整旧版。剩余的 `provider.py` / `suite.py` 及失效的 `evaluate_showcase_live.py` 入口已移至[剩余旧版归档](https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/archive/legacy/residual-20261019/README.md)。
+- [冻结配对](results/frozen-version-validation-20261018.json)、[跨案例评分](results/rca-cross-case-scorecard-20261018.json)与[评测设计](results/rca-cross-case-validation-20261018.json)记录当时的质量实验。
+- [图编排迁移](results/langgraph-migration-validation-20261019.json)、[检查点恢复](results/checkpoint-recovery-validation-20261019.json)和[补充诊断](results/report-followup-fix-validation-20261020.json)记录工程验证。
 
-所有历史实验的统一入口是[归档索引](https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/archive/experiments/README.md)。旧研究系统的评估代码在 `archive/research/evals/`；其分数不计入当前 IT 诊断系统成绩。原始失败、partial、待审核项和调用证据保持原路径，不因代码清理重写。
+本机 `archive/experiments/` 按来源提交保留原相对路径和 SHA-256 清单。旧版执行代码见 [5f44d79](https://github.com/Heresy0/OpsPilot/tree/5f44d7956d5d3c012715723af4685aa13f16b4f8)，历史数据集、配套输入和展示记录见 [d6c69ed](https://github.com/Heresy0/OpsPilot/tree/d6c69ed87a85e903f4d3da1478a3155715dfe77b)。新检出可直接运行上面的免费检查，不依赖本地归档。

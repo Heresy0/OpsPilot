@@ -6,12 +6,12 @@
 
 | 要回答的问题 | 记录 | 评估边界 |
 | --- | --- | --- |
-| 重构降低了哪些工程失败 | [冻结旧版／v2 配对](../evals/frozen-version-validation-20261018.json) | 相同 Flash、案例及 12 次模型／8 次工具／180 秒；每版 22 次端到端运行，包含相关变体和重复 |
-| 跨机制能否取得证据并定位根因 | [跨案例评分](../evals/rca-cross-case-scorecard-20261018.json)、[设计与复现](../evals/rca-cross-case-validation-20261018.json) | 8 类可复现机制，每类每阶段 3 次；16／8／180；非盲 AI 裁决，没有人工金标 |
-| 模型替换或增加预算是否有效 | [角色模型对照](../evals/autonomous-role-validation-20261017.json)、[四组预算对照](../evals/budget-matrix-validation-20261018.json) | 按角色、预算及实验版本分别解释，不预设较强模型或更多调用一定改善 |
-| 前端能否发起诊断并交付报告 | [原始真实验收](../evals/frontend-live-validation-20261018.json)、[退役后真实验收](../evals/frontend-post-retirement-validation-20261018.json) | 真实 Flash 与合成观测；验证执行、存储及展示，不评分根因准确率 |
-| 清理是否损坏当前调用链和历史交付 | [剩余代码清理验收](../evals/residual-cleanup-validation-20261019.json) | 免费回归与历史报告只读核验，清理后未新增真实模型运行 |
-| 图编排迁移是否保持既有行为 | [LangGraph 迁移验收](../evals/langgraph-migration-validation-20261019.json) | 42 组免费固定轨迹、回归与历史交付核验，不产生新模型质量分数 |
+| 重构降低了哪些工程失败 | [冻结旧版／v2 配对](../evals/results/frozen-version-validation-20261018.json) | 相同 Flash、案例及 12 次模型／8 次工具／180 秒；每版 22 次端到端运行，包含相关变体和重复 |
+| 跨机制能否取得证据并定位根因 | [跨案例评分](../evals/results/rca-cross-case-scorecard-20261018.json)、[设计与复现](../evals/results/rca-cross-case-validation-20261018.json) | 8 类可复现机制，每类每阶段 3 次；16／8／180；非盲 AI 裁决，没有人工金标 |
+| 模型替换或增加预算是否有效 | [角色模型对照](https://github.com/Heresy0/OpsPilot/blob/d6c69ed87a85e903f4d3da1478a3155715dfe77b/evals/autonomous-role-validation-20261017.json)、[四组预算对照](https://github.com/Heresy0/OpsPilot/blob/d6c69ed87a85e903f4d3da1478a3155715dfe77b/evals/budget-matrix-validation-20261018.json) | 按角色、预算及实验版本分别解释，不预设较强模型或更多调用一定改善 |
+| 前端能否发起诊断并交付报告 | [原始真实验收](https://github.com/Heresy0/OpsPilot/blob/d6c69ed87a85e903f4d3da1478a3155715dfe77b/evals/frontend-live-validation-20261018.json)、[退役后真实验收](https://github.com/Heresy0/OpsPilot/blob/d6c69ed87a85e903f4d3da1478a3155715dfe77b/evals/frontend-post-retirement-validation-20261018.json) | 真实 Flash 与合成观测；验证执行、存储及展示，不评分根因准确率 |
+| 清理是否损坏当前调用链和历史交付 | [剩余代码清理验收](https://github.com/Heresy0/OpsPilot/blob/d6c69ed87a85e903f4d3da1478a3155715dfe77b/evals/residual-cleanup-validation-20261019.json) | 免费回归与历史报告只读核验，清理后未新增真实模型运行 |
+| 图编排迁移是否保持既有行为 | [LangGraph 迁移验收](../evals/results/langgraph-migration-validation-20261019.json) | 42 组免费固定轨迹、回归与历史交付核验，不产生新模型质量分数 |
 
 ## 重构收益怎样表达
 

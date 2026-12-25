@@ -4,15 +4,27 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from scripts.v11.lab import Lab, claim_sql, resources
-from scripts.v11.replay import alert, batches, expected, reconcile, occurrence, relay_replay
-from scripts.rehearse_v11 import compare_cold, distribution, summarize
-from scripts.v11_report import timings, verify
+from benchmarks.alerts.lab import Lab, claim_sql, resources
+from benchmarks.alerts.replay import alert, batches, expected, reconcile, occurrence, relay_replay
+from benchmarks.alerts.report import timings, verify
+from benchmarks.alerts.run import compare_cold, summarize, wait_for_hotspots
+from benchmarks.load import distribution
 
 
 class V11ReplayTests(unittest.TestCase):
+    def test_hotspot_warmup_records_transitions_and_waits_for_ready(self):
+        client = Mock()
+        client.get.return_value.json.side_effect = [
+            {'hotspots': state} for state in ('warming', 'warming', 'degraded', 'ready')
+        ]
+        with TemporaryDirectory() as directory, patch('scripts.rehearse_v1.time.sleep'):
+            lab = SimpleNamespace(client=client, go='http://127.0.0.1', out=Path(directory))
+            wait_for_hotspots(lab)
+            changes = json.loads((lab.out / 'warmup.json').read_bytes())
+        self.assertEqual([row['status'] for row in changes], ['warming', 'degraded', 'ready'])
+
     def test_archive_reports_slow_tickets_on_sender_clock_and_detects_missing_receipts(self):
         a = occurrence('worker', alert(1))
         b = occurrence('worker', alert(2))
@@ -26,7 +38,7 @@ class V11ReplayTests(unittest.TestCase):
             with self.subTest(forged=forged), self.assertRaises(ValueError):
                 timings(links, forged, first)
 
-    @patch('scripts.v11_report.read')
+    @patch('benchmarks.alerts.report.read')
     def test_offline_checks_reject_external_paths_and_partial_campaigns(self, read):
         for item in ('../output', 'https://example.invalid/', '20261219-181313-abcd/..'):
             with self.subTest(item=item), self.assertRaises(ValueError):
@@ -37,7 +49,7 @@ class V11ReplayTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '缺少轮次'):
             verify('20261219-181313-abcd')
 
-    @patch('scripts.v11.lab.docker')
+    @patch('benchmarks.alerts.lab.docker')
     def test_profiles_separate_readiness_from_claims_and_discard_query_text(self, docker):
         claim = claim_sql(Path(__file__).resolve().parents[2])
         self.assertIn('$4::bigint', claim)
@@ -53,8 +65,8 @@ class V11ReplayTests(unittest.TestCase):
             self.assertEqual(json.loads((out/'slow-plans.json').read_bytes()), [{'number':0},{'number':1},{'number':4}])
             self.assertEqual(json.loads((out/'slow-readiness-plans.json').read_bytes()), [{'number':2},{'number':5}])
 
-    @patch('scripts.v11.lab.start_container')
-    @patch('scripts.v11.lab.docker')
+    @patch('benchmarks.alerts.lab.start_container')
+    @patch('benchmarks.alerts.lab.docker')
     def test_external_context_cannot_start_a_container(self, docker, start):
         for address in ('ssh://example.invalid', 'tcp://192.0.2.8:2376', 'npipe:////server/pipe/other'):
             docker.return_value = address

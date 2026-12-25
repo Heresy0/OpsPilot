@@ -32,9 +32,10 @@
 | [app/agents/models.py](../app/agents/models.py) | 模型客户端及四个角色的构建；各角色的行为见同目录下的阶段实现 |
 | [app/storage/](../app/storage/) | 工单、运行、事件和结案记录的持久化 |
 | [front/agent_front/](../front/agent_front/) | Vue 前端，通过 HTTP／SSE 创建、跟踪和回读运行 |
-| [scripts/](../scripts/README.md) | 诊断、接入、演示、实验与统计入口 |
+| [scripts/](../scripts/README.md) | 平台启停、服务接入、部署演练和演示 |
+| [benchmarks/](../benchmarks/README.md) | 告警回放、事件聚合性能对照和两库对账 |
 | [tests/](../tests/) | 控制逻辑、权限、工具、发布及存储等回归验证 |
-| [evals/](../evals/README.md)、[fixtures/](../fixtures/) | 评估协议与结果、Agent 可见观测；答案与输入分离 |
+| [evals/](../evals/README.md)、[fixtures/](../fixtures/README.md) | 诊断评估与统计、合成观测与接口契约，参考答案单独存放 |
 
 `.venv/`、`build/`、`*.egg-info/`、前端 `dist/` 是环境或生成物；`output/`、日志和本机凭据由 Git 忽略。正在使用的构建产物、账本与数据库仍有运行用途，不能仅因被忽略而删除。
 

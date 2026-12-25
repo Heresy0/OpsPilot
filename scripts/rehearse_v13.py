@@ -21,8 +21,8 @@ sys.path.insert(0, str(ROOT))
 from deploy.cloud.prepare import prepare
 from scripts import opspilot_tunnel
 from scripts.rehearse_v1 import docker, port, save, wait
-from scripts.v11.lab import clean_env, stop
-from scripts.v11.checks import check
+from benchmarks.alerts.lab import clean_env, stop
+from benchmarks.alerts.checks import check
 
 CLOUD = ROOT/'deploy/cloud'
 UTC = timezone.utc
@@ -355,7 +355,7 @@ def close_event(t, path, run, current, browser):
 
 def view_report(t, current, database=False):
     from playwright.sync_api import expect, sync_playwright
-    from scripts.v11.ui import browser_executable
+    from benchmarks.alerts.ui import browser_executable
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=browser_executable(), headless=True)
         ctx = browser.new_context(locale='zh-CN', service_workers='block')

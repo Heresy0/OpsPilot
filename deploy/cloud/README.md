@@ -16,7 +16,7 @@ docker build -t opspilot-v13-ssh:lab deploy/cloud/lab
 ```
 
 - 默认检查 Go 预检、三个转发、越界 SSH 目标、4 条规则和恢复先到，再打开 300 秒双积压策略。预期 22 条触发与 2 条恢复归为一个事件，确认 1 张主工单，自动诊断 0 次。
-- 扩展场景调用隔离后端注入的脚本模型，校验发布证据、断线结案、错误配置回退、Redis 断连和两库恢复。加 --browser 需 Python Playwright 和 Chrome、Edge 或 Playwright Chromium。浏览器核查报告，启动与结案走工作台 API。丢回执、重启续派另跑 scripts/rehearse_v12.py --scenario T08 --seed 42。
+- 扩展场景调用隔离后端注入的脚本模型，校验发布证据、断线结案、错误配置回退、Redis 断连和两库恢复。加 --browser 需 Python Playwright 和 Chrome、Edge 或 Playwright Chromium。浏览器核查报告，启动与结案走工作台 API。丢回执、重启续派另跑 `python -m benchmarks.events.run --scenario T08 --seed 42`。
 - 真实业务演练加 --docpilot <含接入补丁的独立 DocPilot 根目录>，另需 prom/alertmanager:v0.34.1 及 dp020-local:api-web。后者只提供 Python 环境，可用 DocPilot 的 deploy/docker/Dockerfile.api 从该树构建，确认标签空闲再建。演练只读挂载该树的应用、迁移及合成合同辅助代码。使用词法模式、隔离身份和本地 DocumentWorker，跳过完整身份平台、外部模型和消息中间件。等待真实抓取、规则持续时间和通知，预计约 10 分钟。演练容器独立限制业务库停机最多 160 秒。断开工作台后先停业务库，恢复后再入队合成 PDF，暂缓消费，待积压规则触发再恢复隧道和消费。核对原 ID、派发与工单提交时间，用脚本模型诊断数据库故障工单并根据独立停库记录和业务样本结案。加 --browser 从告警中心打开同一工单，加 --extended 继续复核事件与两库恢复。
 - 对同一工作树另加 --labels，用两个合成依赖验证真实 Prometheus 标签改写和 Alertmanager 指纹。此轮不启动业务库。四规则回放与真实故障分开记录。只有实际执行的子集可据 summary.json 判定。中断时按本轮随机项目名与容器标签核对资源，禁止清理其他项目。
 

@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from evals.closed_loop_cases import PRINCIPAL, SourceWorldProvider, build_cases, reference_targets
 from runtime.context import Limits, RunContext
-from scripts.compare_autonomous_controls import (ComparabilityError, compare_root, compare_stage, load_bundle,
+from evals.compare_autonomous_controls import (ComparabilityError, compare_root, compare_stage, load_bundle,
     main, reproject_report, run_metrics)
 from tools.executor import ToolExecutor
 from agents.schemas import parse_draft
@@ -60,7 +60,7 @@ class ControlComparisonTests(unittest.TestCase):
             'limits': asdict(context.limits), 'model_settings': {'model': 'qwen3.7-flash', 'temperature': 0},
             'configuration_sha256': 'frozen-config', 'dataset_version': 'controls-v1',
             'application': deepcopy(self.application), 'case_freezes': [self.case.freeze()],
-            'evaluation_source_sha256': {'scripts/evaluate_autonomous_closed_loop.py': 'same-script',
+            'evaluation_source_sha256': {'evals/evaluate_autonomous_closed_loop.py': 'same-script',
                                          'evals/closed_loop_cases.py': 'same-cases'}}
 
     def bundle(self, name, *, plan=None, report=None):
@@ -226,8 +226,8 @@ class ControlComparisonTests(unittest.TestCase):
                   'model_settings': {'model': 'same'}, 'configuration_sha256': 'same', 'limits': {'model_calls': 12}}
         stages = [deepcopy(common) for _ in range(3)]
         stages[1]['candidate_bundle']['application']['source_version'] = 'changed-after-e2e'
-        with patch('scripts.compare_autonomous_controls._one_bundle', return_value=self.root / 'bundle.json'), \
-             patch('scripts.compare_autonomous_controls.compare_stage', side_effect=stages):
+        with patch('evals.compare_autonomous_controls._one_bundle', return_value=self.root / 'bundle.json'), \
+             patch('evals.compare_autonomous_controls.compare_stage', side_effect=stages):
             result = compare_root(self.root)
         self.assertEqual(result['comparability'], 'rejected')
         self.assertIn('CANDIDATE_APPLICATION_CHANGED_ACROSS_STAGES', result['cross_stage_errors'])
@@ -251,8 +251,8 @@ class ControlComparisonTests(unittest.TestCase):
                   'baseline': deepcopy(summary), 'candidate': {**summary, 'completed': 1,
                       'key_observations_acquired': 1},
                   'contract_reprojection': {'available_runs': 2, 'projected_completed_among_available': 2}}
-        with patch('scripts.compare_autonomous_controls._one_bundle', return_value=self.root / 'bundle.json'), \
-             patch('scripts.compare_autonomous_controls.compare_stage', side_effect=[deepcopy(common) for _ in range(3)]):
+        with patch('evals.compare_autonomous_controls._one_bundle', return_value=self.root / 'bundle.json'), \
+             patch('evals.compare_autonomous_controls.compare_stage', side_effect=[deepcopy(common) for _ in range(3)]):
             result = compare_root(self.root)
         gates = result['synthetic_acceptance']['conditions']
         self.assertTrue(gates['e2e_no_fewer_completed'])

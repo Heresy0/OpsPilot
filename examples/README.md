@@ -28,6 +28,6 @@
 
 ## 历史材料
 
-`showcase/` 保存重构前及各次实验时点的说明，阅读入口为[历史实验索引](https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/archive/experiments/README.md)。其中的“当前”“最新”和成绩属于原版本，不代表当前 v2。历史正文及冻结引用保持原路径。
+[历史展示材料](https://github.com/Heresy0/OpsPilot/tree/d6c69ed87a85e903f4d3da1478a3155715dfe77b/examples/showcase)和对应的旧实验输入一起归档。历史成绩只适用于各自的源码和输入，详见[评估入口](../evals/README.md#历史材料)。
 
 历史演示复核需要对应时点的本机数据库或运行档案。早期 8176 演示的只读核验见[历史整理记录](https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/archive/experiments/navigation-tidy-20261019.json)。

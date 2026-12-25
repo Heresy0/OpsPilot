@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 from evals.run_statistics import load_reports, summarize, review_template, markdown
-from scripts.summarize_runs import main
+from evals.summarize_runs import main
 
 
 def saved(mode='live', rid='run-1'):

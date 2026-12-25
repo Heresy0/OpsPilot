@@ -1,11 +1,11 @@
 # 离线分类统计
 
-`scripts/summarize_runs.py` 只读取明确指定的运行 JSON 或比较 bundle，生成 `statistics.json`、`statistics.md` 和 `human-reviews.template.json`。不读取密钥、初始化模型、查询服务或改写历史报告，也不改变现有评测评分器。
+`evals/summarize_runs.py` 只读取明确指定的运行 JSON 或比较 bundle，生成 `statistics.json`、`statistics.md` 和 `human-reviews.template.json`。不读取密钥、初始化模型、查询服务或改写历史报告，也不改变现有评测评分器。
 
 ```powershell
-.\.venv\Scripts\python.exe scripts/summarize_runs.py --bundle output/<批次>/bundle.json --output output/statistics/first
+.\.venv\Scripts\python.exe evals/summarize_runs.py --bundle output/<批次>/bundle.json --output output/statistics/first
 # 可重复 --report 或 --bundle，输入必须具有不同 run_id。
-.\.venv\Scripts\python.exe scripts/summarize_runs.py --report output/<批次>/<run_id>.json --output output/statistics/single
+.\.venv\Scripts\python.exe evals/summarize_runs.py --report output/<批次>/<run_id>.json --output output/statistics/single
 ```
 
 不同模型、执行模式、源码/数据版本、预算和流程配置分别分组；缺少源码指纹时每条报告单独统计。`prompt_version` 包含服务名、已观测字段等动态工具Schema，逐条保存并在分组内列出，不因此拆分同版本的不同案例；提示词实现变化由源码指纹隔离。失败与 partial 保留。bundle 的报告路径、哈希和配置必须与保存记录一致。此入口是描述统计，不替代已有冻结数据检查、同预算配对评测或诊断质量验收。
@@ -30,7 +30,7 @@
 - `human_effort`：可选的同任务实测 `baseline_ms` 和 `assisted_ms`，必须成对填写。差值为前者减后者，负数表示增加工时；不以模型耗时推算人工节省。
 
 ```powershell
-.\.venv\Scripts\python.exe scripts/summarize_runs.py --bundle output/<批次>/bundle.json --reviews output/statistics/human-reviews.json --output output/statistics/reviewed
+.\.venv\Scripts\python.exe evals/summarize_runs.py --bundle output/<批次>/bundle.json --reviews output/statistics/human-reviews.json --output output/statistics/reviewed
 ```
 
 批准的评价必须覆盖全部原始建议和目标级复核阻塞；错误哈希、修改原文、重复或陌生运行均拒绝。各比例输出独立的 numerator、denominator、rate；没有正式评价时为 null，不能把未评价视为通过或失败。
