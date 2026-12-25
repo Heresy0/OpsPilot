@@ -15,7 +15,7 @@
 .\ops.ps1 up docpilot      # 通过本机 workbench.py 启动独立工作台和隧道
 ```
 
-查看和校验都可指定单个站点，如 `.\ops.ps1 check docpilot`。启停必须指定站点。启动命令返回后再运行 `.\ops.ps1` 确认 `ready`。维护前先核对待派发、排队、诊断和审批状态，再按需执行 `.\ops.ps1 down sopilot` 或 `.\ops.ps1 down docpilot`。SOPilot 重新启动前需等登录任务回到 Ready。
+查看和校验都可指定单个站点，如 `.\ops.ps1 check docpilot`。启停必须指定站点。启动命令返回后再运行 `.\ops.ps1` 确认 `ready`。维护前先核对待派发、排队和诊断状态，再按需执行 `.\ops.ps1 down sopilot` 或 `.\ops.ps1 down docpilot`。SOPilot 重新启动前需等登录任务回到 Ready。
 
 新检出的仓库不含站点密钥、登录任务或 DocPilot 的本机启动器。首次安装见[常驻实例准备](https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/docs/runbooks/OpsPilot-V1.0运行手册.md#常驻实例准备)和[独立工作台准备](deploy/cloud/README.md#ssh-与-windows-工作台)。
 
@@ -71,8 +71,7 @@ if (-not (Test-Path -LiteralPath '.env')) { Copy-Item -LiteralPath '.env.example
 | 配置 | 说明 |
 | --- | --- |
 | `POSTGRES_DSN` | 开发用 PostgreSQL。普通后端只需要工单库，完整 V1.0 另有独立控制库 |
-| `INCIDENT_SERVICES_FILE` | 服务、版本、可见用户、观测源与修复目标的登记文件 |
-| `OPSPILOT_REPAIRS_ENABLED` | 平台修复开关。仅精确值 `1` 开启，未设置或其他值一律关闭。与诊断队列和告警接入独立 |
+| `INCIDENT_SERVICES_FILE` | 服务、版本、可见用户、观测源的登记文件 |
 | `INCIDENT_CHECKPOINT_MODE` | 开发默认关闭。配置 `postgres_v1` 可为新运行启用[检查点恢复](examples/checkpoint-recovery.md) |
 | `MODEL`、`MODEL_BASE_URL`、`MODEL_EXTRA_BODY` | 模型与 OpenAI 兼容接口参数 |
 | `MODEL_API_KEY` 或 `DASHSCOPE_API_KEY` | 真实模型调用凭据，免费案例无需配置 |
@@ -101,7 +100,7 @@ docker compose -f docker-compose.local.yml up -d --wait --wait-timeout 300 postg
 
 ## 服务登记模板与免费预检
 
-工作台能登记服务元数据和管理启停。确定数据源、固定查询、凭据引用和可执行目标时使用服务端配置。以下命令在 `output/` 生成独立模板，目标已存在时不会覆盖。把示例租户和用户换为登录身份对应的值。
+工作台能登记服务元数据和管理启停。确定数据源、固定查询和凭据引用时使用服务端配置。以下命令在 `output/` 生成独立模板，目标已存在时不会覆盖。把示例租户和用户换为登录身份对应的值。
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/register_service.py template --profile generic --service example-api --tenant example_tenant --user example_operator --environment staging --version v1 --output output/service-registration/new-service.template.json
@@ -109,8 +108,8 @@ docker compose -f docker-compose.local.yml up -d --wait --wait-timeout 300 postg
 ```
 
 - `generic` 提供通用指标和日志。`enterprise` 使用[索引 Worker 示例](examples/services.enterprise.example.json)。`enterprise-api`、`postgres`、`redis` 参考[多组件示例](examples/services.enterprise-stack.example.json)。
-- 用 `--prometheus-url` 和 `--loki-url` 指定基础地址，核对查询里的环境、服务名和 job。`--user` 可重复，`--owner-team` 可选。凭据只登记环境变量名称。生成的 `repairs` 为空。
-- 离线预检核验字段、重复范围、日志映射、指标引用和修复配置。退出码 0 表示结构有效，1 表示文件或配置无效，2 表示命令参数有误。上述通用模板未填写负责人和手册，预检会给出两条 `CHANNEL_EMPTY` 提示。通过预检后仍需实际验证数据源。
+- 用 `--prometheus-url` 和 `--loki-url` 指定基础地址，核对查询里的环境、服务名和 job。`--user` 可重复，`--owner-team` 可选。凭据只登记环境变量名称。
+- 离线预检核验字段、重复范围、日志映射和指标引用。退出码 0 表示结构有效，1 表示文件或配置无效，2 表示命令参数有误。上述通用模板未填写负责人和手册，预检会给出两条 `CHANNEL_EMPTY` 提示。通过预检后仍需实际验证数据源。
 - 调整模板并核实权限后，用下方命令只读试连。确认报告符合预期后将目标记录加入 `INCIDENT_SERVICES_FILE` 所指文件的 `services` 数组，保留其他登记并重启对应实例。
 
 ```powershell
@@ -125,50 +124,17 @@ docker compose -f docker-compose.local.yml up -d --wait --wait-timeout 300 postg
 
 排障手册可先预览切分，确认向量化费用后再导入。使用 pgvector 时，参阅[手册检索与迁移说明](examples/runbook-rag.md)。检查工单范围内的指标与图表，参阅[前端配置](front/agent_front/README.md)。
 
-## 通用接入和修复
+## 只读诊断与人工核查
 
 `purpose=status_check` 用于复核指定观测。`purpose=diagnosis` 用于调查原因和处理建议。遇到 `partial` 或 `needs_information`，核查缺失来源，必要时[补充信息并发起关联诊断](examples/followup-diagnosis.md)。模型复核无法替代业务验证。
 
-默认只做诊断、人工核查和结案。关闭时，工作台隐藏修复面板，修复动作和目标列表为空，提案、审批与执行会返回 `403 REPAIRS_DISABLED`，包括先前已批准的方案。已有修复历史、详情和阶段记录仍按原权限只读访问。
+值班员在平台外执行必要的操作。核实业务恢复后，由工单所属 operator 记录已确认原因和处理结果，保存为历史经验。
 
-以下修复步骤只适用于显式启用的普通工单。切换前核对在途操作，变更 Python 后端进程的 `OPSPILOT_REPAIRS_ENABLED` 后重启该后端，刷新工作台重新连接。开关不会撤销已发出的外部操作。Windows 常驻站点会清除继承的 `OPSPILOT_*`，源码更新也不会切换已绑定制品。
+### 从含修复模块的旧版升级
 
-1. 在已登记的真实服务上选择满足[修复准入](examples/controlled-repair.md)的诊断报告。状态核查不能创建真实修复。
-2. 选择固定目标和本次观测，核对人工前提、风险、预期结果与验证方法。候选动作由服务端配置限定。
-3. 创建提案后，由工单所属 operator 分步审批、执行。复用原请求编号核查重试，外部结果不明确时先人工核对。
-4. 检查执行记录、新鲜指标和实际业务结果，再由值班员确认结案。Worker 活跃并不能证明索引任务已经完成。
-
-## 预发 Worker 规则路径
-
-平台修复关闭时，即使已配置 Worker 规则和专用令牌，此入口仍返回 `404 WORKER_RULE_DISABLED`。Go 接收器的普通 Alertmanager 接入不受影响。
-
-`POST /api/v1/rule-path/alertmanager` 接收 Alertmanager 原始 Webhook JSON。规则只处理匹配登记标签的 `IndexingWorkerUnavailable` 触发通知，使用指定的预发服务、版本和容器。通知创建可在现有工单列表读取的工单与修复记录，由程序调用现有 Docker 生命周期执行器启动已退出的容器。整条路径零模型调用。
-
-接入预发环境时，先确认登记文件中有对应服务和版本。目标动作登记为 `start_service`，执行器为 `docker_lifecycle_cli` 或 `docker_lifecycle_http`。目标需固定容器完整 ID，并设置 `workers_active >= 1` 恢复规则和对应 `freshness_query`。指标查询和新鲜度查询使用预发数据源。运行规则前，容器必须处于 `exited` 状态，且原始指标样本新鲜、活跃 Worker 数为 `0`。
-
-将下面的 JSON 压成一行放到环境变量 `INCIDENT_WORKER_RULE`。示例授权已经过期。按实际预发登记替换账号、版本、容器 ID、告警标签和授权截止时间。`user_id` 是接收这些工单的已登记 operator。`INCIDENT_WORKER_RULE_TOKEN` 使用此入口专用随机令牌，在预发告警转发端通过 `Authorization: Bearer …` 发送。
-
-```json
-{
-  "tenant_id": "example_tenant",
-  "user_id": "example_operator",
-  "service": "enterprise-indexing",
-  "service_version": "staging-v1",
-  "target": "worker",
-  "container_id": "0000000000000000000000000000000000000000000000000000000000000000",
-  "authorized_until": "2026-12-06T13:30:00Z",
-  "alert_labels": {"job": "enterprise-knowledge-worker", "instance": "worker:9101"}
-}
-```
-
-缺少规则配置时入口返回 404。只接收来自独立预发告警源的通知。生产标签、恢复通知和过期触发不执行。使用告警指纹和触发时间复用工单，重复投递读取原修复结果。只有容器健康检查和登记指标都通过才标记 `verified`。执行后结果不明或验证未通过时，标记 `manual_required`。值班人员确认并关闭原工单前，同一容器的新通知也会被拦截。
-
-当前入口在单后端进程中同步执行和验证。验证可能超过告警网关的默认 HTTP 超时，预发接入时按验证预算配置发送端超时。通过现有 `GET /api/v1/incidents/{id}/repairs` 查看规则授权和执行阶段。下方模拟测试可离线检查该流程。
-
-```powershell
-$env:PYTHONPATH = "app;."
-.\.venv\Scripts\python.exe -m unittest tests.workflow.test_worker_rule_path -v
-```
+1. 切换前停用旧的 Worker 规则转发，保留 Go 告警接收路径。在旧版本上核对在途操作，人工确认结果，备份工单库。新版本不会接管、重放或撤销任何外部操作。
+2. 删除服务登记中的非空 `repairs` 目标，使用 `scripts/register_service.py check` 离线预检。旧的空对象仍兼容，已有只读服务绑定的指纹保持不变。清理旧开关 `OPSPILOT_REPAIRS_ENABLED`、`INCIDENT_WORKER_RULE` 和专用令牌，不再向工作台提供容器操作凭据。
+3. 同步更新工作台与后端。原修复记录、审批、执行和规则接口均已移除。迁移 `002_repairs.sql` 与旧表 `incident_repairs` 保留，历史记录需通过授权的数据库访问查阅。工单、诊断报告、证据与结案记录仍可从工作台查询。
 
 ## 免费回归
 

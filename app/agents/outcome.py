@@ -153,7 +153,7 @@ def classify_outcome(draft, reviews, executor, failures, collection_stop, ticket
         'reason': reason,
         'diagnosis_readiness': {
             'report_status': 'reviewed_with_limitations' if completed and draft.gaps else 'reviewed' if completed else 'incomplete',
-            'meaning': '完成仅表示受限报告可交付；模型审阅不证明唯一根因、服务全面正常、问题已解决或具备修复资格。',
+            'meaning': '完成表示报告已可交付。根因、服务状态和业务恢复情况仍需人工核实。',
         },
         'run_outcome': {
             'execution': {'status': 'interrupted' if failure_codes else 'completed',

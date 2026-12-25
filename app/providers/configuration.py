@@ -9,7 +9,6 @@ from evidence.contracts import Metric
 from providers.errors import ProviderError
 from providers.http_client import validate_endpoint
 from providers.logs import LogMapping
-from repairs.verification import validate_checks
 from knowledge.configuration import RunbookRAGConfig
 
 
@@ -114,51 +113,6 @@ class Observations(ConfigModel):
     incidents: list[dict[str, Any]] = Field(default_factory=list)
 
 
-class SymptomCheck(ConfigModel):
-    metric: Metric
-    operator: Literal['gte', 'lte', 'eq']
-    threshold: float | int
-    max_age_seconds: int = Field(default=60, ge=5, le=300)
-
-
-class RepairTarget(ConfigModel):
-    executor: Literal['docker_cli', 'docker_http', 'docker_lifecycle_cli', 'docker_lifecycle_http', 'application_http']
-    actions: list[Literal['restart_service', 'start_service', 'resume_service', 'reload_config', 'resume_consumer', 'refresh_cache']] = Field(min_length=1, max_length=2)
-    container_id: str | None = Field(default=None, pattern=r'^[0-9a-f]{64}$')
-    control_target: Annotated[str, Field(pattern=r'^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$')] | None = None
-    control_scope: Name | None = None
-    desired_config_version: Name | None = None
-    context: Annotated[str, Field(pattern=r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$')] | None = None
-    url: Query | None = None
-    authorization_env: EnvName | None = None
-    verification_attempts: int = Field(default=3, ge=1, le=6)
-    verification_interval_seconds: int = Field(default=1, ge=1, le=10)
-    symptom_checks: list[SymptomCheck] = Field(min_length=1, max_length=4)
-    max_replicas: int = Field(default=1, ge=1, le=10)
-    versions: list[Name] = Field(default_factory=list)
-
-    @model_validator(mode='after')
-    def supported_actions(self):
-        allowed = ({'reload_config', 'resume_consumer', 'refresh_cache'} if self.executor == 'application_http'
-                   else {'start_service', 'resume_service'} if self.executor.startswith('docker_lifecycle_')
-                   else {'restart_service'})
-        if len(set(self.actions)) != len(self.actions) or not set(self.actions).issubset(allowed):
-            raise ValueError('REPAIR_EXECUTOR_ACTION_MISMATCH')
-        if self.executor == 'application_http':
-            if (self.container_id is not None or self.control_target is None or self.control_scope is None
-                    or len(self.actions) != 1 or 'reload_config' in self.actions and self.desired_config_version is None):
-                raise ValueError('CONTROL_TARGET_INVALID')
-        elif (self.container_id is None or self.control_target is not None or self.control_scope is not None
-              or self.desired_config_version is not None):
-            raise ValueError('CONTAINER_ID_REQUIRED')
-        return self
-
-    @field_validator('url')
-    @classmethod
-    def valid_endpoint(cls, value):
-        return Endpoint.valid_endpoint(value) if value is not None else value
-
-
 class ServiceConfig(ConfigModel):
     tenant_id: Name
     users: list[Name] = Field(min_length=1)
@@ -167,7 +121,6 @@ class ServiceConfig(ConfigModel):
     version: Annotated[str, Field(min_length=1, max_length=40), AfterValidator(nonblank)]
     dependencies: list[Name] = Field(default_factory=list)
     observations: Observations = Field(default_factory=Observations)
-    repairs: dict[TargetName, RepairTarget] = Field(default_factory=dict)
 
     @model_validator(mode='after')
     def distinct_users(self):
@@ -194,8 +147,8 @@ MESSAGES = {
     'string_pattern_mismatch': '字段格式不符合登记或工具范围规则。',
 }
 SCHEMA_FIELDS = set().union(*(set(model.model_fields) for model in (
-    Endpoint, AlertEndpoint, Readiness, ReadinessWorkspace, MetricDefinition, LogDescription, Observations, SymptomCheck,
-    RepairTarget, ServiceConfig, ServicesDocument, LogMapping, RunbookRAGConfig)))
+    Endpoint, AlertEndpoint, Readiness, ReadinessWorkspace, MetricDefinition, LogDescription, Observations,
+    ServiceConfig, ServicesDocument, LogMapping, RunbookRAGConfig)))
 
 
 def issue(path, code, message, level='error'):
@@ -251,7 +204,7 @@ def safe_location(location, data):
             else:
                 path += '.' + part
             current = current.get(part) if isinstance(current, dict) else None
-        dynamic = part in {'metrics', 'repairs', 'log_queries', 'log_metadata', 'fields'}
+        dynamic = part in {'metrics', 'log_queries', 'log_metadata', 'fields'}
     return path
 
 
@@ -278,6 +231,12 @@ def validate_configuration(data):
         results.append(issue('$.services', 'NO_SERVICES', '没有登记服务，真实服务列表将为空。', 'warning'))
     for index, raw in enumerate(document.services):
         base = f'$.services[{index}]'
+        if isinstance(raw, dict) and 'repairs' in raw:
+            # 兼容旧模板的空字段，拒绝静默忽略仍配置了写入目标的服务。
+            if raw['repairs'] != {}:
+                results.append(issue(base + '.repairs', 'REPAIR_TARGETS_REMOVED',
+                                     '平台仅支持只读诊断，请移除旧的 repairs 配置。'))
+            raw = {key: value for key, value in raw.items() if key != 'repairs'}
         try:
             row = ServiceConfig.model_validate(raw)
         except ValidationError as exc:
@@ -321,32 +280,4 @@ def validate_configuration(data):
                     value = record.get(field)
                     if not isinstance(value, list) or not value or any(not isinstance(v, str) or not v.strip() for v in value):
                         results.append(issue(path + '.' + field, 'LIST_REQUIRED', '须填写非空文本列表。'))
-        for number, (target_name, target) in enumerate(row.repairs.items()):
-            path = base + f'.repairs[{number}]'
-            if target.executor.endswith('_cli') and target.context is None:
-                results.append(issue(path + '.context', 'DOCKER_CONTEXT_REQUIRED', 'CLI执行器须登记固定Docker context。'))
-            if target.executor.endswith('_http') and target.url is None:
-                results.append(issue(path + '.url', 'DOCKER_URL_REQUIRED', 'HTTP执行器须登记固定Docker基础地址。'))
-            if target.container_id == '0' * 64:
-                results.append(issue(path + '.container_id', 'TARGET_PLACEHOLDER', '容器标识仍为模板占位值，真实接入前须替换。', 'warning'))
-            for check_index, check in enumerate(target.symptom_checks):
-                definition = observations.metrics.get(check.metric)
-                if definition is None:
-                    results.append(issue(path + f'.symptom_checks[{check_index}].metric', 'METRIC_NOT_REGISTERED',
-                        '症状检查引用了未登记指标。'))
-                elif not definition.freshness_query:
-                    metric_index = list(observations.metrics).index(check.metric)
-                    results.append(issue(base + f'.observations.metrics[{metric_index}].freshness_query',
-                        'SYMPTOM_FRESHNESS_QUERY_REQUIRED', '用于修复验证的指标须登记新鲜度查询。'))
-            from providers.registry import ServiceBinding
-            binding = ServiceBinding(row.tenant_id, tuple(row.users), row.service, row.environment, row.version,
-                observations=observations.model_dump(exclude_none=True))
-            try:
-                validate_checks(binding, target.model_dump(exclude_none=True))
-            except ProviderError as exc:
-                # 复用执行器的检查，确认指标无重复且满足数据来源要求。
-                if not any(r['level'] == 'error' and (r['path'].startswith(path)
-                    or r['path'].startswith(base + '.observations.metrics') and r['path'].endswith('.freshness_query')) for r in results):
-                    results.append(issue(path + '.symptom_checks', exc.code,
-                        '症状核验规则无效，请检查重复指标及对应Prometheus来源。'))
     return results

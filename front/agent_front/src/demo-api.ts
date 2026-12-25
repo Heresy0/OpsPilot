@@ -1,5 +1,3 @@
-import type { RepairRecommendation } from './repairs'
-
 type Fields = {
   title: string
   symptoms: string
@@ -139,7 +137,7 @@ function hasScenarioWindow(fields: Fields, fixture: Fields) {
 function makeRun(incident: Incident, scenario: typeof scenarios[number], runId: string) {
   const evidence = scenario.evidence.map(item => ({ ...item, data_version: 'offline-demo-v1' }))
   const reportTitle = incident.purpose === 'status_check' ? '状态核查示例报告' : '故障诊断示例报告'
-  const recommendation: RepairRecommendation = {
+  const recommendation = {
     action: scenario.nextStep, condition: '核对所列观测窗口和样例证据。',
     expected_result: '确认仍需补充的观测或记录。', risk: '目前只建议核查记录。', requires_approval: false,
   }
@@ -261,9 +259,6 @@ export function createDemoFetcher() {
     const current = id ? incidents.get(id) : undefined
     if (!current) return detail('未找到此演示工单。', 404)
     if (method === 'GET' && !action) return Response.json(current)
-    if (method === 'GET' && (action === 'repair-capabilities' || action === 'repairs') && !extra.length) {
-      return Response.json({ items: [] })
-    }
     if (method === 'GET' && action === 'diagnoses' && !extra.length) {
       const history = [...runs.values()].reverse().filter(run => run.report.incident_snapshot.id === current.id)
       const items = history.slice(offset, offset + limit).map(({ report }) => ({ run_id: report.run_id, status: report.status,
@@ -292,7 +287,6 @@ export function createDemoFetcher() {
         result_url: `/api/v1/runs/${runId}`, event_url: `/api/v1/runs/${runId}/events` }, { status: 202 })
     }
     if (method === 'POST' && action === 'followups') return detail('离线演示可查看诊断历史。提交关联诊断需连接后端。', 403)
-    if (method === 'POST' && action === 'repairs') return detail('离线演示无法创建、批准或执行修复。', 403)
     if (method === 'POST' && action === 'resolution') return detail('离线演示仅提供示例报告。保存人工结论需连接后端。', 403)
     return detail('离线演示中没有此资源。', 404)
   }

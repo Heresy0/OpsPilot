@@ -91,7 +91,7 @@ def environment():
         OPSPILOT_ROUTES_FILE=str(config / 'routes.json'), OPSPILOT_AUTOMATION_FILE='', OPSPILOT_DRILL='',
         OPSPILOT_HOME=str(HOME), OPSPILOT_PORT='5174', OPSPILOT_CONTROL_ADDR='127.0.0.1:8091',
         OPSPILOT_BRIDGE_URL='http://127.0.0.1:5174', OPSPILOT_DB_CONTAINER='it-incident-local-postgres-1',
-        OPSPILOT_TOKYO_SSH_CONFIG=site['ssh_config'], INCIDENT_WORKER_RULE='',
+        OPSPILOT_TOKYO_SSH_CONFIG=site['ssh_config'],
         INCIDENT_CHECKPOINT_MODE='postgres_v1', INCIDENT_MAX_CONCURRENCY='2',
         OPSPILOT_SERVICE_CONCURRENCY='1', OPSPILOT_MAX_PENDING='100', PYTHONUTF8='1')
     return config

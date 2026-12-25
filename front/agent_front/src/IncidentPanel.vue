@@ -3,10 +3,8 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { readEvents } from './sse'
 import ReportView from './ReportView.vue'
 import { at, eventHref, explain, reasons, requestEvent, visibleRefresh, type EventDetail, type Snapshot, type TicketReason } from './events'
-import RepairPanel from './RepairPanel.vue'
 import FollowupPanel from './FollowupPanel.vue'
 import GrafanaEvidence from './GrafanaEvidence.vue'
-import type { RepairRecommendation } from './repairs'
 
 type Fields = { title: string; symptoms: string; service: string; environment: string; service_version: string;
   purpose: 'diagnosis' | 'status_check';
@@ -15,11 +13,11 @@ type Incident = Fields & { id: string; event_id?: string; event_revision?: numbe
 type Demo = { case_id: string; synthetic: boolean; fields: Fields }
 type Service = { service: string; environment: string; service_version: string; metrics: { name: string; unit: string }[]; alerts_enabled?: boolean }
 type Result = { run_id: string; status: string; business_result: string; review_status: string; final: string; execution_mode?: string;
-  event_snapshot?: Snapshot; engine_id?: string; repair_eligible?: boolean;
+  event_snapshot?: Snapshot; engine_id?: string;
   followup?: { parent_run_id: string; submissions: { submitted_by: string; submitted_at: string; note: string; observations: { source_name: string; service: string; observed_at: string; content: string }[] }[] };
   run_summary: { model_calls?: number; tool_calls?: number; termination_reason?: string; duration_ms?: number };
   purpose?: 'diagnosis' | 'status_check';
-  output?: { findings?: unknown[]; hypotheses?: unknown[]; recommended_actions?: RepairRecommendation[]; missing_information?: string[]; escalation_team?: string };
+  output?: { findings?: unknown[]; hypotheses?: unknown[]; recommended_actions?: unknown[]; missing_information?: string[]; escalation_team?: string };
   evidence?: { evidence_id: string; kind: string; excerpt: string; payload: unknown; locator: string; data_version: string; hash: string }[];
   task_results?: unknown[]; reviews?: unknown[]; negotiation?: unknown[]; incident_snapshot?: Incident }
 type RunEvent = { seq: number; type: string; role?: string; name?: string; status?: string; reason?: string; message?: string }
@@ -30,7 +28,7 @@ const tabs = [
   { id: 'history', label: '历史' },
 ] as const
 type TicketTab = typeof tabs[number]['id']
-const props = defineProps<{ ready: boolean; workbenchActive: boolean; tenantId: string; userId: string; role: string; repairsEnabled: boolean; demoIncidentId?: string;
+const props = defineProps<{ ready: boolean; workbenchActive: boolean; tenantId: string; userId: string; role: string; demoIncidentId?: string;
   fetcher: (url: string, options?: RequestInit) => Promise<Response> }>()
 const emit = defineEmits<{ 'service-catalog': [catalog: Service[] | null] }>()
 const items = ref<Incident[]>([]), demos = ref<Demo[]>([]), services = ref<Service[]>([]), selected = ref<Incident | null>(null)
@@ -94,7 +92,7 @@ const handleTabKey = async (event: KeyboardEvent, index: number) => {
 }
 const chosenService = ref(''), paidAuthorized = ref(false)
 const chosenDemo = ref(''), error = ref(''), notice = ref(''), busy = ref(false), connecting = ref(false)
-const repairBusy = ref(false), followupBusy = ref(false)
+const followupBusy = ref(false)
 const result = ref<Result | null>(null), runId = ref(''), runStatus = ref(''), events = ref<RunEvent[]>([])
 const offset = ref(0), mode = ref('scripted_control_only'), modelBudget = ref(12), toolBudget = ref(8)
 const cause = ref(''), resolution = ref(''), labels = ref(''), codes = ref('')
@@ -133,7 +131,7 @@ const resultSummary = computed(() => {
   const execution = report.execution_mode === 'scripted_control_only' ? '脚本控制演示 · ' : ''
   return `业务结果：${business} · 审查：${execution}${review}`
 })
-const locked = computed(() => repairBusy.value || followupBusy.value || ['investigating', 'resolved'].includes(selected.value?.business_status || ''))
+const locked = computed(() => followupBusy.value || ['investigating', 'resolved'].includes(selected.value?.business_status || ''))
 const bindingKey = (row: { service: string; environment: string; service_version: string }) =>
   JSON.stringify([row.service, row.environment, row.service_version])
 const selectedBinding = computed(() => services.value.find(row => bindingKey(row) === chosenService.value))
@@ -177,7 +175,7 @@ const api = async (url: string, options: RequestInit = {}) => {
   return response
 }
 const jsonOptions = (method: string, body: unknown) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-const canOpen = computed(() => !busy.value && !repairBusy.value && !followupBusy.value)
+const canOpen = computed(() => !busy.value && !followupBusy.value)
 const guarded = async (work: () => Promise<void>) => {
   if (!canOpen.value) return
   busy.value = true; error.value = ''; notice.value = ''
@@ -296,7 +294,7 @@ const fillService = () => {
   form.value.service = service.service; form.value.environment = service.environment; form.value.service_version = service.service_version
   if (!form.value.title && !form.value.symptoms) form.value.purpose = 'status_check'
   if (!form.value.title) form.value.title = `${service.service} 状态核查`
-  if (!form.value.symptoms) form.value.symptoms = '请核对实际指标和运行日志，依据证据判断是否存在异常，不预设故障或强行提出修复。'
+  if (!form.value.symptoms) form.value.symptoms = '请核对实际指标和运行日志，依据证据判断是否存在异常，不预设故障或根因。'
 }
 const fillDemo = () => {
   const demo = demos.value.find(d => d.case_id === chosenDemo.value)
@@ -405,7 +403,7 @@ onUnmounted(() => { alive = false; stopStream(); pageController.abort() })
               <span class="workspace-icon icon-list" aria-hidden="true"></span>
             </h2>
             <button class="secondary list-icon-button" type="button" aria-label="新建工单" title="新建工单"
-              :disabled="busy || repairBusy || followupBusy" @click="newTicket($event.currentTarget)">
+              :disabled="busy || followupBusy" @click="newTicket($event.currentTarget)">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14" /></svg>
             </button>
           </header>
@@ -423,7 +421,7 @@ onUnmounted(() => { alive = false; stopStream(); pageController.abort() })
             </li>
           </ul>
           <div class="list-actions">
-            <button class="secondary list-icon-button" type="button" aria-label="刷新列表" title="刷新列表" :disabled="busy || repairBusy" @click="guarded(refreshList)">
+            <button class="secondary list-icon-button" type="button" aria-label="刷新列表" title="刷新列表" :disabled="busy" @click="guarded(refreshList)">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-.9 5M20 5v6h-6" /></svg>
             </button>
             <button class="secondary list-icon-button" type="button" aria-label="上一页" title="上一页" :disabled="!offset || busy" @click="offset -= 20; guarded(refreshList)">
@@ -566,11 +564,9 @@ onUnmounted(() => { alive = false; stopStream(); pageController.abort() })
 
             <div class="ticket-follow-through">
               <FollowupPanel :current-event="currentEvent" v-show="!!result" :key="selected.id + '.followup'" view="submission" :incident="selected" :result="result"
-                :disabled="busy || repairBusy" :read-only="!!demoIncidentId" :storage-key="key + '.followup.' + selected.id" :fetcher="fetcher"
+                :disabled="busy" :read-only="!!demoIncidentId" :storage-key="key + '.followup.' + selected.id" :fetcher="fetcher"
                 @busy="followupBusy = $event" @started="followupStarted" />
               <p v-if="selected.event_id" class="hint">事件联合诊断只读。监控恢复后仍需人工确认业务结果，结案会停止继续聚合。</p>
-              <RepairPanel v-else-if="repairsEnabled" :key="selected.id" :incident="selected" :result="result" :role="role"
-                :tenant-id="tenantId" :user-id="userId" :parent-busy="busy || followupBusy" :fetcher="fetcher" @busy="repairBusy = $event" />
               <section v-if="confirmable" class="incident-card">
                 <header class="paper-heading">
                   <h3>人工确认解决</h3><p class="hint">请填写实际核实的原因及处理结果；确认后作为当前身份的历史经验供知识检索。</p>
@@ -579,7 +575,7 @@ onUnmounted(() => { alive = false; stopStream(); pageController.abort() })
                   <label>已确认原因<textarea v-model="cause" maxlength="1000" /></label><label>实际处理与验证结果<textarea v-model="resolution" maxlength="2000" /></label>
                   <div class="grid"><label>标签（逗号分隔，最多 8 个）<input v-model="labels" /></label><label>错误码（逗号分隔，最多 8 个）<input v-model="codes" /></label></div>
                   <p v-if="demoIncidentId" class="hint">演示中可以预览人工确认表单。</p>
-                  <button class="primary" :disabled="!!demoIncidentId || busy || repairBusy || !cause.trim() || !resolution.trim()" @click="confirm">确认已解决并保存经验</button>
+                  <button class="primary" :disabled="!!demoIncidentId || busy || !cause.trim() || !resolution.trim()" @click="confirm">确认已解决并保存经验</button>
                 </div>
               </section>
               <p v-else-if="selected.purpose !== 'status_check' && role !== 'operator'" class="hint">人工确认需要拥有本工单的 operator 身份。</p>
@@ -595,7 +591,7 @@ onUnmounted(() => { alive = false; stopStream(); pageController.abort() })
           <div v-if="selected" v-show="activeTab === 'history'" id="ticket-history-panel" class="paper-body history-body"
             role="tabpanel" aria-labelledby="ticket-history-tab" tabindex="0">
             <FollowupPanel :current-event="currentEvent" :key="selected.id + '.history'" view="history" :incident="selected" :result="result"
-              :disabled="busy || repairBusy" :read-only="!!demoIncidentId" :storage-key="key + '.followup.' + selected.id" :fetcher="fetcher" />
+              :disabled="busy" :read-only="!!demoIncidentId" :storage-key="key + '.followup.' + selected.id" :fetcher="fetcher" />
           </div>
         </section>
       </div>

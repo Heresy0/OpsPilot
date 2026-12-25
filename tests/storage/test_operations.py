@@ -258,8 +258,6 @@ class OperationsTests(unittest.TestCase):
                 rows = conn.execute("SELECT status FROM run_operations WHERE run_id=%s AND kind='model'", (rid,)).fetchall()
                 self.assertEqual(len(rows), calls.call_count)
                 self.assertTrue(all(r['status'] == 'responded' for r in rows))
-            with self.assertRaisesRegex(IncidentError, 'EVENT_REPAIR_BLOCKED'):
-                self.store.repair_transaction(iid, self.p, lambda *_: self.fail('repair attempted'))
 
     @staticmethod
     def clear_event_checkpoints(rid):

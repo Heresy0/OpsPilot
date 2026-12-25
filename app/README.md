@@ -13,7 +13,7 @@
 | 人工诊断和自动诊断在哪里汇合？ | 两条路径都调用 `WorkflowService.start_diagnosis`。[准入](workflow/admission.py)核对请求键与并发容量，关联工单在锁外[冻结事件](workflow/event_context.py)。[执行适配器](workflow/execution.py)按冻结配置启动诊断。 |
 | 证据怎样进入报告？ | [工具执行器](tools/executor.py)校验范围并读取登记来源。[证据模块](evidence/)处理引用和可见字段，[事件视图](evidence/events.py)把已冻结的成员转换为观测。 |
 | 进程中断后能否继续？ | [恢复入口](workflow/recovery.py)核对源码与策略版本，[调用账本](runtime/journal.py)和[阶段快照](agents/snapshot.py)用于复用已确认结果。源码指纹改变时，旧任务会停止自动恢复，需核查后再决定是否重新诊断。 |
-| 谁负责确认恢复？ | 值班员通过[工单接口](api/incidents.py)核查和结案。[修复模块](repairs/)默认关闭，独立于只读诊断。 |
+| 谁负责确认恢复？ | 值班员通过[工单接口](api/incidents.py)核查和结案。Agent 仅提供只读建议和核查依据。 |
 
 ## Agent 的七个阶段
 

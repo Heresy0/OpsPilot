@@ -44,33 +44,18 @@ class V2PostgresTests(unittest.TestCase):
     def begin(self, execution=None, store=None):
         return (store or self.store).begin_diagnosis(self.incident['id'], str(uuid4()), execution or self.execution, self.owner, {})
 
-
-    def test_repair_storage_serializes_claims_and_blocks_business_edits(self):
-        second = PostgresRunStore(self.dsn)
+    def test_reopening_store_preserves_legacy_records_without_resuming_actions(self):
         iid = self.incident['id']
+        history = [{'status': 'executing', 'id': 'legacy'}]
+        with self.store.pool.connection() as conn:
+            conn.execute('INSERT INTO incident_repairs (incident_id, document) VALUES (%s, %s)',
+                         (iid, Jsonb(history)))
+        second = PostgresRunStore(self.dsn)
         try:
-            def propose(incident, plans):
-                if not plans:
-                    plans.append({'id': 'plan', 'status': 'approved', 'events': []})
-                return plans[0]
-            self.store.repair_transaction(iid, self.owner, propose)
-            def claim(store):
-                def mutation(incident, plans):
-                    if plans[0]['status'] == 'approved':
-                        plans[0]['status'] = 'executing'
-                        return True
-                    return False
-                return store.repair_transaction(iid, self.owner, mutation)
-            with ThreadPoolExecutor(2) as pool:
-                claims = list(pool.map(claim, (self.store, second)))
-            self.assertEqual(sum(claims), 1)
-            with self.assertRaisesRegex(IncidentError, 'REPAIR_IN_PROGRESS'):
-                second.patch_incident(iid, catalog(self.owner)[0]['fields'], 1, self.owner)
-            with self.assertRaises(IncidentError):
-                second.repair_transaction(iid, Principal(self.owner.tenant_id, 'other'), propose)
-            self.store.recover_repairs()
-            plans = second.repair_transaction(iid, self.owner, lambda incident, plans: plans)
-            self.assertEqual(plans[0]['status'], 'manual_required')
+            self.assertEqual(second.get_incident(iid, self.owner)['id'], iid)
+            with second.pool.connection() as conn:
+                row = conn.execute('SELECT document FROM incident_repairs WHERE incident_id=%s', (iid,)).fetchone()
+            self.assertEqual(row['document'], history)
         finally:
             second.close()
 

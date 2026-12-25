@@ -42,8 +42,7 @@
         "owners": [],
         "runbooks": [],
         "incidents": []
-      },
-      "repairs": {}
+      }
     }
   ]
 }

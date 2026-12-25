@@ -39,7 +39,7 @@ def validate(registry, routes, control, prom):
     if any(os.getenv(k) for k in ('OPSPILOT_AUTOMATION_FILE', 'OPSPILOT_TOKYO_SSH_CONFIG',
                                   'OPSPILOT_CONTROL_DSN', 'OPSPILOT_DB_CONTAINER', 'OPSPILOT_REDIS_URL')):
         raise ValueError('独立工作台禁止自动策略、东京同步及控制库或容器配置')
-    if os.getenv('OPSPILOT_REPAIRS_ENABLED') == '1' or os.getenv('OPSPILOT_DRILL') not in (None, 'offline'):
+    if os.getenv('OPSPILOT_DRILL') not in (None, 'offline'):
         raise ValueError('独立工作台仅支持只读诊断')
     tokens = set()
     for _, row in routes:
@@ -47,7 +47,7 @@ def validate(registry, routes, control, prom):
         binding = next(b for b in registry._bindings if (b.tenant_id, b.service, b.environment) ==
                        (row['tenant_id'], row['service'], row['environment']))
         obs = binding.observations
-        if (binding.repairs or set(obs) - {'alerts', 'prometheus', 'metrics', 'deployments'}
+        if (set(obs) - {'alerts', 'prometheus', 'metrics', 'deployments'}
                 or obs['alerts'].get('retry_env') != prefix+'RETRY_TOKEN'
                 or obs['alerts']['url'] != 'http://'+control
                 or obs.get('deployments') != dict(url='http://'+control, authorization_env=prefix+'DEPLOYMENT_READ_TOKEN')

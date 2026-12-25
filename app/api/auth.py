@@ -10,7 +10,6 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from identity import Principal
-from repairs import repairs_enabled
 
 ROOT = Path(__file__).resolve().parents[2]
 IDENTIFIER = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
@@ -46,5 +45,4 @@ router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
 @router.get("/me")
 def me(principal: Principal = Depends(get_current_principal)):
-    return {"tenant_id": principal.tenant_id, "user_id": principal.user_id, "role": principal.role,
-            "repairs_enabled": repairs_enabled()}
+    return {"tenant_id": principal.tenant_id, "user_id": principal.user_id, "role": principal.role}

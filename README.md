@@ -48,7 +48,7 @@ npm.cmd --prefix front/agent_front run build:demo
 | 用途 | 目录与入口 |
 | --- | --- |
 | 接收与派发 | [control/](control/README.md) · Go 服务、控制库、Redis 热点统计 |
-| 工单与诊断 | [Python 代码导览](app/README.md) · FastAPI、队列、Agent、证据和受控修复 |
+| 工单与诊断 | [Python 代码导览](app/README.md) · FastAPI、队列、Agent、证据和人工结案 |
 | 工作台 | [front/agent_front/](front/agent_front/README.md#按页面查代码) · Vue 页面、报告、SSE 与后端接口 |
 | 启动与运维 | [scripts/](scripts/README.md) · 启停、服务登记、隔离演练与报告复核 |
 | 配置与部署 | [config/](config/README.md) · 本机配置索引　[deploy/profiles/](deploy/profiles/README.md) · 多服务模板　[deploy/cloud/](deploy/cloud/README.md) · 云端控制服务 |
@@ -131,7 +131,7 @@ flowchart LR
 
 索引 Worker 连续两次出现 `up=0`，只能确认这两次抓取失败。值班员还需查看活跃进程、积压任务、索引成功记录和业务请求结果。缺少独立证据时，报告应保留待核实项。
 
-**平台修复默认关闭。** 工作台保留报告、处理建议、补查和人工确认。后端禁止创建修复方案、审批、执行和 Worker 规则自动修复，已有记录仍可按原权限查询。只有服务端显式配置 `OPSPILOT_REPAIRS_ENABLED=1` 才启用[受控修复](examples/controlled-repair.md)，事件工单始终禁止修复。
+**诊断只读。** Agent 给出处理建议和证据，值班员在平台外处理故障，再回到工单补查、确认业务恢复并记录结案依据。旧版用户请先看[升级说明](README_LOCAL.md#从含修复模块的旧版升级)。
 
 ### 核心设计
 

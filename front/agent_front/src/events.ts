@@ -75,7 +75,7 @@ const explanations: Record<string, string> = {
   EVENT_LINK_OR_REVISION_CHANGED: '工单修订或关联已更新，请重新打开工单。',
   DELIVERY_NOT_CONFIRMED: '建单回执待确认，请在事件中核对派发状态。',
   EVENT_RECOVERED: '全部成员已恢复', EVENT_NOT_AUTHORIZED: '成员规则或等级超出同一授权范围',
-  EVENT_SIGNALS_ONLY: '仅有告警信号，缺少独立观测', EVENT_REPAIR_BLOCKED: '事件工单仅允许只读调查。',
+  EVENT_SIGNALS_ONLY: '仅有告警信号，缺少独立观测',
 }
 export const explain = (code: string) => Object.hasOwn(explanations, code) ? explanations[code]! : code
 

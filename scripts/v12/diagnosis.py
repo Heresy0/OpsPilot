@@ -59,7 +59,7 @@ def t10(suite):
                       and row['alertname'] and row['observed_at'] for row in evidence), '证据不能定位原始信号')
         check(counters > 0 and {row['status'] for row in evidence} == {'resolved', 'firing'}
               and '省略 5' in report['final'] and '恢复状态不一致' in report['final'], '缺少截断或反证说明')
-        check(not trace.read(path+'/repair-capabilities')['items'], '事件工单开放修复')
+        check(report['repair_eligible'] is False and 'manual_repair' not in report, '事件诊断必须只读')
         extra = signal(26)
         trace.label([extra], 'evidence', 'threshold')
         trace.send([extra, *batch])

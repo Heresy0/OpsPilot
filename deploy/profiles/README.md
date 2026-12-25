@@ -41,7 +41,7 @@
 | 独立工作台和单机均需要 | `BRIDGE_TOKEN`、`ALERT_READ_TOKEN`、`RETRY_TOKEN`、`DEPLOYMENT_READ_TOKEN` |
 | 仅 Go 所在端额外需要 | `ALERT_TOKEN`、`DEPLOYMENT_TOKEN` |
 
-独立工作台仅使用既定专网的 Go 与 Prometheus 转发，所有新服务须由该 Prometheus 抓取。`observations` 只登记非空的 `metrics`。新建第二套专网、增加日志后端或启用自动诊断需要另行设计。工作台保持只读诊断，新增服务不会开启模型或修复。
+独立工作台仅使用既定专网的 Go 与 Prometheus 转发，所有新服务须由该 Prometheus 抓取。`observations` 只登记非空的 `metrics`。新建第二套专网、增加日志后端或启用自动诊断需要另行设计。工作台保持只读诊断，新增服务不会自动调用模型。
 
 ## 单机站点
 

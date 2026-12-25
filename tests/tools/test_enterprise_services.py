@@ -47,7 +47,7 @@ class EnterpriseServiceTests(unittest.TestCase):
         self.assertEqual(len(missing), 2)
         self.assertTrue(all(item['level'] == 'warning' for item in missing))
         for row in self.data['services']:
-            self.assertEqual(row['repairs'], {})
+            self.assertNotIn('repairs', row)
         self.assertEqual(len(self.data['services'][0]['observations']['metrics']), 4)
 
     def test_profile_generation_adapts_identity_owner_and_runbook_version_offline(self):
@@ -60,7 +60,7 @@ class EnterpriseServiceTests(unittest.TestCase):
                         '--output', str(path)])
                 self.assertEqual(code, 0)
                 row = read_configuration(path)['services'][0]
-                self.assertEqual(row['repairs'], {})
+                self.assertNotIn('repairs', row)
                 self.assertEqual(row['observations']['owners'][0]['aliases'], [row['service']])
                 self.assertEqual(row['observations']['runbooks'][0]['versions'], ['v2'])
                 self.assertIn(row['service'], row['observations']['runbooks'][0]['text'])

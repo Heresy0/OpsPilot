@@ -1,4 +1,4 @@
-"""The internal bridge delivers tickets without invoking diagnosis or repair."""
+"""The internal bridge delivers tickets without invoking diagnosis."""
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -93,7 +93,7 @@ class ControlBridgeTests(unittest.TestCase):
         self.assertEqual(self.put(event).json(), {'incident_id': self.iid})
         self.assertEqual(self.client.get(path).json(), edited.json())
 
-    def test_retry_preserves_edits_and_never_starts_diagnosis_or_repair(self):
+    def test_retry_preserves_edits_and_never_starts_diagnosis(self):
         response = self.put()
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json(), {'incident_id': self.iid})
@@ -121,7 +121,6 @@ class ControlBridgeTests(unittest.TestCase):
         self.assertEqual(self.put({**PAYLOAD, 'severity': 'critical'}).status_code, 409)
         self.assertEqual(self.store.list_incidents(self.principal), [edited])
         self.assertFalse(self.store.runs)
-        self.assertFalse(self.store.repair_plans)
 
     def test_authentication_scope_and_shape_fail_closed(self):
         with patch.dict(os.environ, {'OPSPILOT_BRIDGE_TOKEN': ''}):

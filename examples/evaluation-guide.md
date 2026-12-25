@@ -48,6 +48,8 @@
 
 ## 如何核验和复现
 
+冻结版本、角色对照、预算矩阵和 RCA 专项脚本已归档。请按[历史材料](../evals/README.md#历史材料)定位对应版本。
+
 先核对摘要中的源码、数据版本、输入阶段、模型设置、预算、分子分母和裁决来源，再按原始报告与事件哈希核验。`output/` 原档和数据库不随克隆提供；缺少原档时只能阅读已提交摘要，不能声称已重新核验原报告。
 
 当前脚本入口见[脚本导航](../scripts/README.md)，已有报告离线统计见[统计口径](../evals/run-statistics.md)，历史实验见[归档索引](https://github.com/Heresy0/OpsPilot/blob/5b9a7e92e01b1e2bf2f93b34b2088af041b12946/archive/experiments/README.md)。真实复现实验应建立明确计划与预算；未知项保持未知，AI 裁决继续标为 AI。

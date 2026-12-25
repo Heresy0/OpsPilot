@@ -1,4 +1,4 @@
-"""Free tests of the real admission, worker, HTTP and repair-source boundaries."""
+"""Free tests of the real admission, worker and HTTP boundaries."""
 import asyncio
 from copy import deepcopy
 import json
@@ -11,10 +11,8 @@ from fastapi.testclient import TestClient
 
 from api.auth import Principal, get_current_principal
 from api.incidents import router as incidents_router
-from api.repairs import router as repairs_router
 from api.runs import router as runs_router
 from config.incident import IncidentConfig
-from incidents.support import IncidentError
 from providers.bound import catalog
 from providers.fixtures import FixtureProvider
 from providers.registry import ServiceBinding, ServiceRegistry
@@ -41,7 +39,7 @@ class AutonomousAPITests(unittest.TestCase):
         self.service = WorkflowService('unused', config=self.config, store=self.store,
             incident_engine='autonomous_v2', incident_model_factory=factory, max_concurrency=1)
         app = FastAPI()
-        for router in (incidents_router, runs_router, repairs_router):
+        for router in (incidents_router, runs_router):
             app.include_router(router)
         app.dependency_overrides[get_workflow_service] = lambda: self.service
         app.dependency_overrides[get_current_principal] = lambda: self.principal
@@ -76,6 +74,7 @@ class AutonomousAPITests(unittest.TestCase):
         self.assertEqual(result['execution_mode'], 'live')
         self.assertTrue(result['evidence'])
         self.assertFalse(result['repair_eligible'])
+        self.assertNotIn('manual_repair', result)
         self.assertEqual(self.start(incident), {**start, 'replayed': True})
         self.assertEqual(len(self.factory_calls), 1)
         self.assertEqual(len(self.store.runs), 1)
@@ -158,42 +157,24 @@ class AutonomousAPITests(unittest.TestCase):
         self.assertEqual(result['execution_mode'], 'scripted_control_only')
         self.assertFalse(self.factory_calls)
         self.assertTrue(result['evidence'])
+        actions = result['output']['recommended_actions']
+        self.assertTrue(actions)
+        self.assertTrue(all(a['kind'] == 'manual_check' and a['action'] and not a.get('repair') for a in actions))
 
     @patch.dict(os.environ, OPSPILOT_REPAIRS_ENABLED='1')
-    def test_direct_repair_proposals_cannot_bypass_v2_source_gate(self):
-        # Isolate the source gate before target resolution or any write-capable executor.
-        run = {'run_id': 'source-v2', 'status': 'completed',
-               'config': {'incident_id': 'iid', 'run_spec': {'engine_id': 'autonomous_v2'}},
-               'result': {'engine_id': 'autonomous_v2', 'review_status': 'passed', 'repair_eligible': False,
-                          'evidence': [{'evidence_id': 'E1', 'kind': 'observation'}]}}
-        payload = {'request_key': 'repair', 'revision': 1, 'run_id': 'source-v2',
-                   'action': 'restart_service', 'target': 'api', 'parameters': {},
-                   'reason': 'Manual proposal must still respect the source eligibility.', 'evidence_ids': ['E1']}
-        with patch.object(self.service, 'get_run', return_value=run), \
-             patch.object(self.service.repairs, '_transaction', side_effect=AssertionError('source gate bypassed')):
-            with self.assertRaises(IncidentError) as denied:
-                self.service.repairs.propose('iid', payload, self.owner)
-        self.assertEqual(denied.exception.code, 'REPAIR_ENGINE_NOT_ELIGIBLE')
-
-    @patch.dict(os.environ, OPSPILOT_REPAIRS_ENABLED='1')
-    def test_recommendation_source_gate_uses_config_when_result_engine_is_missing(self):
-        run = {'config': {'incident_id': 'iid', 'run_spec': {'engine_id': 'autonomous_v2'}},
-               'result': {'review_status': 'passed'}}
-        with patch.object(self.service, 'get_run', return_value=run):
-            with self.assertRaises(IncidentError) as denied:
-                self.service.repairs.from_recommendation('iid', {'run_id': 'run', 'action_index': 0}, self.owner)
-        self.assertEqual(denied.exception.code, 'REPAIR_ENGINE_NOT_ELIGIBLE')
-
-    def test_existing_repair_plan_cannot_be_approved_from_v2_source(self):
-        run = {'config': {'run_spec': {'engine_id': 'autonomous_v2'}}, 'result': {}}
-        incident = {'revision': 1, 'latest_run_id': 'run-v2', 'business_status': 'awaiting_confirmation'}
-        plan = {'proposal': {'revision': 1, 'run_id': 'run-v2'},
-                'expires_at': '2099-01-01T00:00:00+00:00'}
-        with patch.object(self.service, 'get_run', return_value=run), \
-             patch.object(self.service.repairs, '_target', side_effect=AssertionError('source gate bypassed')):
-            with self.assertRaises(IncidentError) as denied:
-                self.service.repairs._valid(incident, plan, self.owner)
-        self.assertEqual(denied.exception.code, 'REPAIR_ENGINE_NOT_ELIGIBLE')
+    def test_old_setting_cannot_restore_write_routes(self):
+        from app_main import create_app
+        app = create_app()
+        app.dependency_overrides[get_current_principal] = lambda: self.owner
+        client = TestClient(app)
+        self.addCleanup(client.close)
+        me = client.get('/api/v1/auth/me')
+        self.assertEqual(me.status_code, 200)
+        self.assertNotIn('repairs_enabled', me.json())
+        self.assertFalse(any('repair' in path or 'rule-path' in path for path in app.openapi()['paths']))
+        for path in ('rule-path/alertmanager', 'incidents/id/repairs', 'incidents/id/repairs/plan/execute'):
+            with self.subTest(path=path):
+                self.assertEqual(client.post('/api/v1/' + path, json={}).status_code, 404)
 
     def test_frozen_binding_drift_fails_before_provider_or_model_invocation(self):
         fields = next(row['fields'] for row in catalog(self.owner) if row['case_id'] == 'case_001')

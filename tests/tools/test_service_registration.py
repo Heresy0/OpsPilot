@@ -49,7 +49,7 @@ class ServiceRegistrationTests(unittest.TestCase):
         self.assertEqual(row['users'], ['alice', 'bob'])
         self.assertEqual((row['tenant_id'], row['service'], row['environment'], row['version']),
                          ('my-team', 'my-api', 'production', 'v2'))
-        self.assertEqual(row['repairs'], {})
+        self.assertNotIn('repairs', row)
         self.assertEqual(row['observations']['owners'][0]['team'], 'actual-team')
         self.assertIn('my-api', row['observations']['log_queries']['resource'])
         self.assertNotIn('staging', row['observations']['log_queries']['resource'])
@@ -60,7 +60,7 @@ class ServiceRegistrationTests(unittest.TestCase):
             '--tenant', 'team', '--user', 'alice', '--version', 'local-v1', '--output', str(self.path)])
         self.assertEqual(code, 0, output)
         row = read_configuration(self.path)['services'][0]
-        self.assertEqual(row['repairs'], {})
+        self.assertNotIn('repairs', row)
         self.assertEqual(row['observations']['owners'], [])
         self.assertIn('enterprise_indexing_workers_active', row['observations']['metrics']['workers_active']['query'])
 
@@ -104,7 +104,7 @@ class ServiceRegistrationTests(unittest.TestCase):
         row[secret] = secret
         row['observations']['prometheus']['url'] = 'https://user:' + secret + '@example.com'
         row['observations']['metrics'][secret] = {'query': secret, 'unit': secret}
-        row['repairs'][secret] = {'executor': secret}
+        row['repairs'] = {secret: {'executor': secret}}
         code, output = self.cli(['check', '--file', str(self.write()), '--json'])
         self.assertEqual(code, 1)
         self.assertNotIn(secret, output)
@@ -140,28 +140,19 @@ class ServiceRegistrationTests(unittest.TestCase):
         self.assertIn('$.services[0].observations.prometheus', paths)
         self.assertIn('$.services[0].observations.loki', paths)
 
-    def test_repair_validation_reuses_symptom_rules_and_limits(self):
-        target = self.data['services'][0]['repairs']['api']
-        target['symptom_checks'][0]['metric'] = 'unknown_metric'
-        self.assertIn('METRIC_NOT_REGISTERED', {i['code'] for i in self.errors()})
-        target['symptom_checks'][0]['metric'] = 'queue_depth'
-        del self.data['services'][0]['observations']['metrics']['queue_depth']['freshness_query']
-        self.assertIn('SYMPTOM_FRESHNESS_QUERY_REQUIRED', {i['code'] for i in self.errors()})
-        self.data['services'][0]['observations']['metrics']['queue_depth']['freshness_query'] = 'time()-timestamp(queue)'
-        target['symptom_checks'].append(deepcopy(target['symptom_checks'][0]))
-        self.assertIn('SYMPTOM_CHECK_CONFIG_INVALID', {i['code'] for i in self.errors()})
-        target['verification_attempts'] = 7
-        target['actions'] = ['scale_service']
-        self.assertTrue(self.errors())
+    def test_legacy_read_only_binding_keeps_its_fingerprint_and_rejects_targets(self):
+        import hashlib
 
-    def test_cli_repair_requires_fixed_context_and_container(self):
-        target = self.data['services'][0]['repairs']['api']
-        target.update(executor='docker_cli', container_id='a' * 64)
-        self.assertIn('DOCKER_CONTEXT_REQUIRED', {i['code'] for i in self.errors()})
-        target['context'] = 'desktop-linux'
-        self.assertFalse(self.errors())
-        target['container_id'] = 'worker-name'
-        self.assertTrue(self.errors())
+        row = self.data['services'][0]
+        row['repairs'] = {}
+        old_hash = hashlib.sha256(json.dumps(row, sort_keys=True).encode()).hexdigest()
+        loaded = ServiceRegistry.from_file(self.write())._bindings[0]
+        self.assertEqual(loaded.fingerprint, old_hash)
+        self.assertFalse(hasattr(loaded, 'repairs'))
+        row['repairs'] = {'api': {'executor': 'docker_http'}}
+        self.assertIn('REPAIR_TARGETS_REMOVED', {issue['code'] for issue in self.errors()})
+        with self.assertRaises(ServiceConfigurationError):
+            ServiceRegistry.from_file(self.write())
 
     def test_metadata_gaps_are_specific_and_log_mapping_is_checked(self):
         observations = self.data['services'][0]['observations']

@@ -180,8 +180,7 @@ def run(args, stack, home, report, out):
         step(['go','-C','control','test','-count=1','./...'],'go-tests',checkenv)
         extended=['tests.storage.test_v2_postgres','tests.storage.test_runbook_pgvector',
               'tests.storage.test_checkpoint_recovery','tests.storage.test_checkpoint_edges',
-              'tests.storage.test_checkpoint_exceptions','tests.storage.test_followups',
-              'tests.storage.test_v2_manual_repair'] if args.checks else []
+              'tests.storage.test_checkpoint_exceptions','tests.storage.test_followups'] if args.checks else []
         step([sys.executable,'-m','unittest','tests.api.test_control_bridge','tests.api.test_alerts','tests.api.test_operations',
               'tests.storage.test_operations','tests.tools.test_v1_observations',*extended,'-v'],'python-tests',checkenv)
         report['database_tests']='passed'

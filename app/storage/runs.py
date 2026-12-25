@@ -7,17 +7,17 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 from pathlib import Path
 from storage.incidents import PostgresIncidents, MemoryIncidents
-from storage.repairs import PostgresRepairs, MemoryRepairs
 from incidents.support import interrupted_result, now
 
 
+# 保留已发布的迁移顺序和旧库历史记录。现有工单流程不读写旧修复表。
 MIGRATIONS = (
     '001_incidents.sql', '002_repairs.sql', '003_workflow_recovery.sql',
     '004_alert_delivery.sql', '005_operations.sql', '006_event_links.sql', '007_linked_incident_scope.sql',
 )
 
 
-class PostgresRunStore(PostgresIncidents, PostgresRepairs):
+class PostgresRunStore(PostgresIncidents):
     def __init__(self, dsn):
         self.dsn = dsn
         self.pool = ConnectionPool(dsn, min_size=1, max_size=4, timeout=5, open=True,
@@ -166,7 +166,7 @@ class PostgresRunStore(PostgresIncidents, PostgresRepairs):
         self.pool.close()
 
 
-class MemoryRunStore(MemoryIncidents, MemoryRepairs):
+class MemoryRunStore(MemoryIncidents):
     """仅在测试显式指定时使用的存储适配器，生产环境不会自动回退到这里。"""
     def __init__(self):
         from threading import RLock
@@ -174,7 +174,6 @@ class MemoryRunStore(MemoryIncidents, MemoryRepairs):
         self.incidents, self.cases = {}, {}
         self.alert_delivery_digests = {}
         self.event_links = {}
-        self.repair_plans = {}
 
     def create(self, run_id, request, config):
         with self.lock:

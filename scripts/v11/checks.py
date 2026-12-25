@@ -328,9 +328,8 @@ def admission(lab):
     with lab.database('incident') as conn:
         counts = conn.execute("""SELECT (SELECT count(*) FROM research_runs),
             (SELECT count(*) FROM run_operations WHERE kind='model'),
-            (SELECT count(*) FROM incident_repairs),
             (SELECT count(*) FROM incidents WHERE business_status='resolved')""").fetchone()
-    check(counts == (0,0,0,0), 'unexpected diagnosis, repair or case closure')
+    check(counts == (0,0,0), 'unexpected diagnosis or case closure')
     for name, count in [('worker',7),('checkout',2)]:
         jobs = lab.get(name, 'diagnosis-queue').raise_for_status().json()['items']
         check(len(jobs)==count and all(job['service']==name for job in jobs), 'queue identity mismatch')
@@ -339,7 +338,7 @@ def admission(lab):
     passed = not audit['mismatch'] and audit['skips'] == {
         'SERVICE_AUTO_QUEUE_FULL':4, 'DAILY_BUDGET':1, 'AUTHORIZATION_EXPIRED':1, 'ALERT_RECOVERED':3}
     return dict(**audit, passed=passed, reserved_after=0, service_limit=2, global_limit=3,
-                diagnosis_runs=counts[0], model_calls=counts[1], repairs=counts[2], closed=counts[3])
+                diagnosis_runs=counts[0], model_calls=counts[1], closed=counts[2])
 
 
 def summary(lab, name='worker'):

@@ -16,7 +16,7 @@ logger = logging.getLogger("incident.workflow")
 
 class WorkflowService:
     def __init__(self, config_path, *, store=None, config=None, max_concurrency=None, incident_model_factory=None,
-                 service_registry=None, repair_executors=None, incident_engine=None, incident_rollout=None,
+                 service_registry=None, incident_engine=None, incident_rollout=None,
                  checkpoint_recovery=None):
         self.incident_engine = incident_engine or os.getenv('INCIDENT_ENGINE', 'autonomous_v2')
         if self.incident_engine != 'autonomous_v2':
@@ -42,8 +42,6 @@ class WorkflowService:
         from providers.operations import bridge_routes
         self.base_services = self.services
         self.bridge_routes = bridge_routes(self.services)
-        from repairs.service import RepairService
-        self.repairs = RepairService(self, repair_executors)
         from workflow.queueing import configured_capacity
         capacity = max_concurrency or configured_capacity()
         self._capacity = BoundedSemaphore(capacity)
@@ -80,7 +78,6 @@ class WorkflowService:
             if recovery:
                 self._store.setup_checkpoints()
             count = self._store.fail_interrupted()
-            self._store.recover_repairs()
             if os.getenv('OPSPILOT_QUEUE') == '1' and isinstance(self._store, PostgresRunStore):
                 from workflow.queueing import DiagnosisQueue
                 self.queue = DiagnosisQueue(self, self.capacity)

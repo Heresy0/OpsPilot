@@ -42,7 +42,6 @@ class ServiceBinding:
     version: str
     dependencies: tuple[str, ...] = ()
     observations: dict = field(default_factory=dict, repr=False)
-    repairs: dict = field(default_factory=dict, repr=False)
 
     def alert_endpoint(self, principal):
         endpoint = self.observations.get('alerts')
@@ -53,7 +52,9 @@ class ServiceBinding:
 
     @property
     def fingerprint(self):
-        return hashlib.sha256(json.dumps(self.__dict__, sort_keys=True).encode()).hexdigest()
+        # 旧版只读登记也把空 repairs 参与哈希，保持服务绑定和队列授权指纹稳定。
+        data = {**self.__dict__, 'repairs': {}}
+        return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
 class ServiceRegistry:
@@ -118,6 +119,7 @@ class ServiceRegistry:
         # 校验时保留存储值的原貌，确保现有服务绑定的指纹稳定。
         for row in data['services']:
             row = dict(row)
+            row.pop('repairs', None)
             for key in ('users', 'dependencies'):
                 row[key] = tuple(row.get(key, ()))
             bindings.append(ServiceBinding(**row))

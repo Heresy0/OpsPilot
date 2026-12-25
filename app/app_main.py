@@ -15,8 +15,6 @@ from api.events import router as event_router
 from api.operations import router as operations_router
 from api.control_bridge import router as control_bridge_router
 from api.incidents import router as incident_router
-from api.repairs import router as repair_router
-from api.rule_path import router as rule_path_router
 from api.runbooks import router as runbook_router
 from api.runs import router as run_router, get_run, run_events
 from observability.telemetry import configure_logging, METRICS
@@ -60,8 +58,6 @@ def create_app(settings=None) -> FastAPI:
     app.include_router(event_router)
     app.include_router(operations_router)
     app.include_router(control_bridge_router)
-    app.include_router(repair_router)
-    app.include_router(rule_path_router)
     app.include_router(runbook_router)
     @app.get("/metrics", include_in_schema=False)
     def metrics(principal: Principal = Depends(get_current_principal)):

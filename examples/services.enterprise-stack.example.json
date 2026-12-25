@@ -78,8 +78,7 @@
             "status"
           ]
         }
-      },
-      "repairs": {}
+      }
     },
     {
       "tenant_id": "example_tenant",
@@ -110,8 +109,7 @@
           }
         ],
         "incidents": []
-      },
-      "repairs": {}
+      }
     },
     {
       "tenant_id": "example_tenant",
@@ -142,8 +140,7 @@
           }
         ],
         "incidents": []
-      },
-      "repairs": {}
+      }
     }
   ]
 }

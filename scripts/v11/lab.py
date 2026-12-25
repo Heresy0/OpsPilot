@@ -51,7 +51,7 @@ def clean_env():
             'GOCACHE', 'GOMODCACHE', 'GOROOT', 'DOCKER_CONTEXT', 'DOCKER_CONFIG'}
     env = {k: v for k, v in os.environ.items() if k.upper() in keep}
     env.update(PYTHONPATH=os.pathsep.join([str(ROOT/'app'), str(ROOT)]), PYTHONUTF8='1',
-               OPSPILOT_DB_CONTAINER='', OPSPILOT_QUEUE='1', INCIDENT_WORKER_RULE='',
+               OPSPILOT_DB_CONTAINER='', OPSPILOT_QUEUE='1',
                CONFIG_PATH=str(ROOT/'config.json'))
     return env
 

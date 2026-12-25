@@ -74,7 +74,6 @@ class EventContextTests(unittest.TestCase):
         self.model.assert_not_called()
         self.assertFalse(self.store.find_diagnosis(self.iid, 'joint', self.actor))
 
-    @patch.dict('os.environ', OPSPILOT_REPAIRS_ENABLED='1')
     def test_same_key_freezes_once_preserves_counter_evidence_and_denies_write(self):
         barrier = Barrier(2)
         def concurrent(*args, **kwargs):
@@ -99,7 +98,7 @@ class EventContextTests(unittest.TestCase):
         self.assertTrue(all(key not in json.dumps(snapshot) for key in ('fingerprint', 'owner_id', 'tenant_id')))
         self.assertEqual(self.model.call_count, 1)
         self.assertIn('EVENT_SIGNALS_ONLY', result['run_outcome']['investigation']['blockers'])
-        self.assertFalse(result['manual_repair']['eligible'])
+        self.assertNotIn('manual_repair', result)
         self.assertFalse(result['repair_eligible'])
         self.assertIn('快照省略 5 条', result['final'])
         self.assertIn('超出本轮授权时间窗', result['final'])
@@ -125,8 +124,6 @@ class EventContextTests(unittest.TestCase):
         self.assertIn(item.payload['summary'], statement)
         self.sample['revision'] += 1
         self.assertEqual(self.store.get(first[0])['result']['event_snapshot'], snapshot)
-        with self.assertRaisesRegex(IncidentError, 'EVENT_REPAIR_BLOCKED'):
-            self.store.repair_transaction(self.iid, self.actor, lambda *_: self.fail('repair attempted'))
 
     def test_snapshot_rechecks_revision_under_lock(self):
         def changing(*args, **kwargs):

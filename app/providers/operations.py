@@ -1,4 +1,4 @@
-"""Operator changes never accept arbitrary URLs, credential names or repair commands."""
+"""Operator changes never accept arbitrary URLs or credential names."""
 from dataclasses import replace
 import json
 import os
@@ -54,7 +54,7 @@ def edited_registry(base, rows):
         b = bindings.get(scope)
         if not b:
             b = ServiceBinding(row['tenant_id'], (row['actor'],), row['service'], row['environment'], row['version'])
-        elif not b.observations.get('alerts') and not b.repairs:
+        elif not b.observations.get('alerts'):
             b = replace(b, version=row['version'])
         bindings[scope] = b
         if not row['enabled']:
@@ -88,7 +88,7 @@ def directory(service, actor):
                  owner=b.observations.get('alerts', {}).get('owner', b.users[0]),
                  sources=[name for name in ('alerts','prometheus','loki','deployments','readiness') if b.observations.get(name)],
                  enabled=k not in disabled, revision=revisions.get(k, 0), editable=can_edit(b, actor),
-                 version_locked=bool(b.observations.get('alerts') or b.repairs))
+                 version_locked=bool(b.observations.get('alerts')))
             for k,b in bindings.items() if actor.tenant_id == b.tenant_id and actor.user_id in b.users]
 
 
@@ -109,7 +109,7 @@ def edit(service, actor, payload):
                 raise IncidentError('OWNER_REQUIRED', 403)
             if bool(current) != (payload.revision is not None):
                 raise IncidentError('SERVICE_EXISTS_OR_CHANGED')
-            if current and (current.repairs or current.observations.get('alerts')) and payload.version != current.version:
+            if current and current.observations.get('alerts') and payload.version != current.version:
                 raise IncidentError('CHANGE_VERSION_IN_ROUTING_CONFIG')
             revision = next((r['revision'] for r in rows if (r['tenant_id'],r['service'],r['environment']) == k), 0)
             if revision != (payload.revision or 0):

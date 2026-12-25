@@ -2,7 +2,7 @@
   "services": [{
     "tenant_id": "synthetic_demo", "users": ["cli_reader"],
     "service": "example-api", "environment": "staging", "version": "v1",
-    "dependencies": [], "repairs": {},
+    "dependencies": [],
     "observations": {
       "runbook_rag": {
         "database_dsn_env": "POSTGRES_DSN",

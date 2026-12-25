@@ -53,8 +53,6 @@ def template(args):
     old_service = row['service']
     row.update(tenant_id=args.tenant, users=args.user, service=args.service,
                environment=args.environment, version=args.version)
-    # Repair authority is never copied from the example or enabled by template generation.
-    row['repairs'] = {}
     for field in ('metrics', 'log_queries'):
         for name, value in row['observations'][field].items():
             if field == 'log_queries':
@@ -122,7 +120,7 @@ def main(argv=None):
         with args.output.open('x', encoding='utf-8', newline='\n') as output:
             json.dump(data, output, ensure_ascii=False, indent=2)
             output.write('\n')
-        print('模板已写入指定新文件，未覆盖已有登记，未登记修复动作。')
+        print('模板已写入指定新文件，未覆盖已有登记。')
         print('请调整实际固定查询后预检，再使用 probe_registered_service.py 显式只读试连。')
         display(result)
         return 0

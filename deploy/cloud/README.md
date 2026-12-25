@@ -79,7 +79,7 @@ DocPilot 仅允许四条规则，重写前保留 resource_service。先盘点已
 1. 新建 tmp/opspilot-docpilot/，放入仅本人可读的 tunnel_key 和经独立渠道核验的 known_hosts。用新身份和新工单库，保证每库一个调度器。将 [services.json](services.json)、两端共用的 routes.json 和身份文件放入此目录。身份的 principals 需列出 tenant_id、user_id、role 为 operator 和独立访问令牌的 token_sha256。按路由核对属主。
 2. 在新终端设置 OPSPILOT_MODE=workbench、OPSPILOT_SSH_HOST 为获批 IPv4、POSTGRES_DSN 为独立工单库、INCIDENT_AUTH_FILE、INCIDENT_SERVICES_FILE、OPSPILOT_ROUTES_FILE 为绝对路径，并注入上表四个工作台令牌。SSH 端口可用 OPSPILOT_SSH_PORT 指定。不要继承原站点变量或加载云端环境文件。普通演练设置 OPSPILOT_DRILL=offline、MODEL_API_KEY=offline-only 和 MODEL_BASE_URL=http://127.0.0.1:9，演练 API 的 live 参数只在当前脚本适配器下使用。手工真实模型另行授权。
 3. 从仓库根目录用虚拟环境 Python 运行 scripts/opspilot.py build、check、up。另一终端保持同一环境运行 status 或 down。回退先 down 再 rollback、check、up。此模式无需本机 Go。工作台监听 127.0.0.1:15175，正向 18092 和 19094 分别读取 Go 与 Prometheus。status 中 unavailable 列出断线组件，隧道进程退出后自动重连。本地历史仍可查，远端事件核查失败会阻止结案。
-4. 检查告警中心、事件、队列和工单 ID。默认关闭自动诊断与修复。观察站点原目录、东京同步、端口和任务保持原样。
+4. 检查告警中心、事件、队列和工单 ID。默认关闭自动诊断，工作台仅提供只读诊断。观察站点原目录、东京同步、端口和任务保持原样。
 
 ## 多服务路由
 
