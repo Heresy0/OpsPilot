@@ -12,7 +12,7 @@ import (
 	"opspilot/control/internal/routing"
 )
 
-// Pin the delivery identity across restarts, including jobs not yet claimed.
+// BindRoutes 固定派发身份，进程重启后尚未领取的任务仍交给原负责人。
 func (s *Store) BindRoutes(ctx context.Context, routes []routing.Route) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -38,9 +38,8 @@ func (s *Store) BindRoutes(ctx context.Context, routes []routing.Route) error {
 	return tx.Commit(ctx)
 }
 
-// Old mixed-mode receivers could commit just the alert half of a change.
-// The original upgrade time and job reason cannot be reconstructed safely
-// from a recovery. Refuse to seal or sweep that history on startup.
+// 旧版接收器混跑时可能只更新告警，遗漏事件变更。无法从恢复通知还原升级时间或建单原因，
+// 发现不一致时须先对账，避免启动后直接封组或清理到期事件。
 func checkEventHistory(ctx context.Context, tx pgx.Tx, scope routing.Scope) error {
 	var mismatch bool
 	err := tx.QueryRow(ctx, `SELECT EXISTS(
@@ -63,9 +62,8 @@ func checkEventHistory(ctx context.Context, tx pgx.Tx, scope routing.Scope) erro
 	return nil
 }
 
-// Reject configuration changes that silently reuse an existing policy revision.
-// On rollback only the admission of NEW members stops. Historical associations
-// continue to receive updates and active threshold groups keep their deadline.
+// ConfigureEvents 禁止改写同一修订号的策略。关闭归组只停止接收新成员，
+// 历史成员仍需更新状态，已存在的阈值事件继续按原截止时间处理。
 func (s *Store) ConfigureEvents(ctx context.Context, routes []routing.Route, policies event.Config) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -80,7 +78,8 @@ func (s *Store) ConfigureEvents(ctx context.Context, routes []routing.Route, pol
 		scope := c.Scope
 		route := policies[scope]
 		var history bool
-		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM opspilot_control.events WHERE source=$1 AND service=$2 AND environment=$3)`, scope.Source, scope.Service, scope.Environment).Scan(&history)
+		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM opspilot_control.events WHERE source=$1 AND service=$2 AND environment=$3)`,
+			scope.Source, scope.Service, scope.Environment).Scan(&history)
 		if err != nil {
 			return err
 		}
@@ -93,9 +92,7 @@ func (s *Store) ConfigureEvents(ctx context.Context, routes []routing.Route, pol
 		if route == nil {
 			route = &event.Route{Tenant: c.Tenant, Owner: c.Owner}
 		}
-		// Another receiver may create the first member after this transaction.
-		// Keep every owned route available for updates and deadline sweeps,
-		// even when this process admits no new members.
+		// 其他接收器可能稍后创建首个事件，因此即使当前没有历史记录也要保留路由。
 		configured[scope] = route
 		if !history && len(route.Policies) == 0 {
 			continue
@@ -141,5 +138,5 @@ func (s *Store) ConfigureEvents(ctx context.Context, routes []routing.Route, pol
 	return nil
 }
 
-// HasEventRoutes also covers routes maintaining historical events after rollback.
+// HasEventRoutes 包含回退后仍需维护历史事件的路由。
 func (s *Store) HasEventRoutes() bool { return len(s.events) > 0 }

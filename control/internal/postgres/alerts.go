@@ -18,15 +18,9 @@ import (
 	"opspilot/control/internal/routing"
 )
 
-// PostgreSQL timestamps have microsecond precision. Keep the remainder for exact
-// occurrence identity, immutable dispatch payloads, and deployment ordering.
-func timeParts(t time.Time) (time.Time, int16) {
-	return t.UTC().Truncate(time.Microsecond), int16(t.Nanosecond() % 1000)
-}
+const writerWaitTimeout = time.Second
 
-// Only a newly inserted firing is safe to dispatch independently. An
-// existing occurrence may belong to an event created by another receiver,
-// including one that committed while this INSERT waited for its key.
+// 仅全新触发可以独立派发。冲突的实例可能已被另一个接收器归组，必须重新核对。
 const insertOccurrence = `
 WITH occurrence AS (
     INSERT INTO opspilot_control.alerts (
@@ -47,8 +41,7 @@ const saveAlertSQL = insertOccurrence + `
     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 ` + dispatchNew
 
-// One statement for the entire sorted batch. WITH ORDINALITY retains the
-// exact same lock order as the serial writer, independent of DB collation.
+// WITH ORDINALITY 保留 Go 的排序，让批写与逐条写入按相同顺序加锁。
 const saveBatchSQL = insertOccurrence + `
     SELECT $1, $2, $3, $4, fp, name, severity, 'firing', started, ns, ended, end_ns
     FROM unnest($5::text[], $6::text[], $7::text[], $8::timestamptz[],
@@ -60,28 +53,20 @@ const saveBatchSQL = insertOccurrence + `
 func batchArgs(scope routing.Scope, alerts []intake.Alert) []any {
 	n := len(alerts)
 	fingerprints, names, levels := make([]string, n), make([]string, n), make([]string, n)
-	starts, ns := make([]time.Time, n), make([]int16, n)
+	starts, startNS := make([]time.Time, n), make([]int16, n)
 	ends, endNS := make([]*time.Time, n), make([]*int16, n)
 	for i, a := range alerts {
 		fingerprints[i], names[i], levels[i] = a.Fingerprint, a.Name, a.Severity
-		starts[i], ns[i] = timeParts(a.StartsAt)
-		if a.EndsAt != nil {
-			at, remainder := timeParts(*a.EndsAt)
-			ends[i], endNS[i] = &at, &remainder
-		}
+		starts[i], startNS[i] = timeParts(a.StartsAt)
+		ends[i], endNS[i] = optionalTimeParts(a.EndsAt)
 	}
 	return []any{scope.Source, scope.Service, scope.Environment, scope.Version,
-		fingerprints, names, levels, starts, ns, ends, endNS}
+		fingerprints, names, levels, starts, startNS, ends, endNS}
 }
 
 func alertArgs(scope routing.Scope, alert intake.Alert) []any {
 	startsAt, startsAtNS := timeParts(alert.StartsAt)
-	var endsAt *time.Time
-	var endsAtNS *int16
-	if alert.EndsAt != nil {
-		at, ns := timeParts(*alert.EndsAt)
-		endsAt, endsAtNS = &at, &ns
-	}
+	endsAt, endsAtNS := optionalTimeParts(alert.EndsAt)
 	return []any{
 		scope.Source, scope.Service, scope.Environment, scope.Version,
 		alert.Fingerprint, alert.Name, alert.Severity, alert.Status,
@@ -102,8 +87,8 @@ func orderAlerts(alerts []intake.Alert) []intake.Alert {
 
 func (s *Store) SaveAlerts(ctx context.Context, scope routing.Scope, alerts []intake.Alert) error {
 	received := intake.ReceivedAt(ctx)
-	// writers 是有容量的通道。写入占一个名额，返回时释放，满载时最多等待一秒。
-	timer := time.NewTimer(time.Second)
+	// 每个写入批次占一个名额，返回时释放。排队也受上游请求的截止时间限制。
+	timer := time.NewTimer(writerWaitTimeout)
 	defer timer.Stop()
 	select {
 	case s.writers <- struct{}{}:
@@ -139,7 +124,11 @@ func (s *Store) SaveAlerts(ctx context.Context, scope routing.Scope, alerts []in
 
 func independentFirings(route *event.Route, ordered []intake.Alert) bool {
 	for i, a := range ordered {
-		if a.Status != "firing" || route.Policies[a.Name] != nil || i > 0 && keyFor(a) == keyFor(ordered[i-1]) {
+		if a.Status != "firing" || route.Policies[a.Name] != nil {
+			return false
+		}
+		// 同一批次内的重复实例必须按原通知顺序处理。
+		if i > 0 && keyFor(a) == keyFor(ordered[i-1]) {
 			return false
 		}
 	}

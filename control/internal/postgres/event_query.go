@@ -20,19 +20,19 @@ func (s *Store) ReadEvents(ctx context.Context, c routing.Route, id, op string, 
 	if op == "list" {
 		return listEvents(ctx, tx, c, q)
 	}
-	d, err := detailFor(ctx, tx, c, id)
+	detail, err := detailFor(ctx, tx, c, id)
 	if err != nil {
 		return nil, err
 	}
 	switch op {
 	case "snapshot":
-		return snapshotFor(ctx, tx, c, d, q)
+		return snapshotFor(ctx, tx, c, detail, q)
 	case "alerts":
-		return listMembers(ctx, tx, d, q)
+		return listMembers(ctx, tx, detail, q)
 	case "timeline":
-		return listTimeline(ctx, tx, d, q)
+		return listTimeline(ctx, tx, detail, q)
 	default:
-		return d, nil
+		return detail, nil
 	}
 }
 
@@ -168,19 +168,19 @@ func scanMember(row pgx.CollectableRow) (eventMember, error) {
 	var m eventMember
 	var ns int16
 	var endNS *int16
-	err := row.Scan(&m.ID, &m.EventID, &m.Name, &m.Fingerprint, &m.Starts, &ns, &m.Severity, &m.Status, &m.Ends, &endNS, &m.Joined, &m.Reason)
+	err := row.Scan(
+		&m.ID, &m.EventID, &m.Name, &m.Fingerprint, &m.Starts, &ns,
+		&m.Severity, &m.Status, &m.Ends, &endNS, &m.Joined, &m.Reason,
+	)
 	if err != nil {
 		return m, err
 	}
-	m.Starts = m.Starts.UTC().Add(time.Duration(ns))
-	if m.Ends != nil {
-		end := m.Ends.UTC().Add(time.Duration(*endNS))
-		m.Ends = &end
-	}
+	m.Starts = timestamp(m.Starts, ns)
+	m.Ends = optionalTimestamp(m.Ends, endNS)
 	return m, nil
 }
 
-// All secondary reads use an event ID already scoped in the same snapshot.
+// 后续查询复用同一快照中已经通过归属校验的事件 ID。
 func listMembers(ctx context.Context, tx pgx.Tx, d eventDetail, q event.Query) (any, error) {
 	rows, err := tx.Query(ctx, `SELECT `+memberColumns+` FROM opspilot_control.event_alerts m
         JOIN opspilot_control.alerts a ON a.id=m.alert_id

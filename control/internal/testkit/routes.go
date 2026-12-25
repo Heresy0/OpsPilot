@@ -31,5 +31,11 @@ const ValidRules = `{"routes":[{"source":"monitor","service":"search","environme
 {"policy":"disk","revision":1,"rules":["Disk"],"window_seconds":30,"ticket_mode":"record_only"}]}]}`
 
 func EventRoute() routing.Route {
-	return routing.Route{Tenant: "demo", Owner: "worker", Scope: routing.Scope{Source: "monitor", Service: "search", Environment: "staging", Version: "v1"}, AlertName: "Backlog", AdditionalAlertNames: map[string]struct{}{"Errors": {}, "Disk": {}, "Single": {}}}
+	return routing.Route{
+		Tenant:               "demo",
+		Owner:                "worker",
+		Scope:                routing.Scope{Source: "monitor", Service: "search", Environment: "staging", Version: "v1"},
+		AlertName:            "Backlog",
+		AdditionalAlertNames: map[string]struct{}{"Errors": {}, "Disk": {}, "Single": {}},
+	}
 }

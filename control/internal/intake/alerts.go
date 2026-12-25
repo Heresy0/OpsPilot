@@ -67,7 +67,7 @@ type Counts struct {
 
 type receivedAtKey struct{}
 
-// WithReceivedAt keeps the original HTTP arrival time across batching and lock waits.
+// WithReceivedAt 保留 HTTP 到达时间，批处理和锁等待不会改变热点统计所属的时间桶。
 func WithReceivedAt(ctx context.Context, at time.Time) context.Context {
 	return context.WithValue(ctx, receivedAtKey{}, at)
 }
@@ -80,8 +80,14 @@ func ReceivedAt(ctx context.Context) time.Time {
 }
 
 func (c Counts) Plus(d Counts) Counts {
-	return Counts{Firing: c.Firing + d.Firing, Resolved: c.Resolved + d.Resolved, NewJobs: c.NewJobs + d.NewJobs,
-		NewInstances: c.NewInstances + d.NewInstances, NewMembers: c.NewMembers + d.NewMembers, NewEvents: c.NewEvents + d.NewEvents}
+	return Counts{
+		Firing:       c.Firing + d.Firing,
+		Resolved:     c.Resolved + d.Resolved,
+		NewJobs:      c.NewJobs + d.NewJobs,
+		NewInstances: c.NewInstances + d.NewInstances,
+		NewMembers:   c.NewMembers + d.NewMembers,
+		NewEvents:    c.NewEvents + d.NewEvents,
+	}
 }
 
 var ErrDeploymentConflict = errors.New("deployment ID already exists with different data")

@@ -17,6 +17,18 @@ import (
 	"opspilot/control/internal/routing"
 )
 
+const (
+	storeTimeout        = 5 * time.Second
+	readinessTimeout    = 2 * time.Second
+	metricsTimeout      = 3 * time.Second
+	maxAlertBodyBytes   = 1 << 20
+	maxDeploymentBytes  = 8 << 10
+	maxEventChangeBytes = 4 << 10
+	maxRetryBytes       = 2 << 10
+	maxReasonLength     = 240
+	maxDeploymentWindow = 24 * time.Hour
+)
+
 var releaseID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}$`)
 
 // Store describes the operations available to the authenticated HTTP handlers.
@@ -63,7 +75,7 @@ func api(cfg routing.Route, store Store, heat HotspotReader) http.Handler {
 		reply(w, http.StatusOK, map[string]string{"status": "ok", "hotspots": heat.Health()})
 	})
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), readinessTimeout)
 		defer cancel()
 		if err := store.Ready(ctx); err != nil {
 			fail(w, http.StatusServiceUnavailable, "STORAGE_UNAVAILABLE")
@@ -82,7 +94,7 @@ func api(cfg routing.Route, store Store, heat HotspotReader) http.Handler {
 			}
 		}()
 		var delivery alertDelivery
-		if !decode(w, r, &delivery, 1<<20, false) {
+		if !decode(w, r, &delivery, maxAlertBodyBytes, false) {
 			return
 		}
 		if delivery.Alerts == nil || delivery.TruncatedAlerts < 0 {
@@ -116,7 +128,7 @@ func api(cfg routing.Route, store Store, heat HotspotReader) http.Handler {
 			}
 			alerts = append(alerts, alert)
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), storeTimeout)
 		defer cancel()
 		ctx = intake.WithReceivedAt(ctx, start)
 		if err := store.SaveAlerts(ctx, cfg.Scope, alerts); err != nil {
@@ -136,7 +148,7 @@ func api(cfg routing.Route, store Store, heat HotspotReader) http.Handler {
 	}))
 	mux.HandleFunc("POST /api/v1/webhooks/deployments", bearer(cfg.DeployToken, func(w http.ResponseWriter, r *http.Request) {
 		var deployment intake.Deployment
-		if !decode(w, r, &deployment, 8<<10, true) {
+		if !decode(w, r, &deployment, maxDeploymentBytes, true) {
 			return
 		}
 		if deployment.Service != cfg.Scope.Service || deployment.Environment != cfg.Scope.Environment {
@@ -144,15 +156,15 @@ func api(cfg routing.Route, store Store, heat HotspotReader) http.Handler {
 			return
 		}
 		link, err := url.Parse(deployment.URL)
+		validURL := err == nil && link.Scheme == "https" && link.Hostname() != "" && link.User == nil &&
+			!link.ForceQuery && link.RawQuery == "" && !strings.Contains(deployment.URL, "#")
 		if !releaseID.MatchString(deployment.ID) || !routing.ValidText(deployment.Version, 40) ||
-			!validTimestamp(deployment.OccurredAt) || !routing.ValidText(deployment.URL, 512) ||
-			err != nil || link.Scheme != "https" || link.Hostname() == "" || link.User != nil ||
-			link.ForceQuery || link.RawQuery != "" || strings.Contains(deployment.URL, "#") {
+			!validTimestamp(deployment.OccurredAt) || !routing.ValidText(deployment.URL, 512) || !validURL {
 			fail(w, http.StatusUnprocessableEntity, "DEPLOYMENT_INVALID")
 			return
 		}
 		deployment.OccurredAt = deployment.OccurredAt.UTC()
-		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), storeTimeout)
 		defer cancel()
 		err = store.PutDeployment(ctx, cfg.Scope.Source, deployment)
 		if errors.Is(err, intake.ErrDeploymentConflict) {
@@ -179,11 +191,11 @@ func api(cfg routing.Route, store Store, heat HotspotReader) http.Handler {
 		start, firstErr := time.Parse(time.RFC3339Nano, query.Get("start"))
 		end, secondErr := time.Parse(time.RFC3339Nano, query.Get("end"))
 		if firstErr != nil || secondErr != nil || start.Year() < 1970 || end.Year() > 9998 ||
-			!end.After(start) || end.Sub(start) > 24*time.Hour {
+			!end.After(start) || end.Sub(start) > maxDeploymentWindow {
 			fail(w, http.StatusUnprocessableEntity, "DEPLOYMENT_WINDOW_INVALID")
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), storeTimeout)
 		defer cancel()
 		items, err := store.ListDeployments(ctx, cfg.Scope.Source, cfg.Scope.Service, cfg.Scope.Environment, start, end)
 		if err != nil {

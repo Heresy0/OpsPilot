@@ -13,37 +13,44 @@ import (
 	"opspilot/control/internal/routing"
 )
 
+const (
+	maxWorkers        = 64
+	sharedIdlePoll    = 250 * time.Millisecond
+	dedicatedIdlePoll = time.Second
+)
+
 type Tuning struct {
 	Workers, PerRoute int
 	Batch             bool
 }
 
 func ParseTuning(get func(string) string) (Tuning, error) {
-	var t Tuning
+	var tuning Tuning
 	var err error
 	if raw := get("OPSPILOT_ALERT_BATCH_WRITE"); raw != "" {
-		t.Batch, err = strconv.ParseBool(raw)
+		tuning.Batch, err = strconv.ParseBool(raw)
 		if err != nil {
-			return t, errors.New("invalid OPSPILOT_ALERT_BATCH_WRITE")
+			return tuning, errors.New("invalid OPSPILOT_ALERT_BATCH_WRITE")
 		}
 	}
 	for _, field := range []struct {
 		key   string
 		value *int
 	}{
-		{"OPSPILOT_DISPATCH_WORKERS", &t.Workers}, {"OPSPILOT_DISPATCH_PER_ROUTE", &t.PerRoute},
+		{"OPSPILOT_DISPATCH_WORKERS", &tuning.Workers},
+		{"OPSPILOT_DISPATCH_PER_ROUTE", &tuning.PerRoute},
 	} {
 		if raw := get(field.key); raw != "" {
 			*field.value, err = strconv.Atoi(raw)
-			if err != nil || *field.value < 1 || *field.value > 64 {
-				return t, fmt.Errorf("%s must be 1..64", field.key)
+			if err != nil || *field.value < 1 || *field.value > maxWorkers {
+				return tuning, fmt.Errorf("%s must be 1..%d", field.key, maxWorkers)
 			}
 		}
 	}
-	if t.PerRoute > t.Workers {
-		return t, errors.New("route concurrency exceeds configured workers")
+	if tuning.PerRoute > tuning.Workers {
+		return tuning, errors.New("route concurrency exceeds configured workers")
 	}
-	return t, nil
+	return tuning, nil
 }
 
 // Gate 在领取任务前检查配额，避免等待限流时占用租约。返回的等待时间不计作派发失败。
@@ -72,39 +79,45 @@ type Pool struct {
 
 // Start 启动派发并返回提交后的唤醒函数。未配置共享池时，每条路由
 // 独占一个 worker，仍按秒轮询，不订阅本机提交。
-func Start(ctx context.Context, workers *sync.WaitGroup, routes []routing.Route, t Tuning, store Store, gate Gate) func(routing.Scope, uint64) {
-	if t.Workers == 0 {
+func Start(ctx context.Context, workers *sync.WaitGroup, routes []routing.Route, tuning Tuning, store Store, gate Gate) func(routing.Scope, uint64) {
+	if tuning.Workers == 0 {
 		for _, route := range routes {
 			p := &Pool{
-				store: store, gate: gate, limit: 1, idlePoll: time.Second,
-				routes: []dispatchRoute{{scope: route.Scope, client: NewClient(route)}},
+				store:    store,
+				gate:     gate,
+				limit:    1,
+				idlePoll: dedicatedIdlePoll,
+				routes:   []dispatchRoute{{scope: route.Scope, client: NewClient(route)}},
 			}
 			workers.Go(func() { p.Worker(ctx) })
 		}
 		return nil
 	}
-	p := NewPool(routes, t, store, gate)
-	for range t.Workers {
+	p := NewPool(routes, tuning, store, gate)
+	for range tuning.Workers {
 		workers.Go(func() { p.Worker(ctx) })
 	}
 	return p.Notify
 }
 
-func NewPool(routes []routing.Route, t Tuning, store Store, gate Gate) *Pool {
+func NewPool(routes []routing.Route, tuning Tuning, store Store, gate Gate) *Pool {
 	p := &Pool{
-		store: store, gate: gate, limit: t.PerRoute,
-		idlePoll: 250 * time.Millisecond, wake: make(chan struct{}, t.Workers),
+		store:    store,
+		gate:     gate,
+		limit:    tuning.PerRoute,
+		idlePoll: sharedIdlePoll,
+		wake:     make(chan struct{}, tuning.Workers),
 	}
 	if p.limit == 0 {
-		p.limit = t.Workers
+		p.limit = tuning.Workers
 		if len(routes) > 1 {
 			// 有多个 worker 时，默认给其他路由至少留一个名额，避免热点服务占满整个池。
-			p.limit = max(1, t.Workers-1)
+			p.limit = max(1, tuning.Workers-1)
 		}
 	}
 	// 多条路由可能共用同一个工作台。复用空闲连接，减少下一波告警到来时重新建连的开销。
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.MaxIdleConnsPerHost = t.Workers
+	transport.MaxIdleConnsPerHost = tuning.Workers
 	for _, r := range routes {
 		client := NewClient(r)
 		client.http.Transport = transport
@@ -129,7 +142,8 @@ func (p *Pool) Notify(scope routing.Scope, jobs uint64) {
 		if r.scope == scope {
 			r.idleUntil = time.Time{}
 			r.generation++
-			for range min(jobs, uint64(p.limit-r.busy)) {
+			freeSlots := p.limit - r.busy
+			for range min(jobs, uint64(freeSlots)) {
 				p.signal()
 			}
 			break
@@ -172,11 +186,11 @@ func (p *Pool) claimed(r *dispatchRoute) {
 	p.signal()
 }
 
-func (p *Pool) release(r *dispatchRoute, gen uint64, worked bool, delay time.Duration, err error) {
+func (p *Pool) release(r *dispatchRoute, generation uint64, claimedJob bool, delay time.Duration, err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	r.busy--
-	if !worked {
+	if !claimedJob {
 		r.claiming = false
 	}
 	now := time.Now()
@@ -187,10 +201,10 @@ func (p *Pool) release(r *dispatchRoute, gen uint64, worked bool, delay time.Dur
 		if until := now.Add(delay); until.After(r.limitedUntil) {
 			r.limitedUntil = until
 		}
-	case worked:
+	case claimedJob:
 		r.generation++
 		r.idleUntil = time.Time{}
-	case gen == r.generation:
+	case generation == r.generation:
 		// 只有 generation 没变，才采纳这次空查询的结果，避免覆盖并发到达的唤醒通知。
 		// 定期轮询也能发现其他实例提交的任务、到期租约和重试。
 		r.idleUntil = now.Add(p.idlePoll)
@@ -200,7 +214,7 @@ func (p *Pool) release(r *dispatchRoute, gen uint64, worked bool, delay time.Dur
 
 func (p *Pool) Worker(ctx context.Context) {
 	for ctx.Err() == nil {
-		r, gen, wait := p.take(time.Now())
+		r, generation, wait := p.take(time.Now())
 		if r == nil {
 			timer := time.NewTimer(wait)
 			select {
@@ -219,6 +233,6 @@ func (p *Pool) Worker(ctx context.Context) {
 		if err != nil && ctx.Err() == nil {
 			slog.Warn("incident dispatch storage operation failed", "code", ErrorCode(err), "claimed", job != nil, "service", r.scope.Service)
 		}
-		p.release(r, gen, job != nil, delay, err)
+		p.release(r, generation, job != nil, delay, err)
 	}
 }

@@ -13,6 +13,12 @@ import (
 	"opspilot/control/internal/routing"
 )
 
+const (
+	jobStoreTimeout    = 5 * time.Second
+	jobLeaseDuration   = 45 * time.Second
+	maxBackoffExponent = 6 // 2⁶ 秒，临时失败最多等待 64 秒。
+)
+
 type Store interface {
 	Claim(context.Context, routing.Scope, time.Duration) (*Job, error)
 	Complete(context.Context, string, string) error
@@ -33,9 +39,9 @@ func claimNext(ctx context.Context, store Store, scope routing.Scope, gate Gate)
 			return nil, wait, err
 		}
 	}
-	// 5 秒限制本次数据库操作。45 秒是领取成功后的任务租约，进程崩溃后其他 worker 可在到期时接手。
-	claimCtx, cancelClaim := context.WithTimeout(ctx, 5*time.Second)
-	job, err := store.Claim(claimCtx, scope, 45*time.Second)
+	// 查询超时只限制本次领取。租约覆盖后续派发，进程崩溃后其他 worker 可在租约到期时接手。
+	claimCtx, cancelClaim := context.WithTimeout(ctx, jobStoreTimeout)
+	job, err := store.Claim(claimCtx, scope, jobLeaseDuration)
 	cancelClaim()
 	if err != nil {
 		metrics.StorageErrors.Add(1)
@@ -60,7 +66,7 @@ func dispatchClaimed(ctx context.Context, store Store, job *Job, bridge Client) 
 		if permanent {
 			metrics.PermanentFailures.Add(1)
 		}
-		if reason == "BRIDGE_UNAVAILABLE" || reason == "BRIDGE_RECEIPT_INVALID" {
+		if reason == bridgeUnavailable || reason == invalidReceipt {
 			metrics.MissingReceipts.Add(1)
 		}
 	}
@@ -68,7 +74,7 @@ func dispatchClaimed(ctx context.Context, store Store, job *Job, bridge Client) 
 		// 停机时可能已建单但未收到回执，等租约到期后用同一任务 ID 重投。
 		return err
 	}
-	updateCtx, cancelUpdate := context.WithTimeout(ctx, 5*time.Second)
+	updateCtx, cancelUpdate := context.WithTimeout(ctx, jobStoreTimeout)
 	defer cancelUpdate()
 	// 重试沿用任务 ID，每次领取都换租约令牌。数据库据此拒绝旧 worker 迟到的回执。
 	var err error
@@ -87,16 +93,17 @@ func dispatchClaimed(ctx context.Context, store Store, job *Job, bridge Client) 
 	return err
 }
 
-// 永久失败只能人工重试。临时失败按尝试次数退避，最多等待 64 秒。
+// 永久失败只能人工重试。临时失败按尝试次数指数退避。
 func retryTime(attempt int, permanent bool) *time.Time {
 	if permanent {
 		return nil
 	}
-	delay := time.Second << min(max(attempt, 0), 6)
+	exponent := min(max(attempt, 0), maxBackoffExponent)
+	delay := time.Second << exponent
 	return new(time.Now().Add(delay))
 }
 
-// Log only a stable error class, never the DSN or raw database text.
+// ErrorCode 只返回稳定的错误分类，避免在日志中暴露连接串或数据库原始错误。
 func ErrorCode(err error) string {
 	var pg *pgconn.PgError
 	switch {

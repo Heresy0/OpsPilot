@@ -24,9 +24,13 @@ var upgradeV2 string
 //go:embed v3.sql
 var upgradeV3 string
 
-const controlSchemaVersion = 3
+const (
+	controlSchemaVersion = 3
+	maxAlertWriters      = 12
+	reservedConns        = 2
+)
 
-// SchemaVersion lets the release gate check compatibility before opening a database.
+// SchemaVersion 供发布预检使用，检查版本时无需连接数据库。
 func SchemaVersion() int { return controlSchemaVersion }
 
 var ErrSchemaVersion = errors.New("unsupported control schema version")
@@ -52,8 +56,13 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 		pool.Close()
 		return nil, fmt.Errorf("initialize control schema: %w", err)
 	}
-	// 限制并发写入，为派发、健康检查和查询留出连接余量。
-	return &Store{pool: pool, writers: make(chan struct{}, max(1, min(12, int(pool.Config().MaxConns)-2)))}, nil
+	// 尽量给派发和健康检查留出连接余量。小连接池也至少允许一个写入请求。
+	maxConns := int(pool.Config().MaxConns)
+	writerLimit := max(1, min(maxAlertWriters, maxConns-reservedConns))
+	return &Store{
+		pool:    pool,
+		writers: make(chan struct{}, writerLimit),
+	}, nil
 }
 
 func bootstrapStore(ctx context.Context, pool *pgxpool.Pool) error {

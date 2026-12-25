@@ -10,12 +10,8 @@ import (
 	"opspilot/control/internal/routing"
 )
 
-// Concurrent single-alert webhooks aimed at the same group contend on
-// the same advisory lock. With batch writes enabled, combine only those
-// already waiting behind its current transaction, without a batching timer.
-// Every participant keeps its writer slot (including while it waits), so
-// the existing admission cap bounds both the queue and the transaction.
-// A failed transaction returns an error to every participant.
+// 同一分组争用同一把事务锁。只合并已在前一笔事务后排队的单条请求，不额外等待凑批。
+// 每个请求在等待时仍占写入名额，因此队列和批次大小都受并发上限约束。整批共享提交结果。
 type intakeBatches struct {
 	mu   sync.Mutex
 	tail map[*event.Policy]*intakeBatch
@@ -43,7 +39,12 @@ func (s *Store) saveSingle(ctx context.Context, scope routing.Scope, route *even
 		<-previous.done
 		return previous.err
 	}
-	batch := &intakeBatch{started: previous == nil, signals: []intake.Alert{alert}, received: []time.Time{received}, done: make(chan struct{})}
+	batch := &intakeBatch{
+		started:  previous == nil,
+		signals:  []intake.Alert{alert},
+		received: []time.Time{received},
+		done:     make(chan struct{}),
+	}
 	queue.tail[policy] = batch
 	queue.mu.Unlock()
 	if previous != nil {

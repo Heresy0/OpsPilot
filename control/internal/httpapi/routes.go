@@ -5,24 +5,35 @@ import (
 	"crypto/sha256"
 	"net/http"
 	"strings"
-	"time"
 
 	"opspilot/control/internal/hotspot"
 	"opspilot/control/internal/metrics"
 	"opspilot/control/internal/routing"
 )
 
-func New(routes []routing.Route, s Store, heat HotspotReader) http.Handler {
+func New(routes []routing.Route, store Store, heat HotspotReader) http.Handler {
+	// 关闭热点时仍提供 Health 和 Describe，Tracker 的空指针接收者返回禁用状态。
 	if heat == nil {
 		heat = (*hotspot.Tracker)(nil)
 	}
-	handlers := map[[32]byte]http.Handler{}
-	first := api(routes[0], s, heat)
-	for _, c := range routes {
-		h := api(c, s, heat)
-		for _, token := range []string{c.AlertToken, c.DeployToken, c.ReadToken, c.AlertReadToken, c.RetryToken} {
+	first := api(routes[0], store, heat)
+	if len(routes) == 1 {
+		return first
+	}
+
+	handlers := map[[sha256.Size]byte]http.Handler{}
+	for i, route := range routes {
+		handler := first
+		if i > 0 {
+			handler = api(route, store, heat)
+		}
+		tokens := []string{
+			route.AlertToken, route.DeployToken, route.ReadToken,
+			route.AlertReadToken, route.RetryToken,
+		}
+		for _, token := range tokens {
 			if token != "" {
-				handlers[sha256.Sum256([]byte(token))] = h
+				handlers[sha256.Sum256([]byte(token))] = handler
 			}
 		}
 	}
@@ -31,51 +42,53 @@ func New(routes []routing.Route, s Store, heat HotspotReader) http.Handler {
 			first.ServeHTTP(w, r)
 			return
 		}
-		h := first
-		if len(routes) > 1 {
-			fields := strings.Fields(r.Header.Get("Authorization"))
-			if len(fields) != 2 || handlers[sha256.Sum256([]byte(fields[1]))] == nil {
-				fail(w, 401, "SOURCE_UNAUTHORIZED")
-				return
-			}
-			h = handlers[sha256.Sum256([]byte(fields[1]))]
+		// 令牌先定位服务，具体接口的 bearer 仍会校验权限。
+		fields := strings.Fields(r.Header.Get("Authorization"))
+		if len(fields) != 2 {
+			fail(w, http.StatusUnauthorized, "SOURCE_UNAUTHORIZED")
+			return
 		}
-		h.ServeHTTP(w, r)
+		handler := handlers[sha256.Sum256([]byte(fields[1]))]
+		if handler == nil {
+			fail(w, http.StatusUnauthorized, "SOURCE_UNAUTHORIZED")
+			return
+		}
+		handler.ServeHTTP(w, r)
 	})
 }
 
-func retryHandler(c routing.Route, store Store) http.HandlerFunc {
+func retryHandler(route routing.Route, store Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var body struct{ Actor, Reason string }
-		if !decode(w, r, &body, 2048, true) {
+		if !decode(w, r, &body, maxRetryBytes, true) {
 			return
 		}
-		if !routing.ValidName(body.Actor) || (c.Owner != "" && body.Actor != c.Owner) || !routing.ValidText(body.Reason, 240) {
-			fail(w, 422, "INVALID_RETRY")
+		if !routing.ValidName(body.Actor) || (route.Owner != "" && body.Actor != route.Owner) || !routing.ValidText(body.Reason, maxReasonLength) {
+			fail(w, http.StatusUnprocessableEntity, "INVALID_RETRY")
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), storeTimeout)
 		defer cancel()
-		queued, err := store.Retry(ctx, c.Scope, r.PathValue("id"), body.Actor, body.Reason)
+		queued, err := store.Retry(ctx, route.Scope, r.PathValue("id"), body.Actor, body.Reason)
 		if err != nil {
-			fail(w, 503, "STORAGE_UNAVAILABLE")
+			fail(w, http.StatusServiceUnavailable, "STORAGE_UNAVAILABLE")
 			return
 		}
 		if !queued {
-			fail(w, 409, "NOT_FAILED")
+			fail(w, http.StatusConflict, "NOT_FAILED")
 			return
 		}
-		reply(w, 202, map[string]bool{"queued": true})
+		reply(w, http.StatusAccepted, map[string]bool{"queued": true})
 	}
 }
 
 func controlMetrics(s Store, heat HotspotReader) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), metricsTimeout)
 		defer cancel()
 		db, err := s.Metrics(ctx)
 		if err != nil {
-			fail(w, 503, "STORAGE_UNAVAILABLE")
+			fail(w, http.StatusServiceUnavailable, "STORAGE_UNAVAILABLE")
 			return
 		}
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")

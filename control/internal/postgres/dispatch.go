@@ -30,18 +30,25 @@ func (s *Store) Claim(ctx context.Context, scope routing.Scope, lease time.Durat
 // 即使告警已恢复或服务已升级，重试也要交付首次触发时的载荷。
 func dispatchJob(row db.ClaimJobRow) *dispatch.Job {
 	return &dispatch.Job{
-		ID: row.ID, LeaseToken: row.LeaseToken, Attempt: int(row.Attempt),
-		Wait: time.Duration(row.AgeSeconds * float64(time.Second)),
+		ID:         row.ID,
+		LeaseToken: row.LeaseToken,
+		Attempt:    int(row.Attempt),
+		Wait:       time.Duration(row.AgeSeconds * float64(time.Second)),
 		Scope: routing.Scope{
 			Source: row.Source, Service: row.Service, Environment: row.Environment, Version: row.Version,
 		},
 		Alert: intake.Alert{
-			Status: "firing", Name: row.TriggerName, Severity: row.TriggerSeverity, Fingerprint: row.Fingerprint,
-			StartsAt: timestamp(row.StartsAt, row.StartsAtNS),
-			EndsAt:   optionalTimestamp(row.TriggerEndsAt, row.TriggerEndsAtNS),
+			Status:      "firing",
+			Name:        row.TriggerName,
+			Severity:    row.TriggerSeverity,
+			Fingerprint: row.Fingerprint,
+			StartsAt:    timestamp(row.StartsAt, row.StartsAtNS),
+			EndsAt:      optionalTimestamp(row.TriggerEndsAt, row.TriggerEndsAtNS),
 		},
 		EventReference: dispatch.EventReference{
-			EventID: row.EventID, EventRevision: row.EventRevision, TicketReason: row.TicketReason,
+			EventID:       row.EventID,
+			EventRevision: row.EventRevision,
+			TicketReason:  row.TicketReason,
 		},
 	}
 }

@@ -10,7 +10,7 @@ import (
 	"opspilot/control/internal/routing"
 )
 
-func (s *Store) MutateEvent(ctx context.Context, c routing.Route, id, op string, a event.Change) (event.Result, error) {
+func (s *Store) MutateEvent(ctx context.Context, c routing.Route, id, op string, change event.Change) (event.Result, error) {
 	var result event.Result
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -26,18 +26,18 @@ func (s *Store) MutateEvent(ctx context.Context, c routing.Route, id, op string,
 	action := "ticket_requested"
 	if op == "seal" {
 		action = "sealed"
-		if a.Misgrouped {
+		if change.Misgrouped {
 			action = "misgrouped"
 		}
 	}
-	// The scope and identity have already been checked. A successful operation
-	// increments exactly once, so the stored revision also binds its precondition.
+	// 每次成功操作恰好推进一个修订号，因此可以从时间线还原重放请求的前置版本。
 	var prior, reason string
 	err = tx.QueryRow(ctx, `SELECT action,reason,revision,job_id::text FROM opspilot_control.event_timeline
         WHERE event_id=$1 AND actor=$2 AND request_key=$3 AND (action='ticket_requested')=$4`,
-		e.id, a.Actor, a.Key, op == "ticket").Scan(&prior, &reason, &result.Revision, &result.Job)
+		e.id, change.Actor, change.Key, op == "ticket").Scan(&prior, &reason, &result.Revision, &result.Job)
 	if err == nil {
-		if action != prior || reason != a.Reason || result.Revision-1 != a.Revision {
+		expectedRevision := result.Revision - 1
+		if action != prior || reason != change.Reason || expectedRevision != change.Revision {
 			return result, event.ErrConflict
 		}
 		result.Replayed = true
@@ -46,11 +46,13 @@ func (s *Store) MutateEvent(ctx context.Context, c routing.Route, id, op string,
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return result, err
 	}
-	if a.Revision != e.revision {
+	if change.Revision != e.revision {
 		return result, event.ErrConflict
 	}
 	b := eventBatch{scope: c.Scope}
-	if err = tx.QueryRow(ctx, `SELECT clock_timestamp(),(SELECT id::text FROM opspilot_control.incident_jobs WHERE event_id=$1)`, e.id).Scan(&b.now, &result.Job); err != nil {
+	err = tx.QueryRow(ctx, `SELECT clock_timestamp(),(SELECT id::text FROM opspilot_control.incident_jobs WHERE event_id=$1)`,
+		e.id).Scan(&b.now, &result.Job)
+	if err != nil {
 		return result, err
 	}
 	e.revision++
@@ -64,13 +66,13 @@ func (s *Store) MutateEvent(ctx context.Context, c routing.Route, id, op string,
 	if op == "seal" && e.sealed == nil {
 		e.sealed = &b.now
 		e.seal = "manual"
-		if a.Misgrouped {
+		if change.Misgrouped {
 			e.seal = "misgrouped"
 		}
 	}
 	b.persist(e)
 	b.sql.Queue(`INSERT INTO opspilot_control.event_timeline
         (event_id,revision,action,job_id,actor,reason,request_key,occurred_at,received_at)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$8)`, e.id, e.revision, action, result.Job, a.Actor, a.Reason, a.Key, b.now)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$8)`, e.id, e.revision, action, result.Job, change.Actor, change.Reason, change.Key, b.now)
 	return result, b.commit(ctx, s, tx, b.now)
 }

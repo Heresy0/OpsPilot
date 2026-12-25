@@ -42,16 +42,14 @@ func keyFor(a intake.Alert) occurrenceKey { return occurrenceKey{a.Fingerprint, 
 func newID() string {
 	var b [16]byte
 	rand.Read(b[:])
-	b[6] = b[6]&15 | 64
-	b[8] = b[8]&63 | 128
+	// 设置 UUID v4 的版本位与变体位。
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
-// Insert or lock each occurrence in stable order. ON CONFLICT locks the
-// existing row even when the false predicate prevents an update. RETURNING
-// therefore yields only newly inserted IDs, which cannot have members yet.
-// Read conflicts in a second command so it sees a concurrent first writer's
-// committed association even if the insert had to wait for that writer.
+// 按固定顺序插入或锁定实例。冲突时 WHERE false 只锁行，RETURNING 只返回新实例。
+// 用第二条语句读取冲突行，才能看见等待期间其他接收器刚提交的成员关系。
 func reserveOccurrences(ctx context.Context, tx pgx.Tx, scope routing.Scope, ordered []intake.Alert) (map[occurrenceKey]*occurrenceState, error) {
 	var reserve, existing pgx.Batch
 	occurrences := map[occurrenceKey]*occurrenceState{}
@@ -77,16 +75,15 @@ func reserveOccurrences(ctx context.Context, tx pgx.Tx, scope routing.Scope, ord
 			if !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
-			// The equal bounds describe exactly one non-null occurrence key.
-			// Keep fingerprint first in this index range. With separate equality
-			// predicates on a new database, PostgreSQL may scan alerts_scope_time
-			// and filter every other fingerprint at the same instant.
+			// 相同的上下界精确匹配一个实例。将指纹放在范围键的首位，
+			// 避免 PostgreSQL 扫描同一时刻的所有指纹。
+			startsAt, startNS := timeParts(a.StartsAt)
 			existing.Queue(`SELECT a.id::text,a.status,a.severity,
                 coalesce((SELECT m.event_id::text FROM opspilot_control.event_alerts m WHERE m.alert_id=a.id),'')
                 FROM opspilot_control.alerts a
                 WHERE a.source=$1 AND a.service=$2 AND a.environment=$3
                 AND (a.fingerprint,a.starts_at,a.starts_at_ns) BETWEEN ($4,$5,$6) AND ($4,$5,$6)`,
-				scope.Source, scope.Service, scope.Environment, a.Fingerprint, args[8], args[9]).QueryRow(func(r pgx.Row) error {
+				scope.Source, scope.Service, scope.Environment, a.Fingerprint, startsAt, startNS).QueryRow(func(r pgx.Row) error {
 				return r.Scan(&row.id, &row.status, &row.severity, &row.event)
 			})
 			return nil
@@ -109,13 +106,19 @@ const eventColumns = `e.id::text,e.primary_alert_id::text,e.service_version,e.po
 
 func readEvent(r pgx.Row) (*eventState, error) {
 	e := &eventState{levels: map[string]int{}}
-	err := r.Scan(&e.id, &e.primary, &e.version, &e.policy, &e.revision, &e.status, &e.severity, &e.peak, &e.active, &e.total, &e.opened, &e.deadline, &e.sealed, &e.seal, &e.resolved, &e.ticketed)
+	err := r.Scan(
+		&e.id, &e.primary, &e.version, &e.policy, &e.revision,
+		&e.status, &e.severity, &e.peak, &e.active, &e.total,
+		&e.opened, &e.deadline, &e.sealed, &e.seal, &e.resolved, &e.ticketed,
+	)
 	return e, err
 }
 
-// Lock every affected event before sampling current member counts. A separate
-// read after the locks also sees jobs committed by racing operators or sweeps.
-func (s *Store) lockGroups(ctx context.Context, tx pgx.Tx, scope routing.Scope, route *event.Route, ordered []intake.Alert, occurrences map[occurrenceKey]*occurrenceState) (map[string]*eventState, map[string]*eventState, error) {
+// 先锁定所有受影响的事件，再读成员统计和派发状态，避免遗漏并发建单或到期处理。
+func (s *Store) lockGroups(
+	ctx context.Context, tx pgx.Tx, scope routing.Scope, route *event.Route,
+	ordered []intake.Alert, occurrences map[occurrenceKey]*occurrenceState,
+) (map[string]*eventState, map[string]*eventState, error) {
 	ids := []string{}
 	names := []string{}
 	for _, a := range ordered {
@@ -123,7 +126,8 @@ func (s *Store) lockGroups(ctx context.Context, tx pgx.Tx, scope routing.Scope, 
 		if o.event != "" && (route.Owner == "" || route.Tenant == "") {
 			return nil, nil, errors.New("event member requires a registered owner")
 		}
-		if o.event != "" && o.status == "firing" && (a.Status != o.status || a.Severity != o.severity) {
+		memberChanged := a.Status != o.status || a.Severity != o.severity
+		if o.event != "" && o.status == "firing" && memberChanged {
 			ids = append(ids, o.event)
 		}
 		if p := route.Policies[a.Name]; p != nil && o.fresh && a.Status == "firing" {
@@ -134,8 +138,7 @@ func (s *Store) lockGroups(ctx context.Context, tx pgx.Tx, scope routing.Scope, 
 	if len(ids)+len(names) == 0 {
 		return groups, events, nil
 	}
-	// An empty group has no event row yet. Serialize only competing group
-	// creators; a hash collision merely adds contention, never membership.
+	// 新分组还没有可锁定的事件行。按稳定的键顺序取得事务锁，串行化同组的首次创建。
 	if len(names) > 0 {
 		slices.Sort(names)
 		names = slices.Compact(names)
@@ -186,7 +189,7 @@ func (s *Store) lockGroups(ctx context.Context, tx pgx.Tx, scope routing.Scope, 
 	if len(ids) == 0 {
 		return groups, events, nil
 	}
-	// Use exact source timestamps including the sub-microsecond remainder.
+	// 缓存未命中的事件要重新统计成员，时间边界必须包含纳秒余数。
 	rows, err = tx.Query(ctx, `SELECT e.id::text,j.id IS NOT NULL,a.severity,a.status,
             min(a.starts_at),max(a.starts_at),count(*),
             (array_agg(a.starts_at_ns ORDER BY a.starts_at,a.starts_at_ns))[1],
@@ -246,8 +249,7 @@ func (b *eventBatch) persist(e *eventState) {
         WHERE id=$1`, e.id, e.revision, e.status, e.severity, e.peak, e.active, e.total, b.now, e.sealed, e.seal, e.resolved)
 }
 
-// Caller owns the event lock or has just created this event. The job and
-// timeline are visible together, even if the receiver exits before waking a worker.
+// 调用方已锁定或新建事件。派发任务和时间线在同一事务中提交。
 func (b *eventBatch) ticket(e *eventState, alert, reason string) string {
 	if e.ticketed || reason == "" {
 		return ""
@@ -283,7 +285,11 @@ func (b *eventBatch) seal(e *eventState, reason string) {
 }
 
 func (b *eventBatch) expire(e *eventState) {
-	if b.now.Before(e.deadline) || e.sealed != nil && (e.ticketed || e.active == 0 || e.policy.Mode != "threshold") {
+	if b.now.Before(e.deadline) {
+		return
+	}
+	// 封组只停止接收新成员，仍有活跃成员的阈值事件可能需要到期建单。
+	if e.sealed != nil && (e.ticketed || e.active == 0 || e.policy.Mode != "threshold") {
 		return
 	}
 	e.revision++
@@ -293,8 +299,20 @@ func (b *eventBatch) expire(e *eventState) {
 }
 
 func (b *eventBatch) open(p *event.Policy, o *occurrenceState, a intake.Alert) *eventState {
-	e := &eventState{id: newID(), version: b.scope.Version, primary: o.id, policy: *p, opened: b.now, deadline: b.now.Add(time.Duration(p.Window) * time.Second),
-		status: "firing", severity: a.Severity, peak: a.Severity, levels: map[string]int{}, first: a.StartsAt, last: a.StartsAt}
+	e := &eventState{
+		id:       newID(),
+		version:  b.scope.Version,
+		primary:  o.id,
+		policy:   *p,
+		opened:   b.now,
+		deadline: b.now.Add(time.Duration(p.Window) * time.Second),
+		status:   "firing",
+		severity: a.Severity,
+		peak:     a.Severity,
+		levels:   map[string]int{},
+		first:    a.StartsAt,
+		last:     a.StartsAt,
+	}
 	b.sql.Queue(`INSERT INTO opspilot_control.events
         (id,tenant_id,owner_id,source,service,environment,service_version,policy,policy_revision,policy_snapshot,
         primary_alert_id,status,severity,peak_severity,active_count,total_count,opened_at,accept_until,updated_at)
@@ -349,7 +367,7 @@ func (b *eventBatch) change(e *eventState, o *occurrenceState, a intake.Alert) {
 		e.resolved = &at
 		b.seal(e, "resolved")
 	}
-	// Persist sealing before any later notification can open the next group.
+	// 封组写入必须排在下一组的创建之前，避免同一策略出现两个开放事件。
 	if e.sealed != nil {
 		b.persist(e)
 		e.dirty = false
@@ -378,10 +396,10 @@ func (b *eventBatch) apply(a intake.Alert, o *occurrenceState, groups, events ma
 		if o.event != "" && o.status == a.Status && o.severity == a.Severity {
 			return nil
 		}
-		args := alertArgs(b.scope, a)
+		endsAt, endNS := optionalTimeParts(a.EndsAt)
 		b.sql.Queue(`UPDATE opspilot_control.alerts SET status=$2,severity=$3,ends_at=$4,ends_at_ns=$5,
             name=CASE WHEN $6 THEN name ELSE $7 END,updated_at=$8 WHERE id=$1`,
-			o.id, a.Status, a.Severity, args[10], args[11], o.event != "", a.Name, b.now)
+			o.id, a.Status, a.Severity, endsAt, endNS, o.event != "", a.Name, b.now)
 	}
 	e := events[o.event]
 	if o.fresh && a.Status == "firing" {
@@ -417,8 +435,11 @@ func (b *eventBatch) apply(a intake.Alert, o *occurrenceState, groups, events ma
 	if e != nil {
 		b.expire(e)
 		b.change(e, o, a)
-		if a.Status == "firing" && b.ticket(e, o.id, e.policy.Ticket(a.Severity, e.active, false)) != "" {
-			c.NewJobs++
+		if a.Status == "firing" {
+			reason := e.policy.Ticket(a.Severity, e.active, false)
+			if jobID := b.ticket(e, o.id, reason); jobID != "" {
+				c.NewJobs++
+			}
 		}
 	}
 	o.fresh, o.status, o.severity = false, a.Status, a.Severity
@@ -434,7 +455,11 @@ func hasNewOccurrence(items map[occurrenceKey]*occurrenceState) bool {
 	return false
 }
 
-func (s *Store) saveGrouped(ctx context.Context, scope routing.Scope, route *event.Route, ordered, inputs []intake.Alert, receipts []time.Time) error {
+// ordered 用于按固定顺序加锁，inputs 保留实际到达顺序，决定同一实例的状态变化。
+func (s *Store) saveGrouped(
+	ctx context.Context, scope routing.Scope, route *event.Route,
+	ordered, inputs []intake.Alert, receipts []time.Time,
+) error {
 	received := receipts[0]
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -457,7 +482,7 @@ func (s *Store) saveGrouped(ctx context.Context, scope routing.Scope, route *eve
 	} else {
 		b.now = received
 	}
-	// Keep the original HTTP reception time for each hotspot bucket.
+	// 合并写入仍按每次 HTTP 请求的原始到达时间统计热点。
 	var deltas []map[string]intake.Counts
 	for i, a := range inputs {
 		if i > 0 && len(receipts) > 1 {
@@ -500,10 +525,3 @@ func (b *eventBatch) commit(ctx context.Context, s *Store, tx pgx.Tx, received t
 	s.committed(b.scope, received, b.delta, b.jobs)
 	return nil
 }
-
-const needsExpiry = `(e.sealed_at IS NULL OR (e.active_count>0 AND e.policy_snapshot->>'ticket_mode'='threshold'
-    AND NOT EXISTS(SELECT FROM opspilot_control.incident_jobs j WHERE j.event_id=e.id)))`
-
-// All registered routes, including disabled ones with no startup history,
-// must pick up future work. When nothing is due use just one snapshot per
-// tick. The locked query below rechecks each candidate before changing it.

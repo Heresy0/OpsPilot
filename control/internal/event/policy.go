@@ -6,11 +6,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"slices"
 	"time"
 
 	"opspilot/control/internal/routing"
+)
+
+const (
+	minWindowSeconds   = 30
+	maxWindowSeconds   = 900
+	minActiveThreshold = 2
+	maxActiveThreshold = 100
 )
 
 type Policy struct {
@@ -30,7 +38,7 @@ type Route struct {
 
 type Config map[routing.Scope]*Route
 
-// Credentials, version and ownership always come from the registered route.
+// ReadPolicies 只从服务登记读取凭据、版本和归属，事件规则不能覆盖这些字段。
 func ReadPolicies(r io.Reader, routes []routing.Route) (Config, error) {
 	var file struct {
 		Routes []struct {
@@ -54,19 +62,21 @@ func ReadPolicies(r io.Reader, routes []routing.Route) (Config, error) {
 			return nil, fmt.Errorf("unknown, duplicate or empty event route %d", i)
 		}
 		c := routes[n]
-		route := &Route{c.Tenant, c.Owner, map[string]*Policy{}}
+		route := &Route{Tenant: c.Tenant, Owner: c.Owner, Policies: map[string]*Policy{}}
 		names := map[string]bool{}
 		for j := range row.Policies {
 			p := &row.Policies[j]
-			if !routing.ValidName(p.Name) || names[p.Name] || p.Revision < 1 || p.Revision > 2147483647 || len(p.Rules) == 0 || len(p.Rules) > routing.MaxRules ||
-				p.Window < 30 || p.Window > 900 || !p.validMode() {
+			validRevision := p.Revision >= 1 && p.Revision <= math.MaxInt32
+			validWindow := p.Window >= minWindowSeconds && p.Window <= maxWindowSeconds
+			validRuleCount := len(p.Rules) > 0 && len(p.Rules) <= routing.MaxRules
+			if !routing.ValidName(p.Name) || names[p.Name] || !validRevision ||
+				!validRuleCount || !validWindow || !p.validMode() {
 				return nil, fmt.Errorf("invalid policy %d for event route %d", j, i)
 			}
 			names[p.Name] = true
 			slices.Sort(p.Rules)
 			for _, rule := range p.Rules {
-				_, known := c.AdditionalAlertNames[rule]
-				if (!known && rule != c.AlertName) || route.Policies[rule] != nil {
+				if !c.HasRule(rule) || route.Policies[rule] != nil {
 					return nil, fmt.Errorf("unregistered or duplicate rule on event route %d", i)
 				}
 				route.Policies[rule] = p
@@ -78,13 +88,15 @@ func ReadPolicies(r io.Reader, routes []routing.Route) (Config, error) {
 }
 
 func (p Policy) Matches(other Policy) bool {
-	return p.Name == other.Name && p.Revision == other.Revision && p.Window == other.Window && p.Mode == other.Mode && p.Minimum == other.Minimum && p.Expiry == other.Expiry && slices.Equal(p.Rules, other.Rules)
+	return p.Name == other.Name && p.Revision == other.Revision && p.Window == other.Window &&
+		p.Mode == other.Mode && p.Minimum == other.Minimum && p.Expiry == other.Expiry &&
+		slices.Equal(p.Rules, other.Rules)
 }
 
 func (p Policy) validMode() bool {
 	switch p.Mode {
 	case "threshold":
-		return p.Minimum >= 2 && p.Minimum <= 100 && p.Expiry == "ticket_if_active"
+		return p.Minimum >= minActiveThreshold && p.Minimum <= maxActiveThreshold && p.Expiry == "ticket_if_active"
 	case "record_only", "immediate":
 		return p.Minimum == 0 && p.Expiry == ""
 	}
@@ -107,6 +119,7 @@ func Load(routes []routing.Route) (Config, error) {
 	}
 }
 
+// Ticket 返回建单原因。严重度升级可提前触发建单，空字符串表示本次不派发。
 func (p Policy) Ticket(severity string, active int, expired bool) string {
 	if active == 0 {
 		return ""
@@ -121,7 +134,7 @@ func (p Policy) Ticket(severity string, active int, expired bool) string {
 	case "critical", "high", "unknown":
 		return severity
 	}
-	if p.Mode == "immediate" || p.Mode == "threshold" && active >= p.Minimum {
+	if p.Mode == "immediate" || (p.Mode == "threshold" && active >= p.Minimum) {
 		return p.Mode
 	}
 	return ""

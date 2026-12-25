@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/url"
-	"time"
 
 	"opspilot/control/internal/intake"
 	"opspilot/control/internal/routing"
@@ -18,7 +17,7 @@ func parseAlertFilter(query url.Values) (intake.Filter, bool) {
 		}
 		switch key {
 		case "source", "service", "environment":
-			// These are checked against the configured scope by the handler.
+			// 路由范围由处理函数统一校验。
 		case "rule":
 			if !routing.ValidName(values[0]) {
 				return filter, false
@@ -60,16 +59,15 @@ func listAlerts(cfg routing.Route, store Store) http.HandlerFunc {
 			fail(w, http.StatusUnprocessableEntity, "ALERT_QUERY_INVALID")
 			return
 		}
-		if query.Get("source") != scope.Source || query.Get("service") != scope.Service ||
-			query.Get("environment") != scope.Environment {
+		if !matchesScope(query, scope) {
 			fail(w, http.StatusForbidden, "ALERT_SCOPE_DENIED")
 			return
 		}
-		if _, ok := cfg.AdditionalAlertNames[filter.Rule]; filter.Rule != "" && filter.Rule != cfg.AlertName && !ok {
+		if filter.Rule != "" && !cfg.HasRule(filter.Rule) {
 			fail(w, http.StatusForbidden, "ALERT_RULE_DENIED")
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), storeTimeout)
 		defer cancel()
 		page, err := store.ListAlerts(ctx, scope, filter)
 		if err != nil {

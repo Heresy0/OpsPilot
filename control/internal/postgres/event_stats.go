@@ -6,10 +6,8 @@ import (
 	"time"
 )
 
-// Only reuse the derived member aggregates after locking the authoritative
-// event and seeing exactly the committed revision. A concurrent receiver,
-// operator, retry or sweep advances the revision. On a miss, rebuild from SQL.
-// Neither request identity, membership nor the admission decision lives here.
+// 只在锁定事件且修订号一致时复用统计。并发更新会推进修订号，未命中时回查数据库。
+// 缓存不决定成员归属或建单资格。
 type memberStats struct {
 	revision    int64
 	first, last time.Time
@@ -60,6 +58,12 @@ func (cache *memberStatsCache) remember(events map[string]*eventState) {
 				break
 			}
 		}
-		cache.byID[id] = memberStats{e.revision, e.first, e.last, maps.Clone(e.levels), e.ticketed}
+		cache.byID[id] = memberStats{
+			revision: e.revision,
+			first:    e.first,
+			last:     e.last,
+			levels:   maps.Clone(e.levels),
+			ticketed: e.ticketed,
+		}
 	}
 }

@@ -7,8 +7,18 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
+
+	"opspilot/control/internal/routing"
 )
+
+// 在各接口完成参数格式校验后，统一核对查询范围与令牌绑定的服务。
+func matchesScope(query url.Values, scope routing.Scope) bool {
+	return query.Get("source") == scope.Source &&
+		query.Get("service") == scope.Service &&
+		query.Get("environment") == scope.Environment
+}
 
 func bearer(expected string, next http.HandlerFunc) http.HandlerFunc {
 	digest := sha256.Sum256([]byte(expected))

@@ -16,7 +16,12 @@ type Scope struct {
 	Source, Service, Environment, Version string
 }
 
-const MaxRules = 64
+const (
+	MaxRules       = 64
+	maxLabelLength = 80
+	minTokenLength = 32
+	maxTokenLength = 512
+)
 
 var namePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,80}$`)
 
@@ -96,9 +101,9 @@ func Parse(get func(string) string) (Route, error) {
 	}
 	seen := make(map[string]bool, len(tokens))
 	for _, token := range tokens {
-		if len(token.value) < 32 || len(token.value) > 512 ||
+		if len(token.value) < minTokenLength || len(token.value) > maxTokenLength ||
 			strings.ContainsAny(token.value, " \t\r\n") || seen[token.value] {
-			return Route{}, fmt.Errorf("%s must be a distinct Bearer token of 32–512 characters", token.name)
+			return Route{}, fmt.Errorf("%s must be a distinct Bearer token of %d–%d characters", token.name, minTokenLength, maxTokenLength)
 		}
 		seen[token.value] = true
 	}
@@ -107,7 +112,7 @@ func Parse(get func(string) string) (Route, error) {
 		!ValidText(cfg.Scope.Version, 40) {
 		return Route{}, fmt.Errorf("invalid OPSPILOT_SOURCE_ID, OPSPILOT_SERVICE, OPSPILOT_ENVIRONMENT or OPSPILOT_SERVICE_VERSION")
 	}
-	if !ValidText(cfg.LabelService, 80) || !ValidText(cfg.LabelEnv, 80) || !ValidName(cfg.AlertName) {
+	if !ValidText(cfg.LabelService, maxLabelLength) || !ValidText(cfg.LabelEnv, maxLabelLength) || !ValidName(cfg.AlertName) {
 		return Route{}, fmt.Errorf("invalid OPSPILOT_ALERT_LABEL_SERVICE, OPSPILOT_ALERT_LABEL_ENVIRONMENT or OPSPILOT_ALERT_NAME")
 	}
 	if names := get("OPSPILOT_ADDITIONAL_ALERT_NAMES"); names != "" {
@@ -124,7 +129,7 @@ func Parse(get func(string) string) (Route, error) {
 		cfg.LabelJobs = make(map[string]struct{})
 		for _, item := range strings.Split(allowed, ",") {
 			job := strings.Trim(item, " \t")
-			if !ValidText(job, 80) {
+			if !ValidText(job, maxLabelLength) {
 				return Route{}, fmt.Errorf("OPSPILOT_ALERT_LABEL_JOBS must contain comma-separated job labels")
 			}
 			cfg.LabelJobs[job] = struct{}{}
@@ -133,10 +138,15 @@ func Parse(get func(string) string) (Route, error) {
 	return cfg, nil
 }
 
+// HasRule 对主规则和附加规则使用同一套匹配逻辑。
+func (cfg Route) HasRule(name string) bool {
+	_, additional := cfg.AdditionalAlertNames[name]
+	return name == cfg.AlertName || additional
+}
+
 // MatchesAlert 仅在缺少 service 标签时才允许用 job 匹配，避免用 job 绕过明确的服务归属。
 func (cfg Route) MatchesAlert(labels map[string]string) bool {
-	_, additional := cfg.AdditionalAlertNames[labels["alertname"]]
-	if (labels["alertname"] != cfg.AlertName && !additional) || labels["environment"] != cfg.LabelEnv {
+	if !cfg.HasRule(labels["alertname"]) || labels["environment"] != cfg.LabelEnv {
 		return false
 	}
 	if service, present := labels["service"]; present {

@@ -20,12 +20,31 @@ import (
 	"opspilot/control/internal/routing"
 )
 
-const bufferLimit = 4096
+const (
+	bufferLimit          = 4096
+	flushInterval        = 100 * time.Millisecond
+	windowLag            = 500 * time.Millisecond
+	redisOpTimeout       = 250 * time.Millisecond
+	flushTimeout         = 350 * time.Millisecond
+	sampleTimeout        = 900 * time.Millisecond
+	maxConcurrentSamples = 4
+)
+
+// 升级看最近一分钟的触发数。降级要求连续多个采样点低于更低的阈值，避免状态来回切换。
+const (
+	warningThreshold         = 100
+	warningRecoveryThreshold = 80
+	stormThreshold           = 500
+	stormRecoveryThreshold   = 400
+	recoverySamples          = 3
+	backlogGrowthSamples     = 2
+)
 
 type counterKey struct {
 	prefix, rule string
 	bucket       int64
 }
+
 type increment struct {
 	counterKey
 	intake.Counts
@@ -56,11 +75,12 @@ func (p *pressure) sample(end, firing, depth int64, complete bool) {
 	}
 	p.depth, p.end = depth, end
 	switch {
-	case firing >= 500:
+	case firing >= stormThreshold:
 		p.level, p.below = "STORM", 0
-	case p.level == "STORM" && firing < 400, p.level == "WARNING" && firing < 80:
+	case p.level == "STORM" && firing < stormRecoveryThreshold,
+		p.level == "WARNING" && firing < warningRecoveryThreshold:
 		p.below++
-		if p.below >= 3 {
+		if p.below >= recoverySamples {
 			if p.level == "STORM" {
 				p.level = "WARNING"
 			} else {
@@ -68,12 +88,13 @@ func (p *pressure) sample(end, firing, depth int64, complete bool) {
 			}
 			p.below = 0
 		}
-	case p.level == "NORMAL" && firing >= 100:
+	case p.level == "NORMAL" && firing >= warningThreshold:
 		p.level, p.below = "WARNING", 0
 	default:
 		p.below = 0
 	}
-	p.tight = p.level == "STORM" && depth > 0 && (p.tight || p.growth >= 2)
+	// 风暴期间积压连续增长才收紧配额，积压清空或退出风暴时解除。
+	p.tight = p.level == "STORM" && depth > 0 && (p.tight || p.growth >= backlogGrowthSamples)
 }
 
 type routeHeat struct {
@@ -111,11 +132,18 @@ type Tracker struct {
 }
 
 func floorBucket(t time.Time) int64 { return t.Unix() / bucketSeconds * bucketSeconds }
-func windowEnd(t time.Time) int64   { return floorBucket(t.Add(-500 * time.Millisecond)) }
+func windowEnd(t time.Time) int64   { return floorBucket(t.Add(-windowLag)) }
 
 func newHotspots(cfg Config, routes []routing.Route, stats counterBackend, rates rateBackend, db dispatchMonitor, now time.Time) *Tracker {
-	h := &Tracker{cfg: cfg, stats: stats, rates: rates, db: db, routes: make(map[routing.Scope]*routeHeat),
-		pending: make(map[counterKey]intake.Counts), cleanSince: floorBucket(now) + bucketSeconds}
+	h := &Tracker{
+		cfg:        cfg,
+		stats:      stats,
+		rates:      rates,
+		db:         db,
+		routes:     make(map[routing.Scope]*routeHeat),
+		pending:    make(map[counterKey]intake.Counts),
+		cleanSince: floorBucket(now) + bucketSeconds,
+	}
 	for _, c := range routes {
 		r := &routeHeat{rules: []string{c.AlertName}, pressure: pressure{level: "UNKNOWN"}}
 		for name := range c.AdditionalAlertNames {
@@ -136,14 +164,14 @@ func newHotspots(cfg Config, routes []routing.Route, stats counterBackend, rates
 	return h
 }
 
-// Called after commit. No network I/O or per-event goroutines on the request path.
+// Record 在事务提交后只合并内存计数，Redis 写入由后台批量完成。
 func (h *Tracker) Record(scope routing.Scope, at time.Time, delta map[string]intake.Counts) {
 	r := h.routes[scope]
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for name, c := range delta {
 		if r != nil && slices.Contains(r.rules, name) {
-			k := counterKey{r.prefix, name, floorBucket(at)}
+			k := counterKey{prefix: r.prefix, rule: name, bucket: floorBucket(at)}
 			old, exists := h.pending[k]
 			if exists || len(h.pending) < bufferLimit {
 				h.pending[k] = old.Plus(c)
@@ -168,8 +196,9 @@ func (h *Tracker) failed(now time.Time) {
 	h.incomplete(now)
 	h.offline = true
 	h.failures++
+	const slowProbeAfter = 3
 	delay := 250 * time.Millisecond
-	if h.failures >= 3 {
+	if h.failures >= slowProbeAfter {
 		delay = 2 * time.Second
 	}
 	h.nextProbe = now.Add(delay)
@@ -188,7 +217,7 @@ func (h *Tracker) probe(ctx context.Context, now time.Time) {
 	if !due {
 		return
 	}
-	probe, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+	probe, cancel := context.WithTimeout(ctx, redisOpTimeout)
 	defer cancel()
 	if h.stats.ping(probe) != nil {
 		h.failed(now)
@@ -219,21 +248,21 @@ func (h *Tracker) Flush(ctx context.Context, now time.Time) {
 		size += uint64(c.Firing + c.Resolved)
 	}
 	if online {
-		write, cancel := context.WithTimeout(ctx, 350*time.Millisecond)
+		write, cancel := context.WithTimeout(ctx, flushTimeout)
 		defer cancel()
 		if h.stats.write(write, group) == nil {
 			return
 		}
 		h.failed(now)
 	}
-	// Do not guess how much of an interrupted pipeline was applied.
+	// 中断后无法判断流水线已写入多少计数，整批标记为丢弃，避免重复累加。
 	metrics.Dropped.Add(size)
 }
 
 func (h *Tracker) Run(ctx context.Context) {
-	tick := time.NewTicker(100 * time.Millisecond)
+	tick := time.NewTicker(flushInterval)
 	defer tick.Stop()
-	// A slow backlog query must not delay the next 100 ms counter exchange.
+	// 积压查询与计数刷新分开执行，慢查询不会直接阻塞当前批次写入。
 	samples := make(chan int64, 1)
 	var sampler sync.WaitGroup
 	sampler.Go(func() {
@@ -266,7 +295,7 @@ func (h *Tracker) Run(ctx context.Context) {
 			h.tainted = false
 			h.mu.Unlock()
 			if h.available() {
-				beat, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+				beat, cancel := context.WithTimeout(ctx, redisOpTimeout)
 				err := h.stats.heartbeat(beat, h.prefixes, end-bucketSeconds, valid)
 				cancel()
 				if err != nil {
@@ -283,11 +312,11 @@ func (h *Tracker) Run(ctx context.Context) {
 }
 
 func (h *Tracker) sample(ctx context.Context, end int64) {
-	sample, cancel := context.WithTimeout(ctx, 900*time.Millisecond)
+	sample, cancel := context.WithTimeout(ctx, sampleTimeout)
 	defer cancel()
 	backlogs, dbErr := h.db.Backlogs(sample)
 	var wg sync.WaitGroup
-	slots := make(chan struct{}, 4)
+	slots := make(chan struct{}, maxConcurrentSamples)
 	for scope, r := range h.routes {
 		wg.Go(func() {
 			select {
@@ -300,7 +329,8 @@ func (h *Tracker) sample(ctx context.Context, end int64) {
 			depth := backlogs[[3]string{scope.Source, scope.Service, scope.Environment}]
 			r.mu.Lock()
 			defer r.mu.Unlock()
-			r.pressure.sample(end, w.total.Firing, depth, err == nil && dbErr == nil && w.quality == "complete")
+			complete := err == nil && dbErr == nil && w.quality == "complete"
+			r.pressure.sample(end, w.total.Firing, depth, complete)
 		})
 	}
 	wg.Wait()
@@ -329,6 +359,7 @@ func (h *Tracker) local(r *routeHeat, now time.Time) time.Duration {
 	return 0
 }
 
+// Permit 先确认有可派发的任务，再申请令牌。观察模式只记录预计限流，不让任务等待。
 func (h *Tracker) Permit(ctx context.Context, scope routing.Scope) (time.Duration, error) {
 	r := h.routes[scope]
 	if r == nil {
@@ -352,7 +383,7 @@ func (h *Tracker) Permit(ctx context.Context, scope routing.Scope) (time.Duratio
 		if p.tight {
 			rate = h.cfg.storm
 		}
-		req, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+		req, cancel := context.WithTimeout(ctx, redisOpTimeout)
 		delay, err = h.rates.take(req, r.bucket, rate, min(h.cfg.burst, rate))
 		cancel()
 		if err != nil {
@@ -376,8 +407,7 @@ func (h *Tracker) Permit(ctx context.Context, scope routing.Scope) (time.Duratio
 	return delay, nil
 }
 
-// Open returns nil when hotspot tracking is disabled. No Redis client is
-// created in this mode.
+// Open 在热点统计关闭时返回 nil，不创建 Redis 客户端。
 func Open(cfg Config, routes []routing.Route, db dispatchMonitor) *Tracker {
 	if cfg.mode == "" || cfg.mode == "off" {
 		return nil

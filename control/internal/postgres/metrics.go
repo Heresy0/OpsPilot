@@ -14,8 +14,11 @@ func (s *Store) Metrics(ctx context.Context) (metrics.Database, error) {
 	}
 	stats := s.pool.Stat()
 	return metrics.Database{
-		OldestSeconds: row.OldestSeconds, Depth: row.Depth, Failed: row.Failed,
-		WaitingLocks: int(row.WaitingLocks), BusyConnections: stats.AcquiredConns(),
-		PoolWait: stats.EmptyAcquireWaitTime(),
+		OldestSeconds:   row.OldestSeconds,
+		Depth:           row.Depth,
+		Failed:          row.Failed,
+		WaitingLocks:    int(row.WaitingLocks),
+		BusyConnections: stats.AcquiredConns(),
+		PoolWait:        stats.EmptyAcquireWaitTime(),
 	}, nil
 }

@@ -13,6 +13,11 @@ import (
 	"opspilot/control/internal/routing"
 )
 
+const (
+	windowCacheTTL    = time.Second
+	windowReadTimeout = 450 * time.Millisecond
+)
+
 type ruleCount struct {
 	Rule string `json:"rule"`
 	intake.Counts
@@ -47,7 +52,7 @@ type Summary struct {
 func (r *routeHeat) cachedWindow(end int64, epoch uint64) (window, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if w := r.cached; w != nil && w.epoch == epoch && w.end == end && time.Since(w.at) < time.Second {
+	if w := r.cached; w != nil && w.epoch == epoch && w.end == end && time.Since(w.at) < windowCacheTTL {
 		return *w, true
 	}
 	return window{}, false
@@ -63,14 +68,13 @@ func (h *Tracker) loadWindow(ctx context.Context, r *routeHeat, end int64) (wind
 	if w, ok := r.cachedWindow(end, epoch); ok {
 		return w, nil
 	}
-	// There are no user-controlled filters on the summary. Scope, owners,
-	// version and the full rule whitelist are part of the server-built prefix.
+	// 路由前缀包含归属、版本和规则清单。仅合并同一窗口、同一统计代次的并发读取。
 	key := fmt.Sprintf("%s:%d:%d", r.prefix, end, epoch)
 	result := h.group.DoChan(key, func() (any, error) {
 		if w, ok := r.cachedWindow(end, epoch); ok {
 			return w, nil
 		}
-		query, cancel := context.WithTimeout(context.Background(), 450*time.Millisecond)
+		query, cancel := context.WithTimeout(context.Background(), windowReadTimeout)
 		defer cancel()
 		metrics.HotspotReads.Add(1)
 		perRule, complete, err := h.stats.read(query, r.prefix, r.rules, end)
@@ -78,7 +82,7 @@ func (h *Tracker) loadWindow(ctx context.Context, r *routeHeat, end int64) (wind
 			h.failed(time.Now())
 			return nil, errors.New("statistics unavailable")
 		}
-		// Keep the monotonic component until serializing the response.
+		// 缓存过期判断依赖单调时钟，仅在构造响应时转换为 UTC。
 		w := window{end: end, epoch: epoch, at: time.Now(), quality: "complete"}
 		if end-windowSeconds < clean {
 			w.quality = "warming"
@@ -128,9 +132,20 @@ func (h *Tracker) loadWindow(ctx context.Context, r *routeHeat, end int64) (wind
 func (h *Tracker) Describe(ctx context.Context, scope routing.Scope) Summary {
 	now := time.Now().UTC()
 	end := windowEnd(now)
-	s := Summary{Source: scope.Source, Service: scope.Service, Environment: scope.Environment, Version: scope.Version,
-		Mode: "off", Quality: "disabled", State: "UNKNOWN", Quota: "off",
-		Start: time.Unix(end-windowSeconds, 0).UTC(), End: time.Unix(end, 0).UTC(), Sampled: now, Rules: []ruleCount{}}
+	s := Summary{
+		Source:      scope.Source,
+		Service:     scope.Service,
+		Environment: scope.Environment,
+		Version:     scope.Version,
+		Mode:        "off",
+		Quality:     "disabled",
+		State:       "UNKNOWN",
+		Quota:       "off",
+		Start:       time.Unix(end-windowSeconds, 0).UTC(),
+		End:         time.Unix(end, 0).UTC(),
+		Sampled:     now,
+		Rules:       []ruleCount{},
+	}
 	if h == nil {
 		return s
 	}

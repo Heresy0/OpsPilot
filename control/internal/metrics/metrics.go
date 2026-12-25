@@ -12,7 +12,7 @@ var Accepted, Ignored, Rejected, Deliveries atomic.Uint64
 
 var Dropped, HotspotQueries, HotspotReads, HotspotErrors, Limited, WouldLimit, Permits, LocalPermits atomic.Uint64
 
-// Keep only bounded counters. Neither owner nor alert identity is a metric label.
+// 指标维度保持有界，避免将负责人或告警 ID 作为标签。
 var (
 	NewInstances, NewMembers, NewEvents, ManualJobs, ExpiryJobs, FiringJobs       atomic.Uint64
 	IntakeLatency, DeliveryLatency, WaitLatency                                   latency
@@ -21,7 +21,7 @@ var (
 	ClockRegressions                                                              atomic.Uint64
 	IntakeTimeouts, UncertainCommits, Retries, PermanentFailures, MissingReceipts atomic.Uint64
 	InFlight                                                                      atomic.Int64
-	batchSizes                                                                    [7]atomic.Uint64
+	batchSizes                                                                    [len(batchBounds) + 1]atomic.Uint64
 )
 
 var batchBounds = [...]int{1, 5, 10, 20, 50, 100}
@@ -46,17 +46,23 @@ func renderBatchSizes(w io.Writer) {
 	fmt.Fprintf(w, "opspilot_intake_batch_entries_bucket{le=\"+Inf\"} %d\nopspilot_intake_batch_entries_count %d\nopspilot_intake_batch_entries_sum %d\n", total, total, incomingEntries.Load())
 }
 
-var bounds = [...]time.Duration{time.Millisecond, 5 * time.Millisecond, 10 * time.Millisecond, 25 * time.Millisecond, 50 * time.Millisecond, 100 * time.Millisecond, 200 * time.Millisecond, 500 * time.Millisecond, time.Second, 5 * time.Second, 10 * time.Second, time.Minute}
+// 两个直方图都为超过最大边界的样本额外保留一个 +Inf 桶。
+var latencyBounds = [...]time.Duration{
+	time.Millisecond, 5 * time.Millisecond, 10 * time.Millisecond,
+	25 * time.Millisecond, 50 * time.Millisecond, 100 * time.Millisecond,
+	200 * time.Millisecond, 500 * time.Millisecond, time.Second,
+	5 * time.Second, 10 * time.Second, time.Minute,
+}
 
 type latency struct {
-	bins [len(bounds) + 1]atomic.Uint64
+	bins [len(latencyBounds) + 1]atomic.Uint64
 	sum  atomic.Int64
 }
 
 func (h *latency) Observe(d time.Duration) {
 	h.sum.Add(int64(d))
 	i := 0
-	for i < len(bounds) && d > bounds[i] {
+	for i < len(latencyBounds) && d > latencyBounds[i] {
 		i++
 	}
 	h.bins[i].Add(1)
@@ -65,16 +71,16 @@ func (h *latency) Observe(d time.Duration) {
 func (h *latency) render(w io.Writer, name string) {
 	fmt.Fprintf(w, "# TYPE %s histogram\n", name)
 	var total uint64
-	for i, b := range bounds {
+	for i, b := range latencyBounds {
 		total += h.bins[i].Load()
 		fmt.Fprintf(w, "%s_bucket{le=\"%g\"} %d\n", name, b.Seconds(), total)
 	}
-	total += h.bins[len(bounds)].Load()
+	total += h.bins[len(latencyBounds)].Load()
 	fmt.Fprintf(w, "%s_bucket{le=\"+Inf\"} %d\n%s_count %d\n%s_sum %g\n",
 		name, total, name, total, name, time.Duration(h.sum.Load()).Seconds())
 }
 
-// Database is the point-in-time PostgreSQL sample for one scrape.
+// Database 是本次 Prometheus 抓取时的 PostgreSQL 快照。
 type Database struct {
 	OldestSeconds   float64
 	Depth, Failed   int64

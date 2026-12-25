@@ -31,9 +31,8 @@ type diagnosisSnapshot struct {
 	Omitted int           `json:"omitted_count"`
 }
 
-// The detail, authorization inputs and selected observations are read on
-// the same repeatable-read transaction. The size limit applies only to
-// observations. Do not let an omitted member broaden automatic permission.
+// 详情、授权依据和诊断样本共享同一份可重复读快照。
+// 只限制返回的样本数，授权仍要覆盖全部成员。
 func snapshotFor(ctx context.Context, tx pgx.Tx, c routing.Route, d eventDetail, q event.Query) (any, error) {
 	if d.JobID == nil || *d.JobID != q.Incident {
 		return nil, pgx.ErrNoRows
@@ -63,19 +62,19 @@ func snapshotFor(ctx context.Context, tx pgx.Tx, c routing.Route, d eventDetail,
 	if err != nil {
 		return nil, err
 	}
-	var ns, endNS int16
+	var firstNS, lastNS int16
 	err = tx.QueryRow(ctx, `WITH signals AS (
         SELECT a.starts_at,a.starts_at_ns,coalesce(a.ends_at,a.starts_at) AS latest,
             coalesce(a.ends_at_ns,a.starts_at_ns) AS latest_ns
         FROM opspilot_control.event_alerts m JOIN opspilot_control.alerts a ON a.id=m.alert_id WHERE m.event_id=$1
     )
     SELECT * FROM (SELECT starts_at,starts_at_ns FROM signals ORDER BY starts_at,starts_at_ns LIMIT 1) first_signal
-    CROSS JOIN (SELECT latest,latest_ns FROM signals ORDER BY latest DESC,latest_ns DESC LIMIT 1) last_signal`, d.ID).Scan(&snap.First, &ns, &snap.Last, &endNS)
+    CROSS JOIN (SELECT latest,latest_ns FROM signals ORDER BY latest DESC,latest_ns DESC LIMIT 1) last_signal`, d.ID).Scan(&snap.First, &firstNS, &snap.Last, &lastNS)
 	if err != nil {
 		return nil, err
 	}
-	snap.First = snap.First.UTC().Add(time.Duration(ns))
-	snap.Last = snap.Last.UTC().Add(time.Duration(endNS))
+	snap.First = timestamp(snap.First, firstNS)
+	snap.Last = timestamp(snap.Last, lastNS)
 	rows, err = tx.Query(ctx, `WITH ranked AS (
         SELECT a.id, a.id=$2 AS main, a.severity IN ('critical','high','unknown') AS urgent,
             row_number() OVER (PARTITION BY m.trigger_name ORDER BY (a.id=$2) DESC,

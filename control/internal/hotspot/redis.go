@@ -13,10 +13,14 @@ import (
 )
 
 const (
-	bucketSeconds = 5
-	windowSeconds = 60
-	bucketTTL     = 120
-	pipelineSize  = 96
+	bucketSeconds       = 5
+	windowSeconds       = 60
+	bucketTTL           = 120
+	pipelineSize        = 96
+	bucketsPerWindow    = windowSeconds / bucketSeconds
+	rulesPerPipeline    = pipelineSize / bucketsPerWindow
+	heartbeatRule       = "!" // 注册规则名不含此字符，专用于标记时间桶是否完整。
+	maxPermitWaitMicros = 1_000_000
 )
 
 type counterBackend interface {
@@ -53,7 +57,9 @@ func (b redisBackend) write(ctx context.Context, group []increment) error {
 		n := min(len(group), pipelineSize)
 		_, err := b.client.Pipelined(ctx, func(p redis.Pipeliner) error {
 			for _, d := range group[:n] {
-				p.Eval(ctx, addCounts, []string{bucketKey(d.prefix, d.rule, d.bucket)}, d.Firing, d.Resolved, d.NewJobs, d.NewInstances, d.NewMembers, d.NewEvents, bucketTTL)
+				key := bucketKey(d.prefix, d.rule, d.bucket)
+				p.Eval(ctx, addCounts, []string{key}, d.Firing, d.Resolved, d.NewJobs,
+					d.NewInstances, d.NewMembers, d.NewEvents, bucketTTL)
 			}
 			return nil
 		})
@@ -65,9 +71,7 @@ func (b redisBackend) write(ctx context.Context, group []increment) error {
 	return nil
 }
 
-// A missing heartbeat is never interpreted as an empty, healthy bucket.
-// "!" is outside the registered rule alphabet. A partial writer must win
-// over any other receiver reporting a healthy bucket.
+// 心跳缺失意味着数据不完整。多个接收器共享时间桶时，任一写入方标记的缺口都不能被覆盖。
 const writeBeat = `
 if ARGV[1]=='0' or redis.call('GET',KEYS[1])~='0' then
   redis.call('SET',KEYS[1],ARGV[1],'EX',ARGV[2])
@@ -81,14 +85,14 @@ func (b redisBackend) heartbeat(ctx context.Context, prefixes []string, at int64
 	}
 	_, err := b.client.Pipelined(ctx, func(p redis.Pipeliner) error {
 		for _, key := range prefixes {
-			p.Eval(ctx, writeBeat, []string{bucketKey(key, "!", at)}, ok, bucketTTL)
+			p.Eval(ctx, writeBeat, []string{bucketKey(key, heartbeatRule, at)}, ok, bucketTTL)
 		}
 		return nil
 	})
 	return err
 }
 
-// A V1.1 bucket has only three fields. Reject partially written extensions.
+// V1.1 只有前三个计数。扩展字段必须全部缺失或全部有效，避免把部分写入当成零。
 func parseCounts(values []any) (intake.Counts, error) {
 	var c intake.Counts
 	if len(values) == 6 && values[3] == nil && values[4] == nil && values[5] == nil {
@@ -100,7 +104,8 @@ func parseCounts(values []any) (intake.Counts, error) {
 	if len(values) == 3 && values[0] == nil && values[1] == nil && values[2] == nil {
 		return c, nil
 	}
-	for i, target := range []*int64{&c.Firing, &c.Resolved, &c.NewJobs, &c.NewInstances, &c.NewMembers, &c.NewEvents}[:len(values)] {
+	fields := []*int64{&c.Firing, &c.Resolved, &c.NewJobs, &c.NewInstances, &c.NewMembers, &c.NewEvents}
+	for i, target := range fields[:len(values)] {
 		raw, _ := values[i].(string)
 		n, err := strconv.ParseInt(raw, 10, 48)
 		if err != nil || n < 0 {
@@ -108,7 +113,8 @@ func parseCounts(values []any) (intake.Counts, error) {
 		}
 		*target = n
 	}
-	if c.NewJobs > c.Firing || c.NewInstances > c.Firing+c.Resolved || c.NewMembers > min(c.NewInstances, c.Firing) || c.NewEvents > c.NewMembers {
+	if c.NewJobs > c.Firing || c.NewInstances > c.Firing+c.Resolved ||
+		c.NewMembers > min(c.NewInstances, c.Firing) || c.NewEvents > c.NewMembers {
 		return intake.Counts{}, errors.New("inconsistent count value")
 	}
 	return c, nil
@@ -116,9 +122,9 @@ func parseCounts(values []any) (intake.Counts, error) {
 
 func (b redisBackend) read(ctx context.Context, prefix string, rules []string, end int64) (map[string]intake.Counts, bool, error) {
 	result := make(map[string]intake.Counts, len(rules))
-	beats := make([]string, 0, windowSeconds/bucketSeconds)
+	beats := make([]string, 0, bucketsPerWindow)
 	for at := end - windowSeconds; at < end; at += bucketSeconds {
-		beats = append(beats, bucketKey(prefix, "!", at))
+		beats = append(beats, bucketKey(prefix, heartbeatRule, at))
 	}
 	flags, err := b.client.MGet(ctx, beats...).Result()
 	if err != nil {
@@ -128,14 +134,16 @@ func (b redisBackend) read(ctx context.Context, prefix string, rules []string, e
 	for _, flag := range flags {
 		complete = complete && flag == "1"
 	}
-	// At most eight rules x twelve buckets in one pipeline.
+	// 每条规则一次读取整个窗口，按流水线命令上限分批。
 	for len(rules) > 0 {
-		n := min(len(rules), pipelineSize/(windowSeconds/bucketSeconds))
+		n := min(len(rules), rulesPerPipeline)
 		var commands []*redis.SliceCmd
 		_, err = b.client.Pipelined(ctx, func(p redis.Pipeliner) error {
 			for _, name := range rules[:n] {
 				for at := end - windowSeconds; at < end; at += bucketSeconds {
-					commands = append(commands, p.HMGet(ctx, bucketKey(prefix, name, at), "firing", "resolved", "new_jobs", "new_instances", "new_members", "new_events"))
+					key := bucketKey(prefix, name, at)
+					cmd := p.HMGet(ctx, key, "firing", "resolved", "new_jobs", "new_instances", "new_members", "new_events")
+					commands = append(commands, cmd)
 				}
 			}
 			return nil
@@ -148,7 +156,7 @@ func (b redisBackend) read(ctx context.Context, prefix string, rules []string, e
 			if err != nil {
 				return nil, false, err
 			}
-			rule := rules[i/(windowSeconds/bucketSeconds)]
+			rule := rules[i/bucketsPerWindow]
 			result[rule] = result[rule].Plus(value)
 		}
 		rules = rules[n:]
@@ -195,5 +203,5 @@ func (b redisBackend) take(ctx context.Context, key string, rate, capacity int) 
 	if reply[1] > 0 {
 		metrics.ClockRegressions.Add(1)
 	}
-	return time.Duration(min(reply[0], 1000000)) * time.Microsecond, nil
+	return time.Duration(min(reply[0], maxPermitWaitMicros)) * time.Microsecond, nil
 }

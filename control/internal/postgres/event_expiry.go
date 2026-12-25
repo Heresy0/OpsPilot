@@ -12,6 +12,16 @@ import (
 	"opspilot/control/internal/routing"
 )
 
+const (
+	expirySweepInterval = time.Second
+	expiryQueryTimeout  = 3 * time.Second
+	expiryBatchSize     = 64
+)
+
+const needsExpiry = `(e.sealed_at IS NULL OR (e.active_count>0 AND e.policy_snapshot->>'ticket_mode'='threshold'
+    AND NOT EXISTS(SELECT FROM opspilot_control.incident_jobs j WHERE j.event_id=e.id)))`
+
+// 先用一次查询筛选到期范围，再按路由加锁复核。关闭新归组后也要处理历史事件。
 func (s *Store) dueScopes(ctx context.Context) ([]routing.Scope, error) {
 	rows, err := s.pool.Query(ctx, `SELECT DISTINCT e.source,e.service,e.environment
         FROM opspilot_control.events e WHERE e.accept_until <= statement_timestamp() AND `+needsExpiry)
@@ -49,12 +59,12 @@ func (s *Store) sweep(ctx context.Context, scope routing.Scope) (int, error) {
 	rows, err := tx.Query(ctx, `SELECT e.id::text FROM opspilot_control.events e
         WHERE source=$1 AND service=$2 AND environment=$3 AND accept_until <= $4
           AND `+needsExpiry+`
-        ORDER BY accept_until,id LIMIT 64 FOR UPDATE OF e SKIP LOCKED`, scope.Source, scope.Service, scope.Environment, b.now)
+        ORDER BY accept_until,id LIMIT $5 FOR UPDATE OF e SKIP LOCKED`,
+		scope.Source, scope.Service, scope.Environment, b.now, expiryBatchSize)
 	if err != nil {
 		return 0, err
 	}
-	// Read the job after the event lock. A concurrent manual ticket may
-	// have committed between the initial statement snapshot and row locking.
+	// 拿到事件锁后再读派发状态，锁等待期间人工建单可能已经提交。
 	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil || len(ids) == 0 {
 		return 0, err
@@ -78,10 +88,10 @@ func (s *Store) sweep(ctx context.Context, scope routing.Scope) (int, error) {
 }
 
 func (s *Store) SweepEvents(ctx context.Context) {
-	ticker := time.NewTicker(time.Second)
+	ticker := time.NewTicker(expirySweepInterval)
 	defer ticker.Stop()
 	for {
-		probe, stop := context.WithTimeout(ctx, 3*time.Second)
+		probe, stop := context.WithTimeout(ctx, expiryQueryTimeout)
 		scopes, err := s.dueScopes(probe)
 		stop()
 		if err != nil && ctx.Err() == nil {
@@ -89,14 +99,14 @@ func (s *Store) SweepEvents(ctx context.Context) {
 			slog.Warn("event expiry probe deferred", "error", dispatch.ErrorCode(err))
 		}
 		for _, scope := range scopes {
-			run, cancel := context.WithTimeout(ctx, 3*time.Second)
+			run, cancel := context.WithTimeout(ctx, expiryQueryTimeout)
 			for run.Err() == nil {
 				n, err := s.sweep(run, scope)
 				if err != nil && ctx.Err() == nil {
 					metrics.StorageErrors.Add(1)
 					slog.Warn("event expiry deferred", "error", dispatch.ErrorCode(err))
 				}
-				if err != nil || n < 64 {
+				if err != nil || n < expiryBatchSize {
 					break
 				}
 			}
